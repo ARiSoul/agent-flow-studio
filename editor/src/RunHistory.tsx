@@ -22,6 +22,8 @@ export type PastRun = { input: string; run: string; started: number; ended?: num
   waited?: number;
   /** It started from the queue (when it was queued). */
   from_queue?: number;
+  /** Started by a schedule (its id). */
+  schedule?: string;
   /** A decided run: the decision that waits for its turn. */
   decision?: string | null };
 type Trashed = { name: string; input: string; title?: string; started?: number; deleted: number };
@@ -60,6 +62,7 @@ export function HistoryView({ flow, spec, current, refresh, graph, onOpen, onOpe
   const [stats, setStats] = useState<Stats | null>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  const [by, setBy] = useState("");  // who started it: "", "schedule", "person"
   const [why, setWhy] = useState<Set<string>>(new Set());
   const [err, setErr] = useState<string | null>(null);
   const [trash, setTrash] = useState<Trashed[] | null>(null);
@@ -68,11 +71,11 @@ export function HistoryView({ flow, spec, current, refresh, graph, onOpen, onOpe
   const pickDays = (d: number) => { setDays(d); try { localStorage.setItem("afs.run.days", String(d)); } catch { /* no storage */ } };
 
   const url = (n: number, offset: number) =>
-    `/api/flows/${encodeURIComponent(flow)}/runs?limit=${n}&offset=${offset}&q=${encodeURIComponent(query.trim())}&status=${status}&days=${days}`;
+    `/api/flows/${encodeURIComponent(flow)}/runs?limit=${n}&offset=${offset}&q=${encodeURIComponent(query.trim())}&status=${status}&days=${days}&by=${by}`;
   const load = useCallback((n = PAGE) => {
     fetch(url(n, 0)).then((r) => (r.ok ? r.json() : { runs: [], total: 0 }))
       .then((d) => { setItems(d.runs ?? []); setTotal(d.total ?? 0); setStats(d.stats ?? null); }).catch(() => undefined);
-  }, [flow, query, status, days]);  // eslint-disable-line react-hooks/exhaustive-deps -- url uses these
+  }, [flow, query, status, days, by]);  // eslint-disable-line react-hooks/exhaustive-deps -- url uses these
   useEffect(() => {  // the server searches (after a short pause while typing)
     const h = setTimeout(() => load(Math.max(PAGE, items.length)), query ? 250 : 0);
     return () => clearTimeout(h);
@@ -123,7 +126,7 @@ export function HistoryView({ flow, spec, current, refresh, graph, onOpen, onOpe
         <div className="rp-stats small" aria-label={t("rp.statsTitle")}>
           <select className="rp-stats-win" value={days} onChange={(e) => pickDays(Number(e.target.value))} aria-label={t("rp.statWindow")}>
             {WINDOWS.map((d) => <option key={d} value={d}>{t(`rp.win.${d}` as "rp.win.7")}</option>)}</select>
-          <span><b>{stats.runs}</b> {t("rp.statRuns")}</span>
+          <span><b>{stats.runs}</b> {i18n.tn("rp.statRuns", stats.runs).replace(/^\d+\s*/, "")}</span>
           {stats.runs > 0 && <>
             <span className={stats.failed ? "st-error rp-state" : ""}><b>{pct(stats)}%</b> {t("rp.statFailed")}
               {stats.prev && stats.prev.runs > 0 && <span className="muted" title={t("rp.trendTitle")}> {t("rp.before", { v: `${pct(stats.prev)}%` })}</span>}</span>
@@ -134,15 +137,20 @@ export function HistoryView({ flow, spec, current, refresh, graph, onOpen, onOpe
             {!!stats.unpriced && <span className="rp-unpriced" title={t("hist.unpricedTitle")}>{i18n.tn("hist.unpriced", stats.unpriced)}</span>}
           </>}
         </div>)}
-      <div className="row">
-        <input type="search" className="grow" placeholder={t("rp.searchRuns")} aria-label={t("rp.searchRuns")} value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input type="search" className="hist-search" placeholder={t("rp.searchRuns")} aria-label={t("rp.searchRuns")} value={query} onChange={(e) => setQuery(e.target.value)} />
+      <div className="hist-filters">
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label={t("rp.filterStatus")}>
           <option value="">{t("rp.allStatus")}</option>
           {STATES.map((s) => <option key={s} value={s}>{statusText(i18n, s)}</option>)}
         </select>
+        <select value={by} onChange={(e) => setBy(e.target.value)} aria-label={t("hist.startedBy")} title={t("hist.startedBy")}>
+          <option value="">{t("hist.startedBy")}: {t("hist.byAnyone")}</option>
+          <option value="schedule">{t("hist.bySchedule")}</option>
+          <option value="person">{t("hist.byPerson")}</option>
+        </select>
       </div>
       {err && <p className="field-err" role="alert">{err}</p>}
-      {total === 0 && <p className="muted small">{query || status ? t("rp.noMatch") : t("rp.noHistory")}</p>}
+      {total === 0 && <p className="muted small">{query || status || by ? t("rp.noMatch") : t("rp.noHistory")}</p>}
       <ul className="rp-history">
         {items.map((p) => {
           const d = day(p.started);
@@ -169,6 +177,7 @@ export function HistoryView({ flow, spec, current, refresh, graph, onOpen, onOpe
                     {p.unpriced ? <span title={t("hist.unpricedRow")}>{p.cost > 0 ? `${usd(p.cost)} + ?` : "—"}</span>
                       : p.cost > 0 && <span>{usd(p.cost)}</span>}
                     {p.mode && p.mode !== "full" && <span>{i18n.tOr(`run.mode.${p.mode}`, p.mode)}{p.target ? ` ${p.target}` : ""}</span>}
+                    {p.schedule ? <span className="hist-tag sched" title={t("sched.startedBy")}>{t("sched.tag")}</span> : null}
                     {p.from_queue ? <span title={t("rp.fromQueueTitle", { t: when(p.from_queue, lang) })}>⧗ {t("rp.fromQueue")}</span> : null}
                     {(p.attempts ?? 1) > 1 && <span title={t("rp.attemptsRunTitle")}>{i18n.tn("rp.attempts", p.attempts ?? 1)}</span>}
                   </span>

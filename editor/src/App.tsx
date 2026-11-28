@@ -8,6 +8,8 @@ import { api } from "./api";
 import { Chat } from "./Chat";
 import { Connections } from "./Connections";
 import { Providers } from "./Providers";
+import { openSchedules, Schedules } from "./Schedules";
+import { useScheduleAttention, useScheduleNotices } from "./ScheduleCards";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { useDialog } from "./Dialog";
 import { Icon } from "./icons";
@@ -86,6 +88,7 @@ function Editor() {
   const [assistBusy, setAssistBusy] = useState(false);
   const [showConns, setShowConns] = useState(false);
   const [showProviders, setShowProviders] = useState<{ focus?: string } | null>(null);
+  const [showSched, setShowSched] = useState<{ flow?: string; inputs?: Record<string, unknown> } | null>(null);
   const [showLibrary, setShowLibrary] = useState(false);
   const [runReq, setRunReq] = useState<RunRequest | null>(null);
   const [runNeeds, setRunNeeds] = useState(0);
@@ -260,9 +263,18 @@ function Editor() {
   // other parts open the Connectors window with an event (the New flow window, say)
   useEffect(() => {
     const open = () => setShowConns(true);
+    const sched = (e: Event) => setShowSched((e as CustomEvent).detail ?? {});
     window.addEventListener("afs:open-connectors", open);
-    return () => window.removeEventListener("afs:open-connectors", open);
+    const board = () => setView("board");
+    window.addEventListener("afs:open-schedules", sched);
+    window.addEventListener("afs:open-board", board);
+    return () => { window.removeEventListener("afs:open-connectors", open); window.removeEventListener("afs:open-schedules", sched);
+      window.removeEventListener("afs:open-board", board); };
   }, []);
+
+  // a short notice when a scheduled run ends (as its schedule's "Tell me" says)
+  const [schedAtt] = useScheduleAttention();
+  useScheduleNotices(schedAtt, flash);
 
   // ---- shortcuts (and the browser's "leave page?" warning with unsaved changes)
   useShortcuts({ save, undo, redo, togglePanel, runFlowRef, sel, menu, clip, dirty,
@@ -331,7 +343,19 @@ function Editor() {
         setShowProviders(null);
         api.catalog().then(setCatalog).catch(() => undefined);
         if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
-      }} />}  </>;
+      }} />}
+    {showSched && <Schedules flow={showSched.flow} prefill={showSched.inputs} onClose={() => setShowSched(null)}
+      onOpenFlow={async (name) => {
+        setShowSched(null);
+        if (name !== current && !(await confirmDiscard())) return;
+        setCurrent(name); setView("flow"); setSel(null); setRight("props");
+        setTimeout(() => {  // the Advanced part of Flow properties, at its autonomy
+          const sec = document.querySelector<HTMLDetailsElement>("details.insp-sec[data-sec='advanced']");
+          if (sec && !sec.open) sec.querySelector("summary")?.click();
+          setTimeout(() => { const el = document.getElementById("flow-autonomy"); el?.scrollIntoView({ block: "center" }); el?.focus(); }, 60);
+        }, 300);
+      }} />}
+  </>;
   const board = view === "board" && !!catalog.workspace;
   const envKind = catalog.workspace && (catalog.workspace.environments?.length ?? 0) > 0 ? catalog.workspace.kind ?? "dev" : null;
   const statusKind = !val ? "pending" : !val.ok ? "bad" : warnings.length ? "warn" : "ok";
@@ -354,6 +378,8 @@ function Editor() {
     ...(currentFlow ? [{ label: t("loc.menuItem", { place: currentFlow.public ? t("loc.public") : locLabel(t, currentFlow.location ?? "local") }), onSelect: moveFlow },
       { kind: "sep" as const }] : []),
     ...(current && guideHidden(current) ? [{ label: t("guide.showAgain"), onSelect: () => { setGuideHidden(current, false); setGuideOff((n) => n + 1); } }] : []),
+    { label: t("sched.edit"), onSelect: () => current && openSchedules({ flow: current }) },
+    { kind: "sep" as const },
     { label: t("app.duplicate"), onSelect: () => current && createFlow(current) },
     { label: t("copy.button"), title: t("copy.flowTitle"), onSelect: () => copyFlow("copy") },
     { label: t("copy.moveButton"), title: t("copy.moveFlowTitle"), onSelect: () => copyFlow("move") },

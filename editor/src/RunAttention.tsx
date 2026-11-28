@@ -49,7 +49,7 @@ function summaryParts(summary: string, file: unknown): ReactNode {
 export type GateInfo = { gate: string; label: string; reason: string };
 type Tone = "decide" | "failed" | "paused";
 
-function Card({ tone, icon, title, meta, metaTitle, ask, label, menu, alert, children }: {
+export function Card({ tone, icon, title, meta, metaTitle, ask, label, menu, alert, children }: {
   tone: Tone; icon: ReactNode; title: ReactNode; meta?: ReactNode; metaTitle?: string; ask?: ReactNode;
   label?: string; menu?: ReactNode; alert?: boolean; children?: ReactNode;
 }) {

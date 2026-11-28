@@ -12,6 +12,7 @@ import { flowInputs, inputKind, isTyped, sourceIO } from "./model";
 import { formValue, sendValue, ValueField, type FormVal } from "./RunForm";
 import { oneLine, statusText, when } from "./RunParts";
 import type { PastRun } from "./RunHistory";
+import { openSchedules } from "./Schedules";
 import { ApiError, runApi } from "./runActions";
 import type { Doc, FlowRaw, IOTypeRaw, RunIO } from "./types";
 
@@ -19,6 +20,8 @@ export type RunMode = "full" | "step" | "until" | "agent" | "from";  // from: an
 export type RunInfo = { id: string; status: string; gate: { gate: string; kind: string; label: string; reason: string; message?: string } | null;
   cost: number; input: string; mode?: string; target?: string | null; workspace?: string; environment?: string | null;
   execution?: string; flow?: string;
+  /** Started by a schedule: its id, the time it was due, and how ("schedule" or "now"). */
+  schedule?: { id: string; due: number; how: string };
   /** A decided run whose decision is being changed: held until then (seconds, epoch). */
   held_until?: number };
 /** What to put in the form: a mode, a step, a saved run, inputs (from "Edit and run", "Run from step"…). */
@@ -437,6 +440,15 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
         {running && <span className="muted small">{t("rp.oneAtATime")}</span>}
         {err && <span className="field-err small" role="alert">{err}</span>}
         {prod && <span className="run-prod-note small">{t("run.prodNote")}</span>}
+        {mode === "full" && <button className="small rp-sched" title={t("sched.fromRunTitle")} onClick={() => {
+          const cur: Record<string, unknown> = {};
+          if (typed) for (const [n, x] of Object.entries(spec.inputs ?? {})) {
+            if (x.type === "file" || hiddenIn.has(n)) continue;
+            const r = sendValue(x, values[n] ?? formValue(x, x.default));
+            if (r.value !== undefined) cur[n] = r.value;
+          }
+          openSchedules({ flow, inputs: cur });
+        }}>⏱ {t("sched.fromRun")}</button>}
         <button className={`btn-run rp-go${prod ? " prod" : ""}`} disabled={!canStart} onClick={start}
           title={problems ? undefined : dirty ? t("run.saveAndRunTitle") : running ? t("rp.queueTitle") : `${t("rp.go")} (Ctrl+Enter)`}>
           {running ? `⧗ ${t("rp.queueGo")}` : dirty ? `▶ ${t(prod ? "run.saveAndRunProd" : "run.saveAndRun")}`

@@ -61,6 +61,7 @@ from .runs.model import (
     prepare_inputs,
 )
 from .runs.queue import QueueMixin
+from .runs.scheduling import ScheduleMixin
 from .runs.workspace_context import ContextMixin
 
 # what other modules import from here (the runner was split into editor/runs/)
@@ -68,7 +69,7 @@ __all__ = ["HOLD_FOR", "RUN_ID", "STALE_GATE", "Mode", "Run", "RunError", "Runne
            "_waited", "check_given", "error_hint", "input_visible", "list_artifacts",
            "list_run_files", "new_run_id", "prepare_inputs", "read_artifact_text", "run_file"]
 
-class Runner(QueueMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixin):
+class Runner(QueueMixin, ScheduleMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixin):
     def __init__(self, base: Path | None = None, query_fn: QueryFn = query,
                  route_fn: RouteFn | None = None):
         """query_fn: SDK sessions (the orchestrator, or each agent in graph mode); route_fn: the
@@ -85,6 +86,8 @@ class Runner(QueueMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixi
         self._restored = False  # the queue and the decided runs come back from disk once
         # saved runs at a gate, per runs folder: (when scanned, items); dropped on any change
         self._gates: dict[Path, tuple[float, list[dict[str, Any]]]] = {}
+        self.clock = time.time  # the schedules' clock (tests give their own)
+        self._sched_checked: dict[str, float] = {}  # "<ws>/<schedule>": last check (disk: now and then)
 
     # --- state
     def active(self) -> Run | None:
@@ -104,6 +107,11 @@ class Runner(QueueMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixi
         run.events.append(ev)
         if ev.get("type") == "end":
             self._gates.clear()  # the saved gates may have changed
+            if run.events and run.events[0].get("schedule"):
+                try:  # told to the person as its schedule says (kept until seen)
+                    self._schedule_ended(run, ev)
+                except Exception:  # noqa: BLE001, S110 — the run's own history still has it
+                    pass
         if ev.get("type") == "end" and ev.get("status") == "done" and run.mode != "agent":
             try:  # its outputs become previous.<agent>.<output> for the next run of the flow
                 io_tool.save_previous(run.flow, run.input)
@@ -122,7 +130,8 @@ class Runner(QueueMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixi
     def start(self, flow: str, run_input: str | None = None, mode: Mode = "full",
               target: str | None = None, instruction: str = "", *, run_id: str | None = None,
               inputs: dict[str, Any] | None = None, given: dict[str, Any] | None = None,
-              handoff: dict[str, dict[str, str]] | None = None) -> Run:
+              handoff: dict[str, dict[str, str]] | None = None,
+              schedule: dict[str, Any] | None = None) -> Run:
         """full: the whole flow · step: one agent at a time · until: runs step by step until
         `target` finishes · agent: only the `target` agent, isolated (with the saved outputs).
 
@@ -176,7 +185,8 @@ class Runner(QueueMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixi
                              "model": graph.model, "execution": spec.execution,
                              "workspace": ws.name, "environment": env,
                              **({"git": git} if (git := _git_baseline(spec)) else {}),
-                             **({"handoff": handoff} if handoff else {})})
+                             **({"handoff": handoff} if handoff else {}),
+                             **({"schedule": schedule} if schedule else {})})
             self._spawn(run, self._drive_graph(run))
             return run
         prompt = self.first_prompt(compiled, rid, values, mode, instruction)
@@ -186,7 +196,8 @@ class Runner(QueueMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixi
                          "model": compiled.options.model, "execution": spec.execution,
                          "workspace": ws.name, "environment": env,
                          **({"git": git} if (git := _git_baseline(spec)) else {}),
-                         **({"handoff": handoff} if handoff else {})})
+                         **({"handoff": handoff} if handoff else {}),
+                         **({"schedule": schedule} if schedule else {})})
         self._launch(run, prompt, None)
         return run
 

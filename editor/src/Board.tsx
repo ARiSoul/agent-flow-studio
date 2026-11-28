@@ -24,6 +24,9 @@ import { Chat } from "./Chat";
 import { RUN_GLYPH, typeTag } from "./nodes";
 import { NODE_W } from "./model";
 import { useProd } from "./envKind";
+import { openSchedules, useSchedules } from "./Schedules";
+import { MissedRows, useScheduleAttention } from "./ScheduleCards";
+import { momentText, needsYou, whenText } from "./schedText";
 
 /** Port rows shown per column; the rest is "+n more". */
 const MAX_ROWS = 4;
@@ -60,7 +63,7 @@ export function runTone(f: BoardFlow): "bad" | "warn" | "ok" | "none" | "other" 
 
 type Handlers = { open: (n: string) => void; run: (n: string) => void; openRun: (n: string, input: string) => void;
   fix: (n: string) => void; menu: (n: string, x: number, y: number) => void };
-type CardData = { flow: BoardFlow; on: Handlers; prod: boolean };
+type CardData = { flow: BoardFlow; on: Handlers; prod: boolean; sched?: string };
 
 /** The last run in words, with its tone ("✕ Failed 3 minutes ago"). */
 function RunRow({ f, on }: { f: BoardFlow; on: Handlers }) {
@@ -107,6 +110,7 @@ function FlowCard({ data }: NodeProps<Node<CardData>>) {
       <div className="board-id">
         <span className="mono">{f.name}</span>
         {f.execution === "orchestrator" && <span className="port-tag">{t("board.orchestratorTag")}</span>}
+        {data.sched && <span className="board-sched" title={t("sched.title")}>⏱ {data.sched}</span>}
       </div>
       {f.description && <div className="node-desc" title={f.description}>{f.description}</div>}
       {!f.valid && <div className="board-invalid" title={f.error?.msg}>
@@ -246,7 +250,7 @@ type BoardActions = { onOpen: (flow: string) => void; onRun: (flow: string) => v
 function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: WorkspaceNow;
   flash: (text: string, bad?: boolean) => void; flows: BoardFlow[]; reload: () => void;
   onContext: (mode: "explore" | "update") => void } & BoardActions) {
-  const { t, tOr } = useI18n();
+  const { t, tOr, lang } = useI18n();
   const rf = useReactFlow();
   const dialog = useDialog();
   const prod = useProd();
@@ -267,6 +271,19 @@ function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: Worksp
     openRun: (n, i) => latest.current.onOpenRun(n, i), fix: (n) => latest.current.onFix(n),
     menu: (n, x, y) => menuRef.current(n, x, y),
   }), []);
+
+  // each flow's first schedule that is on, in words (the card's ⏱ chip)
+  const schedules = useSchedules();
+  const schedOf = useMemo(() => {
+    const locale = lang === "pt" ? "pt-PT" : lang;
+    const out: Record<string, string> = {};
+    const on = schedules.filter((s) => s.enabled).sort((x, y) => (x.next ?? 0) - (y.next ?? 0));  // the next first
+    for (const s of on) if (!out[s.flow]) {
+      const more = on.filter((x) => x.flow === s.flow).length - 1;
+      out[s.flow] = whenText(s.when, t, locale) + (more > 0 ? ` +${more}` : "");
+    }
+    return out;
+  }, [schedules, t, lang]);
 
   const { nodes, edges, kinds } = useMemo(() => {
     const names = new Set(flows.map((f) => f.name));
@@ -306,11 +323,11 @@ function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: Worksp
       ariaLabel: t("board.cardLabel", { title: f.title,
         status: f.last_run ? (f.last_run.waiting ? t("board.needsYou") : tOr(`run.status.${f.last_run.status}`, f.last_run.status))
           : t("board.neverRun") }),
-      data: { flow: f, on, prod } satisfies CardData }));
+      data: { flow: f, on, prod, sched: schedOf[f.name] } satisfies CardData }));
     if (row) nodes.push({ id: "@unlinked", type: "rowlabel", position: row, selectable: false, draggable: false,
       focusable: false, data: { text: t("board.unlinked") } });
     return { nodes, edges, kinds: new Set(edges.map((e) => String(e.className).slice(6))) };
-  }, [flows, moved, t, tOr, on, prod]);
+  }, [flows, moved, t, tOr, on, prod, schedOf]);
 
   // the first view: the whole board when it fits at 85 % or more; else the start at the top left
   const placed = useRef(false);
@@ -379,6 +396,8 @@ function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: Worksp
       { label: `${t("ctx.exploreAll")}…`, title: t("ctx.costHint"), onSelect: () => context("explore") },
       { kind: "sep" as const },
     ] : []),
+    { label: t("sched.all"), onSelect: () => openSchedules() },
+    { kind: "sep" },
     { label: t("board.resetLayout"), onSelect: resetLayout },
     { label: t("menu.fitView"), onSelect: fitAll },
     { kind: "sep" },
@@ -448,6 +467,11 @@ function Overview({ ws, flows, reload, ...a }: { ws: WorkspaceNow; flows: BoardF
   const attention = (flows ?? []).filter((f) => rank(f) < 9).sort((x, y) => rank(x) - rank(y)
     || (y.last_run?.started ?? 0) - (x.last_run?.started ?? 0));
   const listed = new Set(attention.map((f) => f.name));
+  const [schedAtt, schedReload] = useScheduleAttention();
+  const schedules = useSchedules();
+  const locale = lang === "pt" ? "pt-PT" : lang;
+  const nextRuns = schedules.filter((s) => s.enabled && s.next).sort((x, y) => x.next! - y.next!).slice(0, 5);
+  const titleOf = (name: string) => (flows ?? []).find((f) => f.name === name)?.title ?? name;
   const ran = (flows ?? []).filter((f) => f.last_run);
   const recent = ran.filter((f) => !listed.has(f.name)).sort((x, y) => y.last_run!.started - x.last_run!.started).slice(0, 5);
   /** Centres the card of a flow and gives it the focus. */
@@ -468,9 +492,10 @@ function Overview({ ws, flows, reload, ...a }: { ws: WorkspaceNow; flows: BoardF
             {e}{e === ws.environment ? " ●" : ""}</span>))}
       </div>}
       <h3>{t("board.attention")}</h3>
-      {flows && attention.length === 0 && <p className="muted small">{t("board.attentionNone")}</p>}
+      {flows && attention.length === 0 && needsYou(schedAtt) === 0 && <p className="muted small">{t("board.attentionNone")}</p>}
       <ul className="board-list" aria-label={t("board.attention")}>
-        {attention.map((f) => {
+        {[...attention.filter((f) => rank(f) === 0), null, ...attention.filter((f) => rank(f) > 0)].map((f) => {
+          if (!f) return <MissedRows key="@missed" att={schedAtt} reload={schedReload} onOpenRun={a.onOpenRun} />;  // waiting → missed → failed → broken
           const tone = !f.valid ? "broken" : runTone(f);
           const r = f.last_run;
           return (
@@ -491,6 +516,18 @@ function Overview({ ws, flows, reload, ...a }: { ws: WorkspaceNow; flows: BoardF
             </li>);
         })}
       </ul>
+      {nextRuns.length > 0 && <>
+        <h3>{t("board.nextRuns")}</h3>
+        <ul className="board-list" aria-label={t("board.nextRuns")}>
+          {nextRuns.map((s) => (
+            <li key={s.id} className="board-item">
+              <button className="board-item-main" onClick={() => openSchedules({ flow: s.flow })} title={t("sched.openSchedule")}>
+                <span className="board-item-glyph" aria-hidden="true">⏱</span>
+                <span className="board-item-title">{s.title || titleOf(s.flow)}</span>
+                <span className="board-item-state">{momentText(s.next!, Date.now() / 1000, t, locale)}</span>
+              </button>
+            </li>))}
+        </ul></>}
       {(recent.length > 0 || ran.length === 0) && <h3>{t(attention.length ? "board.recentOther" : "board.recent")}</h3>}
       {flows && ran.length === 0 && <p className="muted small">{t("board.recentNone")}</p>}
       <ul className="board-list" aria-label={t(attention.length ? "board.recentOther" : "board.recent")}>

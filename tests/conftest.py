@@ -10,7 +10,14 @@ from agent_flow_studio.editor import chats, uploads
 from agent_flow_studio.editor import runner as runner_mod
 from agent_flow_studio.editor import server as server_mod
 from agent_flow_studio.editor.api import common as api_common
-from agent_flow_studio.editor.runs import control, events, history, queue, workspace_context
+from agent_flow_studio.editor.runs import (
+    control,
+    events,
+    history,
+    queue,
+    scheduling,
+    workspace_context,
+)
 from agent_flow_studio.tools import artifacts
 from agent_flow_studio.tools import io as io_tool
 
@@ -28,7 +35,7 @@ def _runs_dir(tmp_path, monkeypatch):
     the same path (tmp_path / "runs")."""
     s = replace(settings, runs_dir=tmp_path / "runs")
     for mod in (hooks, engine, runner_mod, artifacts, io_tool, chats, server_mod, uploads,
-                control, events, history, queue, workspace_context,  # the runner's parts
+                control, events, history, queue, scheduling, workspace_context,  # the runner's parts
                 api_common):  # the API helpers that use it
         monkeypatch.setattr(mod, "settings", s)
 
@@ -61,6 +68,7 @@ def _connection_files(tmp_path, monkeypatch):
     or the repository's connections.public.yaml)."""
     monkeypatch.setenv("CONNECTIONS_FILE", str(tmp_path / "connections.yaml"))
     monkeypatch.setenv("PROVIDERS_FILE", str(tmp_path / "providers.yaml"))
+    monkeypatch.setenv("AFS_SCHEDULES_DIR", str(tmp_path / "schedules"))
     monkeypatch.setenv("AFS_PUBLIC_CONNECTIONS_FILE", str(tmp_path / "connections.public.yaml"))
 
 

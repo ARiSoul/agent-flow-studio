@@ -1,0 +1,44 @@
+// Unit tests of the schedules in words (node --test; Node runs TypeScript directly).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { dayName, momentText, needsYou, outcomeKey, stable, timeText, whenText, type When } from "../src/schedText.ts";
+
+const t = (key: string, vars: Record<string, string | number> = {}) =>
+  `${key}(${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(",")})`;
+const w = (x: Partial<When>): When => ({ kind: "daily", time: "09:00", days: [], every: 1, unit: "hours", ...x });
+
+test("the rule in words", () => {
+  assert.equal(whenText(w({}), t as never, "en"), "sched.dailyAt(time=9:00 AM)");
+  assert.equal(whenText(w({ kind: "weekly", days: ["fri", "mon", "tue", "wed", "thu"] }), t as never, "en"), "sched.weekdaysAt(time=9:00 AM)");
+  assert.equal(whenText(w({ kind: "weekly", days: ["sun", "mon"] }), t as never, "en"), "sched.daysAt(days=Mon, Sun,time=9:00 AM)");
+  assert.equal(whenText(w({ kind: "weekly", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }), t as never, "en"), "sched.dailyAt(time=9:00 AM)");
+  assert.equal(whenText(w({ kind: "every", every: 15, unit: "minutes" }), t as never, "en"), "sched.everyMinutes(n=15)");
+});
+
+test("day names follow the language", () => {
+  assert.equal(dayName("mon", "en"), "Mon");
+  assert.equal(dayName("sun", "en", "long"), "Sunday");
+  assert.match(dayName("mon", "pt-PT"), /^seg/);
+});
+
+test("a moment near now in words", () => {
+  const now = new Date(2026, 2, 2, 12, 0).getTime() / 1000;
+  const at = (d: number, h: number) => new Date(2026, 2, d, h, 0).getTime() / 1000;
+  assert.match(momentText(at(2, 15), now, t as never, "en"), /^sched\.today\(time=/);
+  assert.match(momentText(at(3, 9), now, t as never, "en"), /^sched\.tomorrow\(time=/);
+  assert.match(momentText(at(1, 9), now, t as never, "en"), /^sched\.yesterday\(time=/);
+  assert.doesNotMatch(momentText(at(9, 9), now, t as never, "en"), /^sched\./);
+});
+
+test("one time format, and one count of what needs you", () => {
+  assert.equal(timeText("09:00", "en"), "9:00 AM");
+  assert.equal(timeText("09:00", "pt-PT"), "9:00");
+  const e = { schedule: "a", flow: "f", title: "" };
+  assert.equal(needsYou({ missed: [{ ...e, count: 2, first: 1, last: 2 }], errors: [e], skipping: [{ ...e, skips: 3 }],
+    ended: [{ ...e, id: "1", input: "r", status: "done", ended: 1 }, { ...e, id: "2", input: "r2", status: "error", ended: 1 }] }), 3);
+});
+
+test("outcomes and the saved-form check", () => {
+  assert.deepEqual(outcomeKey({ ts: 1, due: 1, how: "schedule", outcome: "skipped" }), { key: "sched.outSkipped", tone: "warn" });
+  assert.equal(stable({ b: 1, a: { d: null, c: [2, 1] } }), stable({ a: { c: [2, 1] }, b: 1 }));
+});

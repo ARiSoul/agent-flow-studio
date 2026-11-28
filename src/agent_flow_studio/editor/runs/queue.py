@@ -66,18 +66,29 @@ class QueueMixin:
             self._restored = True
             self._load_queue()
             self._restore_decided()
+        try:
+            self.tick_schedules()  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001, S110 — a broken schedule never stops the queue
+            pass
         if self.queued or any(r.status == "decided" for r in self.runs.values()):
             self._start_queued()
 
-    def _restore_decided(self) -> None:
-        """Runs decided while another went, saved before a restart: back in memory, decided."""
+    @staticmethod
+    def _all_spaces() -> list[Any]:
+        """The studio and every registered workspace, once each."""
         spaces = [workspaces.STUDIO_WS] + [w for w in (workspaces.get_or_none(x.get("name"))
                                                         for x in workspaces.list_all()) if w]
         seen: set[str] = set()
+        out = []
         for ws in spaces:
-            if ws.name in seen:
-                continue
-            seen.add(ws.name)
+            if ws.name not in seen:
+                seen.add(ws.name)
+                out.append(ws)
+        return out
+
+    def _restore_decided(self) -> None:
+        """Runs decided while another went, saved before a restart: back in memory, decided."""
+        for ws in self._all_spaces():
             with workspaces.using(ws):
                 root = workspaces.scoped(settings.runs_dir)
                 for d in (root.iterdir() if root.is_dir() else []):

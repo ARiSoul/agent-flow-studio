@@ -186,6 +186,8 @@ class HistoryMixin:
             out["since"] = (end or {}).get("ts")
         if status == "decided":
             out["decision"] = (end or {}).get("decision")
+        if isinstance(start.get("schedule"), dict):  # started by a schedule
+            out["schedule"] = start["schedule"].get("id")
         fq = next((e for e in events if e.get("type") == "from_queue"), None)
         if fq:
             out["from_queue"] = fq.get("queued")
@@ -211,12 +213,14 @@ class HistoryMixin:
         return out
 
     def past_page(self, flow: str, limit: int = 30, offset: int = 0, q: str = "",
-                  status: str = "") -> tuple[list[dict[str, Any]], int]:
+                  status: str = "", by: str = "") -> tuple[list[dict[str, Any]], int]:
         """One page of the saved runs of a flow, newest first, and how many match. `q`: words to
         find in the name, id, failed step, gate or message; `status`: only runs in that state."""
         out = self._all_past(flow)
         if status:
             out = [r for r in out if r["status"] == status]
+        if by in ("schedule", "person"):  # who started it: a schedule, or the person
+            out = [r for r in out if bool(r.get("schedule")) == (by == "schedule")]
         for word in q.lower().split():
             out = [r for r in out if word in " ".join(str(r.get(k) or "") for k in (
                 "title", "input", "failed", "gate", "message", "mode", "target")).lower()]

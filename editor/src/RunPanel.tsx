@@ -31,6 +31,9 @@ import { costOf, count, duration, edgeTraceOf, liveCostOf, stepsOf, traceOf, usd
 import { StepsList, type StepInput, type ToolCall } from "./RunStepsView";
 import type { Doc } from "./types";
 import { useRunStream } from "./useRunStream";
+import { ScheduleCards, useScheduleAttention } from "./ScheduleCards";
+import { openSchedules } from "./Schedules";
+import { needsYou } from "./schedText";
 
 export { defaultRunId, usesExtensionTools, type RunMode } from "./RunSetup";
 export { CONTEXT_NODE, edgeKey, edgeTraceOf, traceOf, type EdgeRun, type NodeRun } from "./runSteps";
@@ -331,7 +334,10 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const need = countNeeds(viewIn || undefined, { pending: pending.length, gate: !!gate && run?.status === "gate", paused }, waiting);
   const { counted, later } = need;
   const needHere = need.mine;
-  const needAll = need.total;
+  const [schedAtt, schedReload] = useScheduleAttention();
+  const needAll = need.total + needsYou(schedAtt);  // what the schedules ask of you counts too
+  // runs that start by themselves (a schedule, the queue): History is fresh when you look at it
+  useEffect(() => { loadPast(); if (view === "history") setHistKey((k) => k + 1); }, [view, schedAtt]);  // eslint-disable-line react-hooks/exhaustive-deps
   const stopMessage = run?.status === "done" && run.gate?.message ? run.gate : null;
   const doneCount = steps.filter((s) => s.state === "done" || s.state === "skipped").length;
   const liveOut = steps.reduce((k, s) => k + (s.live?.out ?? 0), 0);  // tokens of the sessions still going
@@ -600,6 +606,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           {title !== viewIn && <span className="mono">{viewIn}</span>}
           <span>{i18n.tOr(`run.mode.${run.mode ?? "full"}`, run.mode ?? "full")}{run.target ? ` · ${run.target}` : ""}</span>
           {t0 && <span title={fullTime(t0, lang)}>{when(t0, lang)}</span>}
+          {run.schedule && <span className="rp-sched-by">⏱ {t("sched.startedBy")}
+            {" "}<button className="link small" onClick={() => openSchedules({ flow })}>{t("sched.edit")}</button></span>}
           {t0 && t1 && <span title={t("rp.elapsedTitle")}>⏱ {duration(t1 - t0)}{waited >= 1 ? <span className="muted"> ({t("rp.waitedYou", { t: duration(waited) })})</span> : null}</span>}
           <span title={est > 0 ? t("rp.estTitle") : t("rp.costTitle")}>{est > 0 ? `≈ ${usd(cost + est)}` : usd(cost)}
             {allCost !== null && <span className="muted"> {t("rp.allAttempts", { cost: usd(allCost) })}</span>}</span>
@@ -622,6 +630,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   // ================================================================== Current
   const current = !run ? (
     <div className="rp-body rp-empty">
+      <ScheduleCards att={schedAtt} reload={schedReload} flow={flow} onStarted={(f, inp) => { if (f === flow) void openPast(inp); }}
+        onOpenRun={(inp) => void openPast(inp)} onBoard={() => window.dispatchEvent(new Event("afs:open-board"))} />
       {runErr && <p className="field-err" role="alert">{runErr}</p>}
       <p className="muted">{t("rp.noRun")}</p>
       <div className="row"><button className="primary" onClick={() => setView("setup")}>{t("rp.tab.setup")}</button>
@@ -629,6 +639,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     </div>
   ) : (
     <div className="rp-body" ref={body} onScroll={onScroll}>
+      <ScheduleCards att={schedAtt} reload={schedReload} flow={flow} onStarted={(f, inp) => { if (f === flow) void openPast(inp); }}
+        onOpenRun={(inp) => void openPast(inp)} onBoard={() => window.dispatchEvent(new Event("afs:open-board"))} />
       <Attention refEl={attention} authErr={authErr} pending={pending} notes={notes} setNotes={setNotes} onAnswer={answer}
         retrying={retrying} onRetry={retry} onRetrySetting={onRetrySetting} turn={changing ? null : turn} onChange={startChange}
         changingFrom={changing && turn ? { ...turn, until: run.held_until } : null} onKeep={keepDecision} retryPolicy={{ transient: spec.retry?.transient ?? 2, wait: spec.retry?.wait ?? 15 }}
@@ -690,6 +702,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
         {tab("history", <>{t("rp.tab.history")} <span className="muted">{histTotal}</span></>)}
       </div>
       <div className="rp-view" role="tabpanel" id="rp-view-setup" aria-labelledby="rp-tab-setup" hidden={view !== "setup"}>
+        <ScheduleCards att={schedAtt} reload={schedReload} flow={flow} onStarted={(f, inp) => { if (f === flow) void openPast(inp); }}
+        onOpenRun={(inp) => void openPast(inp)} onBoard={() => window.dispatchEvent(new Event("afs:open-board"))} />
         <SetupView flow={flow} doc={doc} dirty={dirty} mock={mock} running={running} past={past} openRun={run?.input}
           prefill={prefill} onStarted={(r) => { show(r, true); }}
           queue={queue.queued} queueLog={queue.log} onQueued={loadWaiting}

@@ -68,6 +68,7 @@ def dev_flow(workspace: Path) -> dict[str, Any]:
     }
 
 pytestmark = pytest.mark.e2e
+STATE: dict[str, Any] = {}  # the running studio's own objects (set by the `studio` fixture)
 
 
 def missing(reason: str) -> None:
@@ -166,6 +167,7 @@ def studio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: FakeModel) ->
     monkeypatch.setenv("PROVIDERS_FILE", str(tmp_path / "providers.yaml"))
     monkeypatch.setattr(server_mod, "Runner", lambda base, **k: Runner(base, query_fn=model))
     app = server_mod.create_app(flows, allowed_hosts=["127.0.0.1", "localhost"])
+    STATE["runner"] = app.state.runner  # tests that drive the runner itself (its clock)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

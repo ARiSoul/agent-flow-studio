@@ -96,6 +96,9 @@ class Run:
                "target": self.target, "done_agents": sorted(self.done_agents)}
         if self.status == "decided" and self.holding:  # until when a change of decision holds it
             out["held_until"] = self.holding + HOLD_FOR
+        sched = self.events[0].get("schedule") if self.events else None
+        if isinstance(sched, dict):  # started by a schedule
+            out["schedule"] = sched
         if self.engine is not None:
             out["execution"] = "graph"
             out["nodes"] = dict(self.engine.state)

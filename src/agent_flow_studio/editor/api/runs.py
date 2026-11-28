@@ -91,12 +91,12 @@ def register(app: FastAPI, ctx: Ctx) -> None:
 
     @app.get("/api/flows/{flow}/runs")
     def past_runs(flow: str, limit: int = 30, offset: int = 0, q: str = "",
-                  status: str = "", days: int = 0) -> dict[str, Any]:
-        """The saved runs of a flow (runs/), newest first, a page at a time; `q` and `status`
-        filter them; `stats` are the totals of all of them."""
+                  status: str = "", days: int = 0, by: str = "") -> dict[str, Any]:
+        """The saved runs of a flow (runs/), newest first, a page at a time; `q`, `status` and
+        `by` (schedule | person: who started it) filter them; `stats` are the totals of all."""
         _flow_dir(fb(), flow)
         runs, total = runner.past_page(flow, max(1, min(limit, 200)), max(0, offset), q[:200],
-                                       status[:20])
+                                       status[:20], by[:10])
         return {"runs": runs, "total": total,
                 "stats": runner.past_stats(flow, max(0, min(days, 3650)) or None)}
 

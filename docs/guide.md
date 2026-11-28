@@ -144,6 +144,25 @@ For everyday commands, read [operations.md](../operations.md).
   Reddit (each needs an app that you register with the provider). Secrets and tokens live in the
   system Credential Manager (keyring) or as `${VAR}`.
 
+## Schedules (a flow that runs by itself)
+A schedule runs a flow at set times **while the studio is open**.
+
+1. Open the Run panel and fill in the inputs.
+2. Click **⏱ Schedule…**. The Schedules window opens with these values.
+3. Choose **Daily**, **On days** or **Every** (at least every 5 minutes).
+4. For each input, choose a **Fixed value** or the **Last run of a flow** (a flow and one of its
+   outputs).
+5. Choose the environment and **Tell me** (only problems · every time · never).
+6. Click **Save schedule**.
+
+The Schedules window also opens from **Flow ▾ → Schedules…**, from Flow properties, and from the
+Board (**All schedules…**). A time that passes while the studio is closed never runs by itself:
+a **Missed** card asks you to **Run once now** or **Skip** them. A start that fails, and a
+scheduled run that does not end well, stay under **Needs you** until you dismiss them. A flow
+with autonomy `auto` cannot be scheduled. Schedules belong to this computer
+(`~/.agent-flow-studio/schedules/`), not to the flow. Running with the studio closed (Windows
+Task Scheduler) comes in a later version.
+
 ## Website connectors (a site used like a person)
 For a platform without an API, the **Website** connector type drives a real browser with **your
 own sign-in**: "Sign in" opens the site in a browser window, you sign in there (MFA included) and

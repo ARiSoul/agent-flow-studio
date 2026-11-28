@@ -6,6 +6,7 @@ import { Field, NumberInput } from "../fields";
 import { IOListEditor } from "../IOEditors";
 import { isTyped, SLUG, tidy } from "../model";
 import { useI18n } from "../i18n";
+import { ScheduleLine } from "../Schedules";
 import type { Catalog, Doc, FlowRaw, McpRaw } from "../types";
 import { AUTONOMY, ModelNote, PromptEditor, Sec, type Update, VarChips, WRITE_TOOL_NAMES, csv, insertAt, kv, lines, unkv } from "./shared";
 
@@ -129,6 +130,7 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
           </div>
         </>}
       <IOListEditor root="input" doc={doc} catalog={catalog} update={update} />
+      <Field label={t("sched.title")}><ScheduleLine flow={s.name} /></Field>
         <details className="field schedule">
           <summary className="field-label">{t("insp.schedule")}</summary>
           <span className="field-hint">{t("insp.scheduleHint")}</span>
@@ -190,7 +192,7 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
           pick={(d) => (d.spec.orchestrator = d.spec.orchestrator ?? {})} catalog={catalog} />
       </Field>
       </Sec>
-      <Sec id="flow.advanced" title={t("insp.secAdvanced")}>
+      <Sec id="flow.advanced" anchor="advanced" title={t("insp.secAdvanced")}>
       {catalog.workspace && catalog.workspace.name !== "studio" && <>
         <h3>{t("ctx.flowTitle")}</h3>
         <label className="check">
@@ -209,7 +211,7 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
       </>}
       <h3>{t("insp.writing")}</h3>
       <Field label={t("insp.autonomy")} hint={t("insp.autonomyHint")}>
-        <select value={s.autonomy ?? "approve"} onChange={(e) => set((x) => { x.autonomy = e.target.value as FlowRaw["autonomy"]; })}>
+        <select id="flow-autonomy" value={s.autonomy ?? "approve"} onChange={(e) => set((x) => { x.autonomy = e.target.value as FlowRaw["autonomy"]; })}>
           {AUTONOMY.map((k) => <option key={k} value={k}>{t(`autonomy.${k}`)}</option>)}
         </select>
       </Field>

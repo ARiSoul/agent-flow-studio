@@ -237,6 +237,24 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   `Runner.learn_context` runs `context.reader_flow()` per source (no tools) then
   `historian_flow(root)` (read-only tools) and keeps a **draft** in `runs/@<ws>/.context/`; the
   person saves it (`apply_draft`, records the learned sources) or discards it.
+- `schedules.py` + `editor/runs/scheduling.py` (`ScheduleMixin`) + `editor/api/schedules.py`:
+  schedules (stage 1: `mode: studio`, runs while the studio is open). Stored per machine
+  (`~/.agent-flow-studio/schedules/<ws>.yaml`, `AFS_SCHEDULES_DIR`; entries that do not validate
+  are kept as they are, `broken`), never in flows; state per workspace in
+  `runs/@<ws>/.schedules/state.json` (`checked` in memory, on disk every `SAVE_EVERY`; atomic).
+  `When`: daily · weekly (days) · every N min/h (≥ 5 min); OS local time, `fold=0`. `Runner.tick`
+  → `tick_schedules`: the newest due time within `GRACE` starts (`start`, or `enqueue` when
+  `holds()`), older ones become `missed` (never run by themselves; Run once now / Skip); a run of
+  the same schedule running, decided or queued → `skipped`. Inputs: fixed or the last done run of
+  another flow (hand-off); file inputs refused; `auto` flows and unknown envs refused
+  (`check_schedule`, codes `schedule.*`). The start event carries `schedule` (summary, History
+  `by=schedule|person`); the end of a scheduled run is kept (`_schedule_ended`, notice) until
+  dismissed. `GET /api/schedules-attention` = missed · errors · skipping · ended;
+  `schedText.needsYou` adds them to the "Needs you" count. `Runner.clock` is injectable (tests).
+  Editor: `Schedules.tsx` (window, `ScheduleLine`, `useSchedules`, `openSchedules` event),
+  `ScheduleCards.tsx` (Run panel cards for this flow, Board rows, notices), `schedText.ts` (words,
+  one time format). E2E: `tests/e2e/test_schedules_e2e.py` (fake clock via `STATE["runner"]`,
+  `QUEUE_TICK` 0.2 s).
 - `providers.py`: model providers as data (`providers.yaml` outside git +
   `extensions/<name>/providers.yaml`; kinds `anthropic`·`bedrock`·`vertex`·`foundry`·`gateway`).
   A model `<provider>/<model>` → `compile` sets the session `env` (`session_env`: the CLI's own

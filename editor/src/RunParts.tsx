@@ -21,7 +21,7 @@ export function mediaOf(v: unknown): { kind: "image" | "video"; path: string } |
 export const oneLine = (v: unknown, n = 90) => { const s = pretty(v).replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n)}…` : s; };
 
 export function clock(ts: number | undefined, lang: string): string {
-  return ts ? new Date(ts * 1000).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) : "";
+  return ts ? new Date(ts * 1000).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" }) : "";
 }
 export function when(ts: number | undefined, lang: string): string {
   if (!ts) return "";

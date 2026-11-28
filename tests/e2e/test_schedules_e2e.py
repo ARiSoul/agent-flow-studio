@@ -1,0 +1,172 @@
+"""Schedules in a real browser: a schedule made from the run form, a due time that starts a run
+tagged "scheduled", missed times that wait for the person (Run now / Skip, in the Run panel and
+on the Board), and a flow with auto autonomy refused. The studio's clock is the test's own; the
+schedules file is temporary (tests/conftest.py)."""
+from __future__ import annotations
+
+import re
+import time
+
+import pytest
+import yaml
+
+from agent_flow_studio.editor import server as server_mod
+
+from .conftest import STATE
+
+try:
+    from playwright.sync_api import expect
+except ImportError:  # the fixtures skip (or fail, in CI) with the reason
+    expect = None
+
+pytestmark = pytest.mark.e2e
+H = {"X-Flow-Editor": "1"}
+DAY = 86400
+
+
+@pytest.fixture(autouse=True)
+def fast_clock(monkeypatch):
+    """The queue clock ticks every 0.2 s (the server reads it when it starts)."""
+    monkeypatch.setattr(server_mod, "QUEUE_TICK", 0.2)
+
+
+def at(t: float) -> None:
+    """The studio's schedules now see this time."""
+    STATE["runner"].clock = lambda: t
+
+
+def checked(sid: str, timeout: float = 5) -> None:
+    """Waits until the clock has seen the schedule once (from then on, its times count)."""
+    from agent_flow_studio import workspaces
+    end = time.time() + timeout
+    while time.time() < end:
+        with workspaces.using(workspaces.STUDIO_WS):
+            if STATE["runner"].schedule_state().get(sid, {}).get("checked"):
+                return
+        time.sleep(0.1)
+    pytest.fail(f"the clock never saw the schedule {sid}")
+
+
+def missed(page, sid: str, timeout: float = 5) -> None:
+    """Waits until the clock has recorded the missed times, then tells the page to look again
+    (it would on its own within 15 s)."""
+    from agent_flow_studio import workspaces
+    end = time.time() + timeout
+    while time.time() < end:
+        with workspaces.using(workspaces.STUDIO_WS):
+            if STATE["runner"].schedule_state().get(sid, {}).get("missed"):
+                break
+        time.sleep(0.1)
+    else:
+        pytest.fail(f"no missed times for {sid}")
+    page.evaluate("window.dispatchEvent(new Event('afs:schedules-changed'))")
+
+
+def make(page, studio, **body) -> dict:
+    r = page.request.put(f"{studio}/api/schedules/new", headers=H, data={
+        "flow": "parallel", "when": {"kind": "daily", "time": "09:00"},
+        "inputs": {"topic": {"value": "agents"}}, **body})
+    assert r.ok, r.text()
+    return r.json()
+
+
+def test_a_schedule_made_from_the_run_form(page, studio):
+    page.get_by_role("button", name="Run flow").click()
+    page.get_by_role("textbox", name="Topic *").fill("weekly agents")
+    page.get_by_role("button", name="⏱ Schedule…").click()
+    win = page.get_by_role("dialog", name="Schedules")
+    expect(win.get_by_role("combobox", name="Flow")).to_have_value("parallel")
+    expect(win.get_by_role("textbox", name="Topic *")).to_have_value("weekly agents")  # the form's values
+    win.get_by_role("radio", name="On days").click()
+    days = win.get_by_role("group", name="Days of the week")
+    for d in ("Sat", "Sun"):
+        expect(days.get_by_role("button", name=d)).to_have_attribute("aria-pressed", "false")
+    days.get_by_role("button", name="Fri").click()  # weekdays without Friday
+    win.get_by_role("textbox", name="Name (optional)").fill("Morning research")
+    expect(win).to_contain_text("Mon, Tue, Wed, Thu at 9:00 AM")
+    win.get_by_role("button", name="Save schedule").click()
+    row = win.get_by_role("button", name=re.compile("^Morning research"))
+    expect(row).to_contain_text("On")
+    expect(win.get_by_role("group", name="State of the schedule")).to_contain_text("Next run")
+    page.keyboard.press("Escape")
+    expect(win).to_be_hidden()
+    # Flow properties tells it in one line
+    saved = page.request.get(f"{studio}/api/schedules").json()["schedules"]
+    assert saved[0]["inputs"] == {"topic": {"value": "weekly agents"}}  # depth: the flow's default
+    assert saved[0]["when"]["days"] == ["mon", "tue", "wed", "thu"]
+    assert page.errors == []
+
+
+def test_a_due_time_starts_a_run_tagged_scheduled(page, studio):
+    s = make(page, studio, title="Daily research")
+    checked(s["id"])
+    at(s["next"])  # the time comes
+    page.get_by_role("button", name="Run flow").click()
+    view = page.locator("#rp-view-setup")
+    expect(view).to_be_visible()
+    # the run starts by itself (the flow then waits at its human gate)
+    history = page.get_by_role("tab", name=re.compile("History"))
+    deadline = time.time() + 10
+    while time.time() < deadline and not page.request.get(f"{studio}/api/flows/parallel/runs").json()["runs"]:
+        time.sleep(0.2)
+    runs = page.request.get(f"{studio}/api/flows/parallel/runs?by=schedule").json()["runs"]
+    assert runs and runs[0]["schedule"] == s["id"], runs
+    assert page.request.get(f"{studio}/api/flows/parallel/runs?by=person").json()["runs"] == []
+    history.click()
+    expect(page.locator(".rp-history")).to_contain_text("⏱ scheduled")
+    state = page.request.get(f"{studio}/api/schedules").json()["schedules"][0]
+    assert state["last"]["outcome"] == "started"
+    assert page.errors == []
+
+
+def test_missed_times_wait_for_the_person(page, studio):
+    s = make(page, studio, title="Daily research")
+    checked(s["id"])
+    at(s["next"] + 2 * DAY + 3600)  # the studio "was closed" for three of its times
+    page.get_by_role("button", name="Run flow").click()
+    missed(page, s["id"])
+    card = page.get_by_role("group", name="Missed: Daily research")
+    expect(card).to_be_visible(timeout=20_000)
+    expect(card).to_contain_text("3 times")
+    expect(card).to_contain_text("The studio was closed at these 3 times")
+    assert page.request.get(f"{studio}/api/flows/parallel/runs").json()["runs"] == []  # never by itself
+    card.get_by_role("button", name="Skip all 3").click()
+    expect(card).to_be_hidden()
+    assert page.request.get(f"{studio}/api/schedules-attention").json()["missed"] == []
+    assert page.errors == []
+
+
+def test_missed_times_on_the_board_and_run_now(page, studio):
+    s = make(page, studio, title="Daily research")
+    checked(s["id"])
+    at(s["next"] + DAY + 3600)
+    page.get_by_role("button", name="Board").click()
+    missed(page, s["id"])
+    row = page.locator(".board-item.sched-missed")
+    expect(row).to_contain_text("Missed: Daily research", timeout=20_000)
+    expect(page.locator(".board-card", has_text="Parallel research")).to_contain_text("⏱ Daily at 9:00 AM")
+    row.get_by_role("button", name="Run once now: Daily research").click()
+    expect(row).to_be_hidden()
+    deadline = time.time() + 10
+    while time.time() < deadline and not page.request.get(f"{studio}/api/flows/parallel/runs").json()["runs"]:
+        time.sleep(0.2)
+    run = page.request.get(f"{studio}/api/flows/parallel/runs").json()["runs"][0]
+    assert run["schedule"] == s["id"]
+    assert re.fullmatch(rf"parallel-s{s['id']}-\d{{8}}-\d{{4}}", run["input"]), run["input"]
+    assert page.errors == []
+
+
+def test_a_flow_with_auto_autonomy_is_refused(page, studio, tmp_path):
+    flow = yaml.safe_load((tmp_path / "flows" / "dev" / "flow.yaml").read_text(encoding="utf-8"))
+    (tmp_path / "flows" / "dev" / "flow.yaml").write_text(
+        yaml.safe_dump({**flow, "autonomy": "auto"}, sort_keys=False), encoding="utf-8")
+    page.get_by_role("button", name="Flow actions").click()
+    page.get_by_role("menuitem", name="Schedules…").click()
+    win = page.get_by_role("dialog", name="Schedules")
+    win.get_by_role("combobox", name="Flow").select_option("dev")
+    win.get_by_role("textbox", name="Task *").fill("tidy the code")
+    win.get_by_role("button", name="Save schedule").click()
+    expect(win.get_by_role("alert")).to_contain_text("writes without asking")
+    expect(win.get_by_role("button", name="Open Flow properties")).to_be_visible()
+    assert page.request.get(f"{studio}/api/schedules").json()["schedules"] == []
+    assert page.errors == []

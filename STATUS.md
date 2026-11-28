@@ -4,7 +4,31 @@ Hand-over file between machines/accounts. **When you start:** read this. **When 
 update "Current state" and "Next steps", add a line to the "Log" (date, machine/account in generic
 terms — no emails —, what was done) and commit + push.
 
-## Where we stopped (2026-11-27, home machine / account B)
+## Where we stopped (2026-11-28, evening, home machine / account B)
+- **Scheduler, stage 1 of 3** (decided with the user: 3 stages, each reviewed by the three
+  reviewers and committed). A flow runs by itself at set times **while the studio is open**:
+  daily, on chosen weekdays, or every N minutes/hours (at least 5 min). Schedules live on this
+  machine (`~/.agent-flow-studio/schedules/<workspace>.yaml`, `AFS_SCHEDULES_DIR`), never in the
+  flow; their state in `runs/@<ws>/.schedules/state.json`. The queue clock fires due times (start,
+  or queue behind a hold; never a second run of the same schedule); times that passed while the
+  studio was closed are **never run by themselves**: "Missed" cards (Run once now / Skip all) in
+  the Run panel, the Board and the window. A failed start and a scheduled run that did not end well
+  stay as cards until dismissed; "Tell me" = problems · always · never. Inputs: a fixed value or
+  the last finished run of another flow (hand-off); files not yet; a flow that must compute its
+  inputs starts with an action/agent step (the UI says so). `auto` flows are refused. Editor:
+  Schedules window (`Schedules.tsx`), "⏱ Schedule…" on New run (prefilled), Flow ▾ "Schedules…",
+  the Schedules line in Flow properties, the Board ("All schedules…", Next scheduled runs, ⏱ chip
+  on cards, missed rows), History tag "⏱ scheduled" + "Started by" filter. Reviewed to 10/10 by
+  DevOps, designer and end user (4 rounds).
+- **Next (stage 2):** cron expressions (a pure 5-field parser), inputs from a connector read
+  action + field, a native Windows notification. **Stage 3:** the Windows Task Scheduler (runs
+  with the studio closed; explicit button with confirmation; CLI `--schedule <id>`) and the
+  pre-approved connector notice (only that action and that text).
+- Also committed earlier today (not pushed): the split of the largest editor files
+  (`appParts/layoutHelpers|canvasHandlers|shortcuts`, `connParts/`, `RunPanelParts.tsx`, styles
+  in `css/` by area).
+
+## Where we stopped earlier (2026-11-27, home machine / account B)
 - **Backend split** (no behaviour change): `editor/server.py` (1895 lines) → the app + routers
   in `editor/api/`; `editor/runner.py` (2112 lines) → the `Runner` + mixins and helpers in
   `editor/runs/`. Same 106 API routes; all tests pass; a new test caught and keeps fixed the
@@ -349,7 +373,7 @@ have English names. No YAML key, enum value, tool id or env var changed, so old 
 7. [x] Translate backend messages (validation, errors, input reasons such as "required") to the
    UI language (done 2026-11-20, second machine).
 8. [x] Make building flows much easier (done 2026-11-28: start cards, Get started guide, click-to-add,
-   problem badges, watch-value template). Next: a scheduler (run a flow every day from the studio). The first real flow by hand (website action → compare
+   problem badges, watch-value template). The first real flow by hand (website action → compare
    with the last run → message) took many rounds; with the assistant it worked. Ideas: starters
    for common patterns ("check a value and compare it with the last run"), the assistant as the
    default way to start a flow, a guided wizard, clearer empty states and hints on the canvas.
@@ -358,6 +382,10 @@ have English names. No YAML key, enum value, tool id or env var changed, so old 
    start a run and show running flows; "Fill from a run" could also take files; copy a whole
    run's inputs to another flow; the assistant could propose splitting a big flow into
    subflows.
+
+16. [ ] **Scheduler, stages 2 and 3** (stage 1 done 2026-11-28): stage 2 = cron, inputs from a
+    connector read action + field, native Windows notification; stage 3 = Windows Task
+    Scheduler / cron registration (studio closed), CLI `--schedule`, pre-approved connector notice.
 
 10. [ ] Files for agents, next: sound of a video (a transcription tool), PDF and Office files,
    images/videos in the workspace folder (`workspace.read` shows images; no video there yet).
@@ -664,3 +692,8 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-11-28 · home machine (account B) · Building a first flow made easier (start cards, Get started
   guide, click-to-add with links, problem badges, run inputs card, Save and run, watch-value template)
   and the building panels regrouped; reviewed by DevOps, designer and end user.
+- 2026-11-28 · home machine (account B) · Largest editor files split (App, Connections, RunPanel,
+  styles by area); no behaviour change.
+- 2026-11-28 · home machine (account B) · Scheduler stage 1: schedules in the studio (daily, weekdays,
+  every N), missed times wait for the person, error/end cards, Schedules window, Board and History
+  parts; reviewed by DevOps, designer and end user.

@@ -1,0 +1,367 @@
+"""Schedules (stage 1, inside the running studio): the times, the checks, the clock that starts
+due runs, missed times that wait for the person, no stacking, inputs from another flow's run,
+and the API. The clock is the test's own (`Runner.clock`); no real model is called."""
+import asyncio
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from agent_flow_studio import schedules as sch
+from agent_flow_studio import workspaces
+from agent_flow_studio.editor.runner import Runner
+from agent_flow_studio.editor.server import create_app
+from agent_flow_studio.messages import MsgError
+from agent_flow_studio.tools import io as io_tool
+
+sys.path.insert(0, str(Path(__file__).parent))  # the fake SDK helpers of the engine tests
+from test_engine import agent_query, write_flow
+from test_handoff import ANALYSIS, IMPL
+
+H = {"X-Flow-Editor": "1"}
+
+
+def ts(text: str) -> float:
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").timestamp()
+
+
+def local(t: float) -> str:
+    return datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M")
+
+
+# --- times ------------------------------------------------------------------------------------
+@pytest.mark.parametrize("when, after, expected", [
+    ({"kind": "daily", "time": "09:00"}, "2026-03-02 08:59", "2026-03-02 09:00"),
+    ({"kind": "daily", "time": "09:00"}, "2026-03-02 09:00", "2026-03-03 09:00"),
+    ({"kind": "weekly", "time": "08:30", "days": ["mon", "fri"]}, "2026-03-02 09:00", "2026-03-06 08:30"),
+    ({"kind": "weekly", "time": "08:30", "days": ["sun"]}, "2026-03-02 09:00", "2026-03-08 08:30"),
+])
+def test_next_time(when, after, expected):
+    assert local(sch.next_after(sch.When.model_validate(when), ts(after))) == expected
+
+
+def test_every_counts_from_the_anchor():
+    w = sch.When(kind="every", every=15, unit="minutes")
+    a = ts("2026-03-02 10:07")
+    assert local(sch.next_after(w, a + 1, a)) == "2026-03-02 10:22"
+    assert local(sch.next_after(w, a - 100, a)) == "2026-03-02 10:07"
+    n, first, _ = sch.due_between(w, a, a + 30 * 86400, a)  # a month: counted, not listed
+    assert n == 30 * 96 and local(first) == "2026-03-02 10:22"
+    assert sch.due_between(sch.When(kind="daily", time="09:00"), ts("2026-03-01 10:00"),
+                           ts("2026-03-04 10:00"))[0] == 3
+
+
+@pytest.mark.parametrize("when, code", [
+    ({"kind": "every", "every": 2, "unit": "minutes"}, "at least every 5 minutes"),
+    ({"kind": "daily", "time": "24:00"}, "not a time of day"),
+    ({"kind": "weekly", "time": "09:00", "days": []}, "at least one day"),
+])
+def test_bad_times(when, code):
+    with pytest.raises(ValueError, match=code):
+        sch.When.model_validate(when)
+
+
+def test_no_secrets_and_whole_sources():
+    with pytest.raises(ValueError, match="looks like a secret"):
+        sch.Schedule(id="a", flow="f", when={"kind": "daily"},
+                     inputs={"k": {"value": "ghp_" + "a1B2c3D4e5" * 3}})
+    with pytest.raises(ValueError, match="both the flow and its output"):
+        sch.InputSource(flow="x")
+
+
+def test_saved_per_workspace_on_this_machine(tmp_path):
+    s = sch.Schedule(id="daily", flow="analysis", when={"kind": "daily", "time": "07:15"})
+    sch.save_all("shop", {"daily": s})
+    assert sch.schedules_file("shop").parent == tmp_path / "schedules"  # the conftest safety net
+    assert sch.load_all("shop")["daily"].when.time == "07:15"
+    assert sch.load_all("other") == {}
+    assert sch.run_id("analysis", "daily", ts("2026-03-02 07:15")) == "analysis-sdaily-20260302-0715"
+    assert len(sch.run_id("a" * 40, "b" * 40, 0)) <= 40
+
+
+# --- the clock --------------------------------------------------------------------------------
+@pytest.fixture
+def shop(tmp_path) -> workspaces.Workspace:
+    ws = workspaces.create("shop", "local")
+    write_flow(ws.flows_dir, ANALYSIS)
+    write_flow(ws.flows_dir, IMPL)
+    return ws
+
+
+def _runner(tmp_path):
+    q = agent_query({"planner": lambda rid, n: {"plan": f"# Plan {n}\nDo it.", "size": 3},
+                     "coder": lambda rid, n: {"done": True}})
+    return Runner(tmp_path / "flows", q)
+
+
+def _tick(rn: Runner, at: str):
+    """One tick of the queue clock at that local time; waits for the runs it started."""
+    async def go():
+        rn.clock = lambda: ts(at)
+        rn.tick()
+        for r in list(rn.runs.values()):
+            while r.task and not r.task.done():
+                await asyncio.sleep(0.01)
+    asyncio.run(go())
+
+
+def _state(ws):
+    with workspaces.using(ws):
+        return Runner(None).schedule_state()
+
+
+def test_a_due_time_starts_its_flow(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"plan": sch.Schedule(id="plan", flow="analysis", when={
+        "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "login"}})})
+    _tick(rn, "2026-03-02 08:00")  # a new schedule counts from now on
+    assert not rn.runs
+    _tick(rn, "2026-03-02 08:59")
+    assert not rn.runs
+    _tick(rn, "2026-03-02 09:00")
+    (run,) = rn.runs.values()
+    assert run.status == "done" and run.input == "analysis-splan-20260302-0900"
+    assert run.events[0]["schedule"] == {"id": "plan", "due": ts("2026-03-02 09:00"), "how": "schedule"}
+    assert run.summary()["schedule"]["id"] == "plan"
+    with workspaces.using(shop):
+        assert rn.past_runs("analysis")[0]["schedule"] == "plan"
+        assert io_tool.flow_inputs(run.input)["feature"] == "login"
+    assert _state(shop)["plan"]["last"]["outcome"] == "started"
+    _tick(rn, "2026-03-02 09:00")  # the same time never starts twice
+    assert len(rn.runs) == 1
+
+
+def test_missed_times_wait_for_the_person(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"plan": sch.Schedule(id="plan", flow="analysis", when={
+        "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-01 08:00")
+    _tick(rn, "2026-03-03 12:00")  # the studio was closed: 01, 02 and 03 at 09:00 passed
+    assert not rn.runs  # never run by themselves
+    missed = _state(shop)["plan"]["missed"]
+    assert missed["count"] == 3 and local(missed["last"]) == "2026-03-03 09:00"
+    with workspaces.using(shop):
+        (card,) = rn.schedule_attention()["missed"]
+        assert card["schedule"] == "plan" and card["count"] == 3
+        rn.skip_missed("plan")
+        assert rn.schedule_attention()["missed"] == []
+
+
+def test_a_late_tick_starts_the_newest_time_only(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"plan": sch.Schedule(id="plan", flow="analysis", when={
+        "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-01 08:00")
+    _tick(rn, "2026-03-02 09:00")  # 01 09:00 was missed, 02 09:00 is due now
+    assert len(rn.runs) == 1
+    assert _state(shop)["plan"]["missed"]["count"] == 1
+
+
+def test_run_now_answers_the_missed_times(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"plan": sch.Schedule(id="plan", flow="analysis", when={
+        "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-01 08:00")
+    _tick(rn, "2026-03-03 12:00")
+
+    async def go():
+        with workspaces.using(shop):
+            out = rn.run_schedule_now("plan")
+        assert out["outcome"] == "started" and out["how"] == "now"
+        for r in rn.runs.values():
+            while r.task and not r.task.done():
+                await asyncio.sleep(0.01)
+    asyncio.run(go())
+    assert "missed" not in _state(shop)["plan"]
+
+
+def test_never_stacks_on_its_own_queued_run(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"plan": sch.Schedule(id="plan", flow="analysis", when={
+        "kind": "every", "every": 10, "unit": "minutes"}, inputs={"feature": {"value": "x"}},
+        anchor=ts("2026-03-02 09:00"))})
+    rn.queued.append({"id": "q1", "flow": "analysis", "workspace": "shop", "_ws": shop,
+                      "_env": None, "_kw": {"schedule": {"id": "plan"}}})
+    rn.holds = lambda: [{"kind": "running"}]  # type: ignore[method-assign]  # the queue holds
+    _tick(rn, "2026-03-02 08:00")
+    for i, at in enumerate(["09:10", "09:20", "09:30"], 1):
+        _tick(rn, f"2026-03-02 {at}")
+        st = _state(shop)["plan"]
+        assert st["last"]["outcome"] == "skipped" and st["skips"] == i
+    with workspaces.using(shop):
+        assert rn.schedule_attention()["skipping"][0]["skips"] == 3
+
+
+def test_inputs_from_the_last_run_of_another_flow(shop, tmp_path):
+    rn = _runner(tmp_path)
+
+    async def first():
+        with workspaces.using(shop):
+            r = rn.start("analysis", run_id="a1", inputs={"feature": "login"})
+        while r.task and not r.task.done():
+            await asyncio.sleep(0.01)
+    asyncio.run(first())
+    sch.save_all("shop", {"build": sch.Schedule(id="build", flow="impl", when={
+        "kind": "daily", "time": "09:00"}, inputs={"plan": {"flow": "analysis",
+                                                            "output": "planner.plan"}})})
+    _tick(rn, "2026-03-02 08:00")
+    _tick(rn, "2026-03-02 09:00")
+    run = next(r for r in rn.runs.values() if r.flow == "impl")
+    assert run.status == "done"
+    with workspaces.using(shop):
+        assert io_tool.handoff(run.input)["plan"] == {"flow": "analysis", "run": "a1",
+                                                      "agent": "planner", "output": "plan"}
+        assert io_tool.flow_inputs(run.input)["plan"].startswith("# Plan")
+
+
+def test_checks_before_saving(shop, tmp_path):
+    rn = _runner(tmp_path)
+    with workspaces.using(shop):
+        rn.check_schedule(sch.Schedule(id="a", flow="analysis", when={"kind": "daily"},
+                                       inputs={"feature": {"value": "x"}}))
+        with pytest.raises(MsgError) as e:
+            rn.check_schedule(sch.Schedule(id="a", flow="analysis", when={"kind": "daily"},
+                                           inputs={"nope": {"value": 1}}))
+        assert {m.code for m in e.value.msgs} == {"schedule.input_unknown", "schedule.input_missing"}
+        with pytest.raises(MsgError, match="not found"):
+            rn.check_schedule(sch.Schedule(id="a", flow="ghost", when={"kind": "daily"}))
+    write_flow(shop.flows_dir, {**ANALYSIS, "name": "wild", "autonomy": "auto"})
+    with workspaces.using(shop), pytest.raises(MsgError) as e:
+        rn.check_schedule(sch.Schedule(id="a", flow="wild", when={"kind": "daily"},
+                                       inputs={"feature": {"value": "x"}}))
+    assert e.value.msgs[0].code == "schedule.auto_flow"
+
+
+# --- the API ----------------------------------------------------------------------------------
+def test_api(tmp_path):
+    flows = tmp_path / "flows"
+    write_flow(flows, ANALYSIS)
+    c = TestClient(create_app(flows, allowed_hosts=["testserver"]))
+    body = {"flow": "analysis", "title": "Morning plan", "when": {"kind": "weekly", "time": "08:00",
+                                                                 "days": ["mon"]},
+            "inputs": {"feature": {"value": "login"}}}
+    r = c.put("/api/schedules/new", json=body, headers=H)
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert len(sid) == 4 and r.json()["next"] > 0
+    assert [s["id"] for s in c.get("/api/schedules").json()["schedules"]] == [sid]
+    assert c.get("/api/schedules?flow=other").json()["schedules"] == []
+    r = c.post("/api/schedules/preview", json={"when": {"kind": "daily", "time": "06:00"}}, headers=H)
+    assert len(r.json()["times"]) == 5
+    r = c.put(f"/api/schedules/{sid}", json={**body, "when": {"kind": "every", "every": 1,
+                                                                "unit": "minutes"},
+                                              "inputs": {}}, headers=H)
+    assert r.status_code == 422
+    codes = {p.get("code") for p in r.json()["detail"]["problems"]}
+    assert "schedule.every_too_small" in codes
+    r = c.put(f"/api/schedules/{sid}", json={**body, "inputs": {}}, headers=H)
+    assert [p["code"] for p in r.json()["detail"]["problems"]] == ["schedule.input_missing"]
+    assert c.put("/api/schedules/new", json=body).status_code in (400, 403)  # no editor header
+    assert c.get("/api/schedules-attention").json() == {"missed": [], "errors": [], "skipping": [],
+                                                         "ended": []}
+    assert c.post(f"/api/schedules/{sid}/dismiss", json={"what": "x"}, headers=H).status_code == 400
+    assert c.post(f"/api/schedules/{sid}/skip-missed", headers=H).json() == {"ok": True}
+    assert c.delete(f"/api/schedules/{sid}", headers=H).json() == {"ok": True}
+    assert c.delete(f"/api/schedules/{sid}", headers=H).status_code == 404
+
+
+# --- round 2: errors are told, broken entries are kept, ids never collide, summer time -----------
+def test_a_start_that_fails_is_told_and_never_stops_the_others(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {
+        "a": sch.Schedule(id="a", flow="impl", when={"kind": "daily", "time": "09:00"},
+                          inputs={"plan": {"flow": "analysis", "output": "planner.plan"}}),
+        "b": sch.Schedule(id="b", flow="analysis", when={"kind": "daily", "time": "09:00"},
+                          inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-02 08:00")
+    _tick(rn, "2026-03-02 09:00")  # a: analysis has no finished run yet; b still starts
+    st = _state(shop)
+    assert st["a"]["last"]["outcome"] == "error" and "no finished run" in st["a"]["last"]["message"]
+    assert st["b"]["last"]["outcome"] == "started"
+    with workspaces.using(shop):
+        (err,) = rn.schedule_attention()["errors"]
+        assert err["schedule"] == "a" and err["title"] == "Implementation"
+        rn.dismiss_schedule("a", "error")
+        assert rn.schedule_attention()["errors"] == []
+
+
+def test_an_unexpected_error_is_recorded_not_raised(shop, tmp_path, monkeypatch):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"b": sch.Schedule(id="b", flow="analysis", when={
+        "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-02 08:00")
+    monkeypatch.setattr(rn, "_schedule_inputs", lambda s: (_ for _ in ()).throw(KeyError("boom")))
+    _tick(rn, "2026-03-02 09:00")
+    assert _state(shop)["b"]["last"]["outcome"] == "error"
+    _tick(rn, "2026-03-02 09:01")  # not fired again
+    assert not rn.runs
+
+
+def test_the_end_of_a_scheduled_run_is_kept_until_seen(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"b": sch.Schedule(id="b", flow="analysis", notice="always", when={
+        "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-02 08:00")
+    _tick(rn, "2026-03-02 09:00")
+    with workspaces.using(shop):
+        (end,) = rn.schedule_attention()["ended"]
+        assert end["status"] == "done" and end["input"] == "analysis-sb-20260302-0900"
+        rn.dismiss_schedule("b", "ended")
+        assert rn.schedule_attention()["ended"] == []
+
+
+def test_run_ids_never_collide(shop, tmp_path):
+    rn = _runner(tmp_path)
+    s = sch.Schedule(id="b", flow="analysis", when={"kind": "daily"}, inputs={"feature": {"value": "x"}})
+    with workspaces.using(shop):
+        first = rn._free_run_id(s, ts("2026-03-02 09:00"))
+        io_tool.run_dir(first).mkdir(parents=True)
+        assert rn._free_run_id(s, ts("2026-03-02 09:00")) == first + "-2"
+
+
+def test_broken_entries_stay_in_the_file(tmp_path):
+    f = sch.schedules_file("shop")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(yaml.safe_dump({"version": 1, "schedules": {
+        "odd": {"flow": "x", "when": {"kind": "monthly"}}}}), encoding="utf-8")
+    assert sch.load_all("shop") == {} and "odd" in sch.broken("shop")
+    sch.save_all("shop", {"a": sch.Schedule(id="a", flow="f", when={"kind": "daily"})})
+    assert set(sch.broken("shop")) == {"odd"} and set(sch.load_all("shop")) == {"a"}
+    sch.save_all("shop", {}, drop={"odd"})
+    assert sch.broken("shop") == {}
+
+
+def test_check_refuses_an_unknown_environment(shop, tmp_path):
+    rn = _runner(tmp_path)
+    with workspaces.using(shop), pytest.raises(MsgError) as e:
+        rn.check_schedule(sch.Schedule(id="a", flow="analysis", env="nowhere", when={"kind": "daily"},
+                                       inputs={"feature": {"value": "x"}}))
+    assert [m.code for m in e.value.msgs] == ["schedule.env_unknown"]
+
+
+@pytest.mark.skipif(not hasattr(__import__("time"), "tzset"), reason="POSIX only (time.tzset)")
+def test_summer_time_in_lisbon(monkeypatch):
+    import time as _time
+    monkeypatch.setenv("TZ", "Europe/Lisbon")
+    _time.tzset()
+    try:
+        nine = sch.When(kind="daily", time="09:00")
+        # across the spring change (29 March 2026, 01:00 → 02:00), 09:00 stays 09:00
+        assert local(sch.next_after(nine, ts("2026-03-28 10:00"))) == "2026-03-29 09:00"
+        assert local(sch.next_after(nine, ts("2026-03-29 10:00"))) == "2026-03-30 09:00"
+        # a time inside the skipped hour runs one hour later that day
+        gap = sch.When(kind="daily", time="01:30")
+        assert local(sch.next_after(gap, ts("2026-03-29 00:00"))) == "2026-03-29 02:30"
+        # the hour that happens twice in autumn (25 October 2026): once
+        twice = sch.When(kind="daily", time="01:30")
+        a = ts("2026-10-25 00:00")
+        assert sch.due_between(twice, a, a + 6 * 3600)[0] == 1
+        # every N counts in real time: 2 h after 00:00 across the change is 01:00 (02:00 - 1 h)
+        every = sch.When(kind="every", every=2, unit="hours")
+        assert local(sch.next_after(every, a + 1, a)) == "2026-10-25 01:00"
+    finally:
+        monkeypatch.delenv("TZ")
+        _time.tzset()

@@ -30,6 +30,7 @@ from .api import connectors as connectors_routes
 from .api import flows as flows_routes
 from .api import providers as providers_routes
 from .api import runs as runs_routes
+from .api import schedules as schedules_routes
 from .api import workspaces as workspaces_routes
 from .api.common import (
     CSRF_HEADER,
@@ -135,6 +136,7 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
     providers_routes.register(app, ctx)
     flows_routes.register(app, ctx)
     runs_routes.register(app, ctx)
+    schedules_routes.register(app, ctx)
     workspaces_routes.register(app, ctx)
 
     if (STATIC / "index.html").is_file():
