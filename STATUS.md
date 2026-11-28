@@ -20,10 +20,17 @@ terms — no emails —, what was done) and commit + push.
   the Schedules line in Flow properties, the Board ("All schedules…", Next scheduled runs, ⏱ chip
   on cards, missed rows), History tag "⏱ scheduled" + "Started by" filter. Reviewed to 10/10 by
   DevOps, designer and end user (4 rounds).
-- **Next (stage 2):** cron expressions (a pure 5-field parser), inputs from a connector read
-  action + field, a native Windows notification. **Stage 3:** the Windows Task Scheduler (runs
-  with the studio closed; explicit button with confirmation; CLI `--schedule <id>`) and the
-  pre-approved connector notice (only that action and that text).
+- **Scheduler, stage 2 of 3** (done, reviewed to 10/10 by the three reviewers): **cron**
+  (`cron.py`, a pure 5-field parser; said in words where it is common — "Weekdays at 9:00 AM",
+  "Every 30 minutes, 8:00 AM–6:59 PM, Mon–Fri" —, else "Custom rule (cron …)"; at least 5
+  minutes between runs); an input **read with a connector** just before the run (a read action,
+  fixed params, a field path, an optional pattern; no model; time limits; "Test the read";
+  audited with names only; error text masked); an optional **Windows notification** while the
+  studio is open (missed / did not start / ended, at most once an hour for the same notice; fixed
+  texts, never the reason; "Send a test notification").
+- **Next (stage 3):** the Windows Task Scheduler (runs with the studio closed; explicit button
+  with confirmation; CLI `--schedule <id>`), the pre-approved connector notice (only that action
+  and that text), and for the desktop toast: a click that opens the run, and the UI language.
 - Also committed earlier today (not pushed): the split of the largest editor files
   (`appParts/layoutHelpers|canvasHandlers|shortcuts`, `connParts/`, `RunPanelParts.tsx`, styles
   in `css/` by area).
@@ -383,9 +390,9 @@ have English names. No YAML key, enum value, tool id or env var changed, so old 
    run's inputs to another flow; the assistant could propose splitting a big flow into
    subflows.
 
-16. [ ] **Scheduler, stages 2 and 3** (stage 1 done 2026-11-28): stage 2 = cron, inputs from a
-    connector read action + field, native Windows notification; stage 3 = Windows Task
-    Scheduler / cron registration (studio closed), CLI `--schedule`, pre-approved connector notice.
+16. [ ] **Scheduler, stage 3** (stages 1 and 2 done 2026-11-28): Windows Task Scheduler / cron
+    registration (studio closed), CLI `--schedule`, pre-approved connector notice; toast click
+    opens the run; toast texts in the UI language.
 
 10. [ ] Files for agents, next: sound of a video (a transcription tool), PDF and Office files,
    images/videos in the workspace folder (`workspace.read` shows images; no video there yet).
@@ -697,3 +704,5 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-11-28 · home machine (account B) · Scheduler stage 1: schedules in the studio (daily, weekdays,
   every N), missed times wait for the person, error/end cards, Schedules window, Board and History
   parts; reviewed by DevOps, designer and end user.
+- 2026-11-28 · home machine (account B) · Scheduler stage 2: cron (in words), inputs read with a
+  connector (Test the read), Windows notifications; reviewed by DevOps, designer and end user.

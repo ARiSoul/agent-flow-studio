@@ -170,3 +170,70 @@ def test_a_flow_with_auto_autonomy_is_refused(page, studio, tmp_path):
     expect(win.get_by_role("button", name="Open Flow properties")).to_be_visible()
     assert page.request.get(f"{studio}/api/schedules").json()["schedules"] == []
     assert page.errors == []
+
+
+# --- stage 2: cron, an input read with a connector, the desktop notification ----------------------
+SHOP = {"type": "http_api", "base_url": "https://shop.example.invalid", "auth": {"method": "none"},
+        "actions": {"price": {"description": "One product's page.", "path": "/p/{sku}",
+                              "params": {"sku": {"description": "The product code."}}}}}
+
+
+def test_a_cron_schedule(page, studio):
+    page.get_by_role("button", name="Flow actions").click()
+    page.get_by_role("menuitem", name="Schedules…").click()
+    win = page.get_by_role("dialog", name="Schedules")
+    win.get_by_role("textbox", name="Topic *").fill("agents")
+    win.get_by_role("radio", name="Cron").click()
+    cron = win.get_by_role("textbox", name="Cron expression")
+    cron.fill("* * * * *")
+    win.get_by_role("button", name="Save schedule").click()
+    expect(win.get_by_text("At least 5 minutes between runs")).to_be_visible()
+    expect(cron).to_have_attribute("aria-invalid", "true")
+    win.get_by_role("button", name=re.compile(re.escape("0 9 * * 1-5"))).click()
+    expect(cron).to_have_value("0 9 * * 1-5")
+    win.get_by_role("button", name="Save schedule").click()
+    expect(win.get_by_role("button", name=re.compile("^Parallel research"))).to_contain_text("Weekdays at 9:00 AM")
+    saved = page.request.get(f"{studio}/api/schedules").json()["schedules"][0]
+    assert saved["when"]["kind"] == "cron" and saved["when"]["cron"] == "0 9 * * 1-5"
+    assert page.errors == []
+
+
+def test_an_input_read_with_a_connector(page, studio, monkeypatch):
+    from agent_flow_studio.connections import actions
+    calls = []
+
+    async def fake_run(name, action, params=None, **kw):  # the site, as the server would see it
+        calls.append((name, action, params))
+        return {"status": 200, "body": {"item": {"price": "Now 19.90 EUR"}}}
+    monkeypatch.setattr(actions, "run", fake_run)
+    assert page.request.put(f"{studio}/api/connections/shop", headers=H, data=SHOP).ok
+    page.get_by_role("button", name="Flow actions").click()
+    page.get_by_role("menuitem", name="Schedules…").click()
+    win = page.get_by_role("dialog", name="Schedules")
+    win.get_by_role("radiogroup", name="Where Topic comes from").get_by_role("radio", name="Read with a connector").click()
+    expect(win.get_by_role("combobox", name="Connector")).to_have_value("shop")
+    expect(win.get_by_role("combobox", name="Read action")).to_have_value("price")
+    win.get_by_role("textbox", name="sku *").fill("K1")
+    win.get_by_role("textbox", name="Field *").fill("item.price")
+    win.get_by_text("Take only a part (regular expression)").click()
+    win.get_by_role("textbox", name="Take only a part (regular expression)").fill("([0-9.]+)")
+    win.get_by_role("button", name="Test the read").click()
+    expect(win.get_by_role("status").filter(has_text="Value now")).to_have_text("Value now: 19.90 (text)")
+    win.get_by_role("checkbox", name="Also as a Windows notification").check()
+    win.get_by_role("button", name="Save schedule").click()
+    expect(win.get_by_role("group", name="State of the schedule")).to_be_visible()
+    s = page.request.get(f"{studio}/api/schedules").json()["schedules"][0]
+    assert s["desktop"] is True
+    assert s["inputs"]["topic"] == {"connector": "shop", "action": "price", "params": {"sku": "K1"},
+                                    "field": "item.price", "match": "([0-9.]+)"}
+    checked(s["id"])
+    at(s["next"])  # the time comes: the studio reads the price, then starts the run
+    deadline = time.time() + 10
+    while time.time() < deadline and not page.request.get(f"{studio}/api/flows/parallel/runs").json()["runs"]:
+        time.sleep(0.2)
+    run = page.request.get(f"{studio}/api/flows/parallel/runs").json()["runs"][0]
+    assert run["schedule"] == s["id"]
+    io = page.request.get(f"{studio}/api/io/{run['input']}?flow=parallel")
+    assert "19.90" in io.text(), io.text()[:300]
+    assert len(calls) == 2  # Test now, then the scheduled read
+    assert page.errors == []

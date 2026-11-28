@@ -242,15 +242,26 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   (`~/.agent-flow-studio/schedules/<ws>.yaml`, `AFS_SCHEDULES_DIR`; entries that do not validate
   are kept as they are, `broken`), never in flows; state per workspace in
   `runs/@<ws>/.schedules/state.json` (`checked` in memory, on disk every `SAVE_EVERY`; atomic).
-  `When`: daily · weekly (days) · every N min/h (≥ 5 min); OS local time, `fold=0`. `Runner.tick`
+  `When`: daily · weekly (days) · every N min/h · cron (`cron.py`, 5 fields, `*`-fields are
+  "any" like cron; ≥ 5 min between runs; `due_between` counts up to `CRON_COUNT`); OS local time,
+  `fold=0`. `Runner.tick`
   → `tick_schedules`: the newest due time within `GRACE` starts (`start`, or `enqueue` when
   `holds()`), older ones become `missed` (never run by themselves; Run once now / Skip); a run of
   the same schedule running, decided or queued → `skipped`. Inputs: fixed or the last done run of
-  another flow (hand-off); file inputs refused; `auto` flows and unknown envs refused
+  another flow (hand-off), or read with a connector's **read** action just before the run
+  (`InputSource.connector/action/params/field/match`; `try_read`: `READ_TIMEOUT`, the pattern in
+  its own 2 threads with `MATCH_TIMEOUT`, `risky_pattern` refused at save, `mask()` on error and
+  field text; the read runs in a task, `_sched_reading` keeps the schedule busy; audit
+  `schedule_input` with names only; `POST /api/schedules/test-read`); file inputs refused; `auto`
+  flows and unknown envs refused
   (`check_schedule`, codes `schedule.*`). The start event carries `schedule` (summary, History
   `by=schedule|person`); the end of a scheduled run is kept (`_schedule_ended`, notice) until
   dismissed. `GET /api/schedules-attention` = missed · errors · skipping · ended;
   `schedText.needsYou` adds them to the "Needs you" count. `Runner.clock` is injectable (tests).
+  `Schedule.desktop` → `notify.py` (Windows toast through a fixed PowerShell script with base64
+  text; macOS/Linux tools; `AFS_NOTIFY_OFF=1` in tests): fixed texts, the same notice at most
+  once an hour (`TOLD_AGAIN`); `POST /api/notify-test`. `schedText.describeCron` says common cron
+  rules in words.
   Editor: `Schedules.tsx` (window, `ScheduleLine`, `useSchedules`, `openSchedules` event),
   `ScheduleCards.tsx` (Run panel cards for this flow, Board rows, notices), `schedText.ts` (words,
   one time format). E2E: `tests/e2e/test_schedules_e2e.py` (fake clock via `STATE["runner"]`,

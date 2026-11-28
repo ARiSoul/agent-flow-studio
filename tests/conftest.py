@@ -69,6 +69,7 @@ def _connection_files(tmp_path, monkeypatch):
     monkeypatch.setenv("CONNECTIONS_FILE", str(tmp_path / "connections.yaml"))
     monkeypatch.setenv("PROVIDERS_FILE", str(tmp_path / "providers.yaml"))
     monkeypatch.setenv("AFS_SCHEDULES_DIR", str(tmp_path / "schedules"))
+    monkeypatch.setenv("AFS_NOTIFY_OFF", "1")  # no desktop notification from a test
     monkeypatch.setenv("AFS_PUBLIC_CONNECTIONS_FILE", str(tmp_path / "connections.public.yaml"))
 
 

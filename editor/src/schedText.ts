@@ -3,11 +3,18 @@
 
 import type { MessageKey } from "./i18n/en";
 
-export type When = { kind: "daily" | "weekly" | "every"; time: string; days: string[]; every: number; unit: "minutes" | "hours" };
-export type InputSource = { value?: unknown; flow?: string; output?: string };
+export type When = { kind: "daily" | "weekly" | "every" | "cron"; time: string; days: string[]; every: number;
+  unit: "minutes" | "hours"; cron?: string };
+/** A fixed value · the last finished run of a flow (flow + output) · a connector's read action. */
+export type InputSource = { value?: unknown; flow?: string; output?: string;
+  connector?: string; action?: string; params?: Record<string, string>; field?: string; match?: string };
+export const sourceKind = (s?: InputSource | null): "value" | "run" | "action" =>
+  s?.connector != null ? "action" : s?.flow != null ? "run" : "value";
 export type Outcome = { ts: number; due: number; how: "schedule" | "now"; outcome: "started" | "queued" | "skipped" | "error";
   message?: string; input?: string; run?: string };
 export type Schedule = {
+  /** Also as a desktop notification (a Windows toast), while the studio is open. */
+  desktop?: boolean;
   id: string; flow: string; title: string; enabled: boolean; mode: "studio"; env?: string | null; when: When;
   inputs: Record<string, InputSource>; missed: "ask"; notice: "problems" | "always" | "never"; anchor?: number;
   next?: number | null; last?: Outcome | null; missed_times?: { count: number; first: number; last: number } | null; skips?: number;
@@ -45,18 +52,68 @@ export function dayName(day: string, locale: string, width: "short" | "long" = "
 }
 
 export function blankWhen(): When {
-  return { kind: "daily", time: "09:00", days: [...WEEKDAYS], every: 1, unit: "hours" };
+  return { kind: "daily", time: "09:00", days: [...WEEKDAYS], every: 1, unit: "hours", cron: "0 9 * * 1-5" };
 }
 
 /** The schedule's rule in words. */
 export function whenText(w: When, t: T, locale: string): string {
   const time = timeText(w.time, locale);
+  if (w.kind === "cron") return describeCron(w.cron ?? "", t, locale) ?? t("sched.cronCustom", { expr: (w.cron ?? "").trim() });
   if (w.kind === "every") return t(w.unit === "minutes" ? "sched.everyMinutes" : "sched.everyHours", { n: w.every });
   if (w.kind === "daily") return t("sched.dailyAt", { time });
   const days: string[] = DAYS.filter((d) => w.days.includes(d));
   if (days.length === 7) return t("sched.dailyAt", { time });
   if (days.length === 5 && WEEKDAYS.every((d) => days.includes(d))) return t("sched.weekdaysAt", { time });
   return t("sched.daysAt", { days: days.map((d) => dayName(d, locale)).join(", "), time });
+}
+
+const CRON_DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/** The days of a cron day-of-week field ("1-5", "mon,fri", "0"), or null when it is not simple. */
+function cronDays(f: string): string[] | null {
+  if (f === "*") return [...DAYS];
+  const out = new Set<string>();
+  const one = (x: string) => { const n = /^\d$/.test(x) ? Number(x) : CRON_DAYS.indexOf(x.toLowerCase()); return n >= 0 && n <= 7 ? n : null; };
+  for (const part of f.split(",")) {
+    const [a, b] = part.split("-");
+    const x = one(a), y = b === undefined ? x : one(b);
+    if (x === null || y === null || y < x || part.includes("/")) return null;
+    for (let n = x; n <= y; n++) out.add(CRON_DAYS[n]);
+  }
+  return DAYS.filter((d) => out.has(d));
+}
+
+/** A cron rule in words when it has a common shape ("Fridays at 6:00 PM", "Every 30 minutes,
+ * 8:00 AM–6:59 PM, Mon–Fri", "Day 1 of each month at 7:00 AM"); null for any other rule. */
+export function describeCron(expr: string, t: T, locale: string): string | null {
+  const f = expr.trim().split(/\s+/);
+  if (f.length !== 5 || f[3] !== "*") return null;
+  const [mi, ho, dom, , dow] = f;
+  const days = cronDays(dow);
+  if (!days || !days.length) return null;
+  const num = (s: string) => (/^\d{1,2}$/.test(s) ? Number(s) : null);
+  const hhmm = (h: number, m: number) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  const dayText = days.length === 7 ? "" : days.length === 5 && WEEKDAYS.every((d) => days.includes(d))
+    ? `${dayName("mon", locale)}–${dayName("fri", locale)}` : days.map((d) => dayName(d, locale)).join(", ");
+  const m = num(mi), h = num(ho), d = num(dom);
+  if (m !== null && h !== null && m < 60 && h < 24) {
+    const time = timeText(hhmm(h, m), locale);
+    if (d !== null && dow === "*") return t("sched.cronMonthDay", { day: d, time });
+    if (dom !== "*") return null;
+    if (days.length === 7) return t("sched.dailyAt", { time });
+    if (dayText.includes("–")) return t("sched.weekdaysAt", { time });
+    return t("sched.daysAt", { days: dayText, time });
+  }
+  const every = /^\*\/(\d+)$/.exec(mi);
+  if (every && dom === "*") {
+    const parts = [t("sched.everyMinutes", { n: Number(every[1]) })];
+    const range = /^(\d+)-(\d+)$/.exec(ho);
+    if (range) parts.push(`${timeText(hhmm(Number(range[1]), 0), locale)}–${timeText(hhmm(Number(range[2]), 59), locale)}`);
+    else if (ho !== "*") return null;
+    if (dayText) parts.push(dayText);
+    return parts.join(", ");
+  }
+  return null;
 }
 
 /** A moment in words: "today 09:00", "tomorrow 09:00", else the weekday and date. */

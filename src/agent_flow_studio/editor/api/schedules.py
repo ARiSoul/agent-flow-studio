@@ -1,16 +1,17 @@
 """Schedules (schedules.py): list, save, delete, the next times, Run now, missed times."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import ValidationError
 
+from ... import notify, workspaces
 from ... import schedules as sch
-from ... import workspaces
-from ...messages import MsgError, to_json
+from ...messages import MsgError, msg, to_json
 from ..runner import RunError
-from ..runs.scheduling import DISMISS
+from ..runs.scheduling import DISMISS, _audit_read, _check_action, try_read
 from .common import Ctx
 
 
@@ -43,7 +44,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     def _detail(s: sch.Schedule, state: dict[str, Any]) -> dict[str, Any]:
         st = state.get(s.id) or {}
         now = runner.clock()
-        return s.model_dump(mode="json", exclude_none=True) | {
+        return s.dump() | {
             "next": sch.next_after(s.when, now, s.anchor) if s.enabled else None,
             "last": st.get("last"), "missed_times": st.get("missed"), "skips": int(st.get("skips") or 0)}
 
@@ -111,7 +112,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     async def schedule_run_now(sid: str) -> dict[str, Any]:
         """Starts the schedule's run now (or queues it): also answers its missed times."""
         try:
-            return runner.run_schedule_now(sid)
+            return await runner.run_schedule_now(sid)
         except RunError as e:
             raise HTTPException(e.status, e.detail) from e
 
@@ -128,6 +129,34 @@ def register(app: FastAPI, ctx: Ctx) -> None:
             raise HTTPException(400, f"what: one of {', '.join(DISMISS)}")
         runner.dismiss_schedule(sid, what)
         return {"ok": True}
+
+    @app.post("/api/schedules/test-read", dependencies=[Depends(csrf)])
+    async def schedule_test_read(body: dict[str, Any]) -> dict[str, Any]:
+        """Reads one input with its connector now, as a schedule would (nothing saved): the
+        value, or why there is none. Same checks as on save (read actions only)."""
+        try:
+            src = sch.InputSource.model_validate(body)
+            if src.kind() != "action":
+                raise MsgError(msg("schedule.input_action", "an input read by a connector needs the "
+                                   "connector, its action and the field to take"))
+            problems = _check_action("input", src)
+            if problems:
+                raise MsgError(*problems)
+        except (ValidationError, MsgError) as e:
+            raise _problems(e) from e
+        _audit_read("test", str(src.connector), str(src.action), list(src.params))
+        r = await try_read(src)
+        if r["ok"]:
+            v = r.pop("value")
+            r["value"] = (v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))[:500]
+            r["type"] = "list" if isinstance(v, list) else "number" if isinstance(v, int | float)                 else "json" if isinstance(v, dict) else "text"
+        return r
+
+    @app.post("/api/notify-test", dependencies=[Depends(csrf)])
+    async def notify_test(body: dict[str, Any]) -> dict[str, Any]:
+        """A test desktop notification (the person sees that it works on this computer)."""
+        return {"ok": notify.desktop("Agent Flow Studio", str(body.get("text") or "")[:200]
+                                     or "Test notification")}
 
     @app.get("/api/schedules-attention")
     def schedules_attention() -> dict[str, Any]:

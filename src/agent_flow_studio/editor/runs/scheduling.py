@@ -4,11 +4,16 @@ closed are never run by themselves: they wait for the person (Run now / Skip).
 A mixin of `Runner` (editor/runner.py): it uses the runner's state through `self`."""
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from ... import notify, workspaces
 from ... import schedules as sch
-from ... import workspaces
 from ...builder import FlowError, load_spec
 from ...builder.types import check_value
 from ...config import settings
@@ -21,9 +26,116 @@ log = logging.getLogger(__name__)
 # a time that came due less than this ago starts now; older ones passed while nothing checked
 # (the studio was closed, the machine slept): they are "missed" and wait for the person
 GRACE = 90
+READ_TIMEOUT = 120  # seconds: a connector read that does not answer is an error (never a hang)
+MATCH_TIMEOUT = 5  # seconds for a schedule's `match` pattern (it runs in a thread)
+MATCH_TEXT = 20_000  # the pattern sees at most this much of the field
+# the patterns run in their own two threads: one that never ends cannot take the threads other
+# parts use (and the save check refuses the patterns that can run for ever)
+_MATCH_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="schedule-match")
+TOLD_AGAIN = 3600  # the same desktop notice for a schedule at most once an hour
 SKIP_WARN = 3  # skipped this many times in a row (the last run still going): say so
 SAVE_EVERY = 60  # seconds: the last check goes to disk at most this often (when nothing else changed)
 DISMISS = ("missed", "error", "ended")  # what the person can answer on a schedule's card
+
+
+def _check_action(name: str, src: sch.InputSource) -> list[Any]:
+    """A connector read for an input: the connector is here, the action exists, it only reads,
+    and its fixed params fit (checked against this workspace's connectors)."""
+    from ...connections import actions as conn_actions
+    from ...connections import store
+    conn = store.load().get(str(src.connector))
+    if conn is None:
+        return [msg("schedule.connector_unknown", "input {name}: no connector {connector} here",
+                    name=name, connector=str(src.connector))]
+    a = conn.actions.get(str(src.action))
+    if a is None:
+        return [msg("schedule.action_unknown", "input {name}: {connector} has no action {action}",
+                    name=name, connector=str(src.connector), action=str(src.action))]
+    if a.access != "read":
+        return [msg("schedule.action_write", "input {name}: {action} writes; an input is only read "
+                    "with a read action", name=name, action=str(src.action))]
+    try:
+        conn_actions.check_params(a, src.params)
+    except (conn_actions.ActionError, ValueError) as e:
+        return [msg("schedule.action_params", "input {name}: {reason}", name=name, reason=str(e))]
+    return []
+
+
+def mask(text: str) -> str:
+    """Text from a site or a connector error, safe to keep and show: secret-like parts, emails
+    and phone numbers masked."""
+    from ...connections import actions as conn_actions
+    from ...connections.model import _SECRET_LIKE
+    return str(conn_actions.redact(_SECRET_LIKE.sub("[hidden]", text), ["email", "phone"]))
+
+
+def _paths(result: Any, limit: int = 12) -> list[str]:
+    """The field paths a result offers (top level and one level down), to pick from."""
+    out: list[str] = []
+    items = result.items() if isinstance(result, dict) else []
+    for k, v in items:
+        if isinstance(v, dict) and v:
+            out += [f"{k}.{c}" for c in v]
+        elif isinstance(v, list) and v and isinstance(v[0], dict):
+            out += [f"{k}[].{c}" for c in v[0]]
+        else:
+            out.append(str(k))
+    return out[:limit]
+
+
+async def try_read(src: sch.InputSource) -> dict[str, Any]:
+    """One connector read, explained: {ok, value} or {ok: False, reason: failed | no_value |
+    no_match, error, paths (what the result offers), text (the field before `match`)}."""
+    from ...connections import actions as conn_actions
+    from ...connections.web import pick
+    where = {"connector": src.connector, "action": src.action, "field": src.field}
+    try:
+        r = await asyncio.wait_for(conn_actions.run(str(src.connector), str(src.action),
+                                                    dict(src.params)), READ_TIMEOUT)
+    except asyncio.TimeoutError:  # not the built-in TimeoutError on Python 3.10
+        return where | {"ok": False, "reason": "failed",
+                        "error": f"no answer in {READ_TIMEOUT} seconds"}
+    except Exception as e:  # noqa: BLE001 — told to the person, masked (it may hold page text)
+        return where | {"ok": False, "reason": "failed", "error": mask(str(e))[:300]}
+    result = r.get("values") if "values" in r else r.get("body")
+    raw = pick(result, str(src.field)) if isinstance(result, dict | list) else None
+    if raw is None or raw == "" or raw == []:
+        return where | {"ok": False, "reason": "no_value", "paths": _paths(result)}
+    if src.match:  # off the loop, with a time limit: a person's pattern on a site's text
+        try:
+            found = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(
+                _MATCH_POOL, re.search, src.match, str(raw)[:MATCH_TEXT]), MATCH_TIMEOUT)
+        except asyncio.TimeoutError:  # not the built-in TimeoutError on Python 3.10
+            return where | {"ok": False, "reason": "failed", "error": "the pattern took too long"}
+        if not found:
+            return where | {"ok": False, "reason": "no_match", "text": mask(str(raw))[:200]}
+        raw = found.group(1) if found.groups() else found.group(0)
+    return where | {"ok": True, "value": raw}
+
+
+async def read_source(name: str, src: sch.InputSource) -> Any:
+    """One input read with a connector's read action: `field` from its result, then `match`."""
+    r = await try_read(src)
+    if r["ok"]:
+        return r["value"]
+    act = f"{src.connector} · {src.action}"
+    raise RunError(422, {
+        "failed": f"input {name}: {act} failed: {r.get('error')}",
+        "no_value": f"input {name}: no value at {src.field} in the result of {act}",
+        "no_match": f"input {name}: the field has \"{r.get('text')}\", but the pattern found nothing",
+    }[r["reason"]])
+
+
+def _audit_read(schedule: str, connector: str, action: str, params: list[str]) -> None:
+    """A schedule's connector read in runs/audit.jsonl, like an action node (names only)."""
+    try:
+        settings.runs_dir.mkdir(parents=True, exist_ok=True)
+        with (settings.runs_dir / "audit.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "tool": "schedule_input", "agent": f"schedule:{schedule}",
+                                "input": {"connection": connector, "action": action, "params": params}},
+                               ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 class ScheduleMixin:
@@ -86,19 +198,28 @@ class ScheduleMixin:
             before = last if late == n else sch.due_between(s.when, checked, last - 1, s.anchor)[2]
             st["missed"] = {"count": int(m.get("count") or 0) + late,
                             "first": m.get("first") or first, "last": before}
+            self._tell_desktop(ws, s, "missed", str(st["missed"]["count"]))
         if now - last <= GRACE:
+            if self._needs_read(s) and not self._schedule_busy(s.id, ws.name):
+                self._fire_later(ws, s, last, "schedule")  # reads its inputs first (async)
+                st["last"] = {"ts": now, "due": last, "how": "schedule", "outcome": "reading"}
+                return True
             st["last"] = self._fire(ws, s, last, "schedule")
+            if st["last"]["outcome"] == "error":
+                self._tell_desktop(ws, s, "error", st["last"].get("message") or "")
             st["skips"] = int(st.get("skips") or 0) + 1 if st["last"]["outcome"] == "skipped" else 0
             st.pop("error_seen", None)
         return True
 
     # --- one start
-    def _fire(self, ws: Any, s: sch.Schedule, due: float, how: str) -> dict[str, Any]:
+    def _fire(self, ws: Any, s: sch.Schedule, due: float, how: str,
+              read: dict[str, Any] | None = None) -> dict[str, Any]:
         """Starts the schedule's flow for the time `due` (now if nothing runs, else in the queue);
-        never a second run while the last one still goes or waits in the queue."""
+        never a second run while the last one still goes or waits in the queue. `read`: the
+        values already read with connector actions (`_read_inputs`)."""
         out: dict[str, Any] = {"ts": self.clock(), "due": due, "how": how}
         with workspaces.using(ws, s.env):
-            if self._schedule_busy(s.id, ws.name):
+            if self._schedule_busy(s.id, ws.name, reading_ok=read is not None):
                 return out | {"outcome": "skipped", "message": "the last run still goes"}
             try:
                 spec, _ = load_spec(s.flow, base=self.flows_base())
@@ -108,6 +229,7 @@ class ScheduleMixin:
                 if s.env and s.env not in ws.env_names():
                     raise RunError(422, f"the environment {s.env} is not in this workspace")
                 inputs, handoff = self._schedule_inputs(s)
+                inputs.update(read or {})
                 kw: dict[str, Any] = {"mode": "full", "run_id": self._free_run_id(s, due),
                                       "inputs": inputs, "handoff": handoff,
                                       "schedule": {"id": s.id, "due": due, "how": how}}
@@ -136,7 +258,60 @@ class ScheduleMixin:
             rid = f"{base[:40 - len(str(k)) - 1]}-{k}"
         return rid
 
-    def _schedule_busy(self, sid: str, ws: str) -> bool:
+    def _needs_read(self, s: sch.Schedule) -> bool:
+        return any(src.kind() == "action" for src in s.inputs.values())
+
+    def _fire_later(self, ws: Any, s: sch.Schedule, due: float, how: str) -> None:
+        """A schedule with inputs read by a connector: the actions run in a task (the clock never
+        waits for a site), then the flow starts as usual and the state says how it went."""
+        key = f"{ws.name}/{s.id}"
+        self._sched_reading.add(key)
+
+        async def go() -> None:
+            try:
+                last = await self._fire_async(ws, s, due, how)
+            finally:
+                self._sched_reading.discard(key)
+            with workspaces.using(ws):
+                root = workspaces.scoped(settings.runs_dir)
+                state = sch.load_state(root)
+                st = state.setdefault(s.id, {})
+                st["last"] = last
+                st["skips"] = int(st.get("skips") or 0) + 1 if last["outcome"] == "skipped" else 0
+                st.pop("error_seen", None)
+                sch.save_state(root, state)
+            if last["outcome"] == "error":
+                self._tell_desktop(ws, s, "error", last.get("message") or "")
+        # the queue clock calls tick() on the server's event loop (tests run it in asyncio.run)
+        task = asyncio.get_running_loop().create_task(go())
+        self._sched_tasks.add(task)
+        task.add_done_callback(self._sched_tasks.discard)
+
+    async def _fire_async(self, ws: Any, s: sch.Schedule, due: float, how: str) -> dict[str, Any]:
+        """Reads the inputs that come from connector actions, then starts (or queues) the run."""
+        try:
+            with workspaces.using(ws, s.env):
+                read = await self._read_inputs(s)
+        except Exception as e:  # the start did not happen: the schedule says why
+            if not isinstance(e, (RunError, ValueError, OSError)):
+                log.exception("schedule %s", s.id)
+            return {"ts": self.clock(), "due": due, "how": how, "outcome": "error",
+                    "message": mask(str(getattr(e, "detail", None) or e))[:300]}
+        return self._fire(ws, s, due, how, read=read)
+
+    async def _read_inputs(self, s: sch.Schedule) -> dict[str, Any]:
+        """Each input read with a connector's read action: the action runs (audited with names
+        only, never the values), `field` takes the value from its result, `match` its part."""
+        out: dict[str, Any] = {}
+        for name, src in s.inputs.items():
+            if src.kind() == "action":
+                _audit_read(s.id, str(src.connector), str(src.action), list(src.params))
+                out[name] = await read_source(name, src)
+        return out
+
+    def _schedule_busy(self, sid: str, ws: str, reading_ok: bool = False) -> bool:
+        if not reading_ok and f"{ws}/{sid}" in self._sched_reading:
+            return True  # its inputs are being read: the run is on its way
         for r in self.runs.values():
             sched = (r.events[0].get("schedule") if r.events else None) or {}
             if sched.get("id") == sid and (r.workspace or workspaces.STUDIO) == ws \
@@ -179,10 +354,29 @@ class ScheduleMixin:
         with workspaces.using(ws):
             root = workspaces.scoped(settings.runs_dir)
             state = sch.load_state(root)
+            self._tell_desktop(ws, s, "ended", status)
             state.setdefault(s.id, {})["ended"] = {
                 "id": run.id, "input": run.input, "status": status, "ended": ev.get("ts"),
                 "message": str(ev.get("message") or "")[:200] or None}
             sch.save_state(root, state)
+
+    def _tell_desktop(self, ws: Any, s: sch.Schedule, kind: str, detail: str) -> None:
+        """A desktop notification, when the schedule asks for one (English: the server has no
+        UI language; the studio's own cards say it in the person's language)."""
+        if not s.desktop or s.notice == "never" or (kind == "ended" and s.notice == "problems"
+                                                    and detail == "done"):
+            return
+        key, now = f"{ws.name}/{s.id}/{kind}", time.time()
+        if now - self._sched_told.get(key, 0) < TOLD_AGAIN and kind != "ended":
+            return  # a schedule that fails every 5 minutes says it once an hour, not each time
+        self._sched_told[key] = now
+        name = s.title or s.flow
+        text = {"missed": f"Missed {detail} time(s) while the studio was closed: open the studio "
+                          "to run it once or skip.",
+                "error": "It did not start. Open the studio to see why.",
+                "ended": "The scheduled run ended well." if detail == "done"
+                else f"The scheduled run did not end well ({detail})."}.get(kind, detail)
+        notify.desktop(f"Agent Flow Studio · {name}", text)
 
     # --- the person
     def check_schedule(self, s: sch.Schedule) -> None:
@@ -212,6 +406,8 @@ class ScheduleMixin:
             elif t.type == "file":
                 errors.append(msg("schedule.input_file", "input {name}: files cannot be scheduled "
                                   "yet", name=name))
+            elif src.kind() == "action":
+                errors += _check_action(name, src)
             elif src.flow is None:
                 try:
                     check_value(t, src.value)
@@ -225,13 +421,17 @@ class ScheduleMixin:
         if errors:
             raise MsgError(*errors)
 
-    def run_schedule_now(self, sid: str) -> dict[str, Any]:
-        """Run once now (the person's button): also answers its missed times and its error."""
+    async def run_schedule_now(self, sid: str) -> dict[str, Any]:
+        """Run once now (the person's button): also answers its missed times and its error.
+        Inputs read with a connector are read first (the person waits for them)."""
         s = sch.load_all(workspaces.current().name).get(sid)
         if s is None:
             raise RunError(404, "that schedule does not exist")
         root = workspaces.scoped(settings.runs_dir)
-        last = self._fire(workspaces.current(), s, self.clock(), "now")
+        ws = workspaces.current()
+        if self._schedule_busy(s.id, ws.name):
+            raise RunError(409, "the last run of this schedule still goes")
+        last = await self._fire_async(ws, s, self.clock(), "now")
         state = sch.load_state(root)  # read after the start: nothing in between is lost
         st = state.setdefault(sid, {})
         st["last"] = last

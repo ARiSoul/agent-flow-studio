@@ -55,7 +55,7 @@ def test_every_counts_from_the_anchor():
 
 
 @pytest.mark.parametrize("when, code", [
-    ({"kind": "every", "every": 2, "unit": "minutes"}, "at least every 5 minutes"),
+    ({"kind": "every", "every": 2, "unit": "minutes"}, "5 minutes between runs"),
     ({"kind": "daily", "time": "24:00"}, "not a time of day"),
     ({"kind": "weekly", "time": "09:00", "days": []}, "at least one day"),
 ])
@@ -102,6 +102,8 @@ def _tick(rn: Runner, at: str):
     async def go():
         rn.clock = lambda: ts(at)
         rn.tick()
+        while rn._sched_tasks:  # inputs read by a connector, then the start
+            await asyncio.sleep(0.01)
         for r in list(rn.runs.values()):
             while r.task and not r.task.done():
                 await asyncio.sleep(0.01)
@@ -169,7 +171,7 @@ def test_run_now_answers_the_missed_times(shop, tmp_path):
 
     async def go():
         with workspaces.using(shop):
-            out = rn.run_schedule_now("plan")
+            out = await rn.run_schedule_now("plan")
         assert out["outcome"] == "started" and out["how"] == "now"
         for r in rn.runs.values():
             while r.task and not r.task.done():
@@ -365,3 +367,203 @@ def test_summer_time_in_lisbon(monkeypatch):
     finally:
         monkeypatch.delenv("TZ")
         _time.tzset()
+
+
+# --- stage 2: cron, inputs read by a connector, desktop notifications ----------------------------
+@pytest.mark.parametrize("expr, after, expected", [
+    ("0 9 * * mon-fri", "2026-03-06 10:00", ["2026-03-09 09:00", "2026-03-10 09:00"]),  # Fri → Mon
+    ("*/20 8-9 * * *", "2026-03-02 07:00", ["2026-03-02 08:00", "2026-03-02 08:20"]),
+    ("30 2 1 * *", "2026-03-02 00:00", ["2026-04-01 02:30", "2026-05-01 02:30"]),
+    ("0 12 13 * 5", "2026-03-01 00:00", ["2026-03-06 12:00", "2026-03-13 12:00"]),  # 13th or Friday
+    ("0 0 * * 0", "2026-03-02 00:00", ["2026-03-08 00:00", "2026-03-15 00:00"]),  # Sunday = 0
+    ("0 0 * * 7", "2026-03-02 00:00", ["2026-03-08 00:00", "2026-03-15 00:00"]),  # and 7
+])
+def test_cron_times(expr, after, expected):
+    w = sch.When(kind="cron", cron=expr)
+    t, got = ts(after), []
+    for _ in expected:
+        t = sch.next_after(w, t)
+        got.append(local(t))
+    assert got == expected
+
+
+@pytest.mark.parametrize("expr, code", [
+    ("* * * * *", "5 minutes between runs"), ("*/3 * * * *", "5 minutes between runs"),
+    ("55,58 * * * *", "5 minutes between runs"), ("0 9 * *", "5 fields"),
+    ("0 24 * * *", "out of 0"), ("0 0 30 2 *", "never matches"), ("0 9 * * fri-mon", "backwards"),
+    ("x 9 * * *", "not a number"), ("58,0 23,0 * * *", "5 minutes between runs"),
+])
+def test_bad_cron(expr, code):
+    with pytest.raises(ValueError, match=code):
+        sch.When(kind="cron", cron=expr)
+
+
+def test_cron_counts_missed_times_without_listing_them():
+    w = sch.When(kind="cron", cron="*/5 * * * *")
+    a = ts("2026-03-02 00:00")
+    assert sch.due_between(w, a, a + 30 * 86400)[0] == sch.CRON_COUNT  # counted up to a limit
+
+
+SHOP_CONN = {"type": "http_api", "base_url": "https://shop.example.invalid", "auth": {"method": "none"},
+             "access": "write", "actions": {
+                 "price": {"description": "One product.", "path": "/p/{sku}", "params": {"sku": {}}},
+                 "buy": {"description": "Buys.", "access": "write", "method": "POST", "path": "/buy",
+                         "body": {"sku": "{sku}"}, "params": {"sku": {}}}}}
+
+
+def _connector():
+    from agent_flow_studio.connections import store
+    from agent_flow_studio.connections.model import Connection
+    store.save({"shop": Connection.model_validate(SHOP_CONN)})
+
+
+def test_an_input_read_by_a_connector(shop, tmp_path, monkeypatch):
+    from agent_flow_studio.connections import actions
+    _connector()
+    calls = []
+
+    async def fake_run(name, action, params=None, **kw):
+        calls.append((name, action, params))
+        return {"status": 200, "body": {"item": {"title": "Kettle", "price": "Now 19.90 EUR"}}}
+    monkeypatch.setattr(actions, "run", fake_run)
+    rn = _runner(tmp_path)
+    s = sch.Schedule(id="r", flow="analysis", when={"kind": "daily", "time": "09:00"}, inputs={
+        "feature": {"connector": "shop", "action": "price", "params": {"sku": "K1"},
+                    "field": "item.price", "match": "([0-9.]+)"}})
+    with workspaces.using(shop):
+        rn.check_schedule(s)
+    sch.save_all("shop", {"r": s})
+    _tick(rn, "2026-03-02 08:00")
+    _tick(rn, "2026-03-02 09:00")
+    (run,) = rn.runs.values()
+    assert calls == [("shop", "price", {"sku": "K1"})]
+    with workspaces.using(shop):
+        assert io_tool.flow_inputs(run.input)["feature"] == "19.90"
+    assert _state(shop)["r"]["last"]["outcome"] == "started"
+    lines = [x for f in (tmp_path / "runs").rglob("audit.jsonl")
+             for x in f.read_text(encoding="utf-8").splitlines() if "schedule_input" in x]
+    assert lines and "K1" not in lines[0]  # names only, never the values
+
+
+def test_a_connector_read_that_gives_nothing_is_an_error(shop, tmp_path, monkeypatch):
+    from agent_flow_studio.connections import actions
+
+    async def fake_run(name, action, params=None, **kw):
+        return {"status": 200, "body": {"item": {}}}
+    monkeypatch.setattr(actions, "run", fake_run)
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"r": sch.Schedule(id="r", flow="analysis", when={"kind": "daily"}, inputs={
+        "feature": {"connector": "shop", "action": "price", "params": {"sku": "K1"}, "field": "item.price"}})})
+    _tick(rn, "2026-03-02 08:00")
+    _tick(rn, "2026-03-02 09:00")
+    assert not rn.runs
+    last = _state(shop)["r"]["last"]
+    assert last["outcome"] == "error" and "no value at item.price" in last["message"]
+
+
+def test_connector_inputs_are_checked(shop, tmp_path):
+    _connector()
+    rn = _runner(tmp_path)
+    cases = [({"connector": "nope", "action": "price", "field": "x"}, "schedule.connector_unknown"),
+             ({"connector": "shop", "action": "nope", "field": "x"}, "schedule.action_unknown"),
+             ({"connector": "shop", "action": "buy", "params": {"sku": "1"}, "field": "x"}, "schedule.action_write"),
+             ({"connector": "shop", "action": "price", "field": "x"}, "schedule.action_params")]
+    for src, code in cases:
+        with workspaces.using(shop), pytest.raises(MsgError) as e:
+            rn.check_schedule(sch.Schedule(id="a", flow="analysis", when={"kind": "daily"},
+                                           inputs={"feature": src}))
+        assert [m.code for m in e.value.msgs] == [code], src
+    with pytest.raises(ValueError, match="the connector, its action and the field"):
+        sch.InputSource(connector="shop", action="price")
+    with pytest.raises(ValueError, match="looks like a secret"):
+        sch.Schedule(id="a", flow="f", when={"kind": "daily"}, inputs={"x": {
+            "connector": "shop", "action": "price", "field": "y", "params": {"t": "ghp_" + "a1B2c3D4e5" * 3}}})
+
+
+def test_desktop_notifications(shop, tmp_path, monkeypatch):
+    from agent_flow_studio import notify
+    told = []
+    monkeypatch.setattr(notify, "desktop", lambda title, text: told.append((title, text)) or True)
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"a": sch.Schedule(id="a", flow="analysis", title="Prices", desktop=True,
+                                            when={"kind": "daily"}, inputs={"feature": {"value": "x"}}),
+                          "b": sch.Schedule(id="b", flow="analysis", when={"kind": "daily"},
+                                            inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-01 08:00")
+    _tick(rn, "2026-03-03 12:00")  # missed: only the schedule that asked for it tells the desktop
+    assert [t for t, _ in told] == ["Agent Flow Studio · Prices"] and "Missed 3 time(s)" in told[0][1]
+
+
+def test_the_notification_command_never_runs_the_text_as_code():
+    import base64
+
+    from agent_flow_studio import notify
+    evil = "'); Remove-Item C:\\ -Recurse; ('"
+    cmd = notify.command("T", evil, platform="win32")
+    assert cmd and cmd[0] == "powershell.exe"
+    script = base64.b64decode(cmd[-1]).decode("utf-16-le")
+    assert evil not in script and "FromBase64String" in script
+
+
+
+def test_cron_day_fields_like_cron():
+    # "*/2" in the day of the month still means any day: Mondays only (not Mondays OR odd days)
+    w = sch.When(kind="cron", cron="0 0 */2 * mon")
+    t, got = ts("2026-03-02 01:00"), []
+    for _ in range(3):
+        t = sch.next_after(w, t)
+        got.append(local(t))
+    assert got == ["2026-03-09 00:00", "2026-03-16 00:00", "2026-03-23 00:00"]
+
+
+def test_a_pattern_that_may_never_end_is_refused():
+    for bad in ["(a+)+", "(\\d+)*x", "(\\w{2})+", "((a+))+", "(a|aa)+", "(x+y)*"]:
+        with pytest.raises(ValueError, match="can take for ever"):
+            sch.InputSource(connector="c", action="a", field="f", match=bad)
+    for ok in ["([0-9.]+)", "EUR ([0-9]+)", "([a+]+)", "(\\d+)\\s*€", "^(.*)$"]:
+        sch.InputSource(connector="c", action="a", field="f", match=ok)
+
+
+def test_a_read_that_never_answers_is_an_error(monkeypatch):
+    from agent_flow_studio.connections import actions
+    from agent_flow_studio.editor.runs import scheduling
+
+    async def slow(*a, **k):
+        await asyncio.sleep(10)
+    monkeypatch.setattr(actions, "run", slow)
+    monkeypatch.setattr(scheduling, "READ_TIMEOUT", 0.05)
+    src = sch.InputSource(connector="c", action="a", field="f")
+    r = asyncio.run(scheduling.try_read(src))
+    assert r["ok"] is False and r["reason"] == "failed" and "no answer" in r["error"]
+
+
+def test_read_failures_are_explained_and_masked(monkeypatch):
+    from agent_flow_studio.connections import actions
+    from agent_flow_studio.editor.runs import scheduling
+
+    async def page(*a, **k):
+        return {"status": 200, "body": {"item": {"price": "Call 912 345 678 or ann@shop.example"},
+                                        "rows": [{"sku": 1, "name": "x"}], "total": 3}}
+    monkeypatch.setattr(actions, "run", page)
+    r = asyncio.run(scheduling.try_read(sch.InputSource(connector="c", action="a", field="nope")))
+    assert r["reason"] == "no_value" and r["paths"] == ["item.price", "rows[].sku", "rows[].name", "total"]
+    r = asyncio.run(scheduling.try_read(sch.InputSource(connector="c", action="a", field="item.price",
+                                                        match="EUR ([0-9]+)")))
+    assert r["reason"] == "no_match" and "ann@" not in r["text"] and "912 345 678" not in r["text"]
+
+    async def boom(*a, **k):
+        raise RuntimeError("token=abcdefghijklmnop leaked")
+    monkeypatch.setattr(actions, "run", boom)
+    r = asyncio.run(scheduling.try_read(sch.InputSource(connector="c", action="a", field="x")))
+    assert "abcdefghijklmnop" not in r["error"]
+
+
+def test_the_same_desktop_notice_at_most_once_an_hour(shop, tmp_path, monkeypatch):
+    from agent_flow_studio import notify
+    told = []
+    monkeypatch.setattr(notify, "desktop", lambda title, text: told.append(text) or True)
+    rn = _runner(tmp_path)
+    s = sch.Schedule(id="a", flow="analysis", desktop=True, when={"kind": "daily"}, inputs={})
+    rn._tell_desktop(shop, s, "error", "x")
+    rn._tell_desktop(shop, s, "error", "y")
+    assert told == ["It did not start. Open the studio to see why."]  # once, and never the reason

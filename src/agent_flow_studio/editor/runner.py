@@ -88,6 +88,9 @@ class Runner(QueueMixin, ScheduleMixin, HistoryMixin, ControlMixin, ExecutionMix
         self._gates: dict[Path, tuple[float, list[dict[str, Any]]]] = {}
         self.clock = time.time  # the schedules' clock (tests give their own)
         self._sched_checked: dict[str, float] = {}  # "<ws>/<schedule>": last check (disk: now and then)
+        self._sched_reading: set[str] = set()  # "<ws>/<schedule>" whose inputs a connector reads now
+        self._sched_tasks: set[Any] = set()  # those reads (kept so they are not collected)
+        self._sched_told: dict[str, float] = {}  # "<ws>/<schedule>/<kind>": last desktop notice
 
     # --- state
     def active(self) -> Run | None:

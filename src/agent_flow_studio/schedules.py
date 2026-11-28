@@ -25,11 +25,45 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from . import cron
 from .messages import MsgError, msg
 
+CRON_COUNT = 5000  # missed cron times are counted up to this many
 MIN_EVERY = 5 * 60  # seconds: "every N" never faster than every 5 minutes
 TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+def risky_pattern(p: str) -> bool:
+    """A repeat over a group that repeats or has alternatives inside it ((a+)+, ((a*))*,
+    (a|aa)+, (x{2}){3}): such a pattern can take for ever on some texts."""
+    stack: list[bool] = []  # per open group: has a repeat or "|" inside
+    i = 0
+    while i < len(p):
+        c = p[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "[":  # a character class: nothing inside repeats
+            j = i + 1
+            while j < len(p) and p[j] != "]":
+                j += 2 if p[j] == "\\" else 1
+            i = j + 1
+            continue
+        if c == "(":
+            stack.append(False)
+        elif c == ")" and stack:
+            inner = stack.pop()
+            if stack:
+                stack[-1] = stack[-1] or inner
+            if inner and i + 1 < len(p) and p[i + 1] in "+*{":
+                return True
+            if i + 1 < len(p) and p[i + 1] in "+*{" and stack:
+                stack[-1] = True
+        elif c in "+*{|" and stack:
+            stack[-1] = True
+        i += 1
+    return False
+
+
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
@@ -38,8 +72,10 @@ class _Strict(BaseModel):
 
 
 class When(_Strict):
-    """daily: every day at `time` · weekly: on `days` at `time` · every: each `every` `unit`."""
-    kind: Literal["daily", "weekly", "every"]
+    """daily: every day at `time` · weekly: on `days` at `time` · every: each `every` `unit` ·
+    cron: a 5-field cron expression (`cron.py`), at most every 5 minutes."""
+    kind: Literal["daily", "weekly", "every", "cron"]
+    cron: str = Field(default="", max_length=120)
     time: str = "09:00"
     days: list[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]] = Field(default_factory=list)
     every: int = Field(default=1, ge=1, le=10_000)
@@ -54,7 +90,13 @@ class When(_Strict):
         if self.kind == "weekly" and not self.days:
             errors.append(msg("schedule.days_empty", "weekly: choose at least one day"))
         if self.kind == "every" and self.seconds() < MIN_EVERY:
-            errors.append(msg("schedule.every_too_small", "every: at least every 5 minutes"))
+            errors.append(msg("schedule.every_too_small", "every: at least 5 minutes between runs"))
+        if self.kind == "cron":
+            try:
+                if cron.parse(self.cron).min_gap() < MIN_EVERY // 60:
+                    errors.append(msg("schedule.cron_too_often", "cron: at least 5 minutes between runs"))
+            except cron.CronError as e:
+                errors.append(msg("schedule.cron_invalid", "cron: {reason}", reason=str(e)))
         if errors:
             raise MsgError(*errors)
         return self
@@ -64,20 +106,55 @@ class When(_Strict):
 
 
 class InputSource(_Strict):
-    """Where one flow input of a scheduled run comes from: a fixed value, or an output of the last
-    finished run of another flow (`flow` + `output` = "agent.output")."""
+    """Where one flow input of a scheduled run comes from: a fixed value; an output of the last
+    finished run of another flow (`flow` + `output` = "agent.output"); or a value read just
+    before the run with a connector's **read** action (`connector` + `action` + fixed `params`,
+    `field` = a path in its result such as `items[].price`, optional `match` = a regular
+    expression whose first group is the value). No model takes part."""
     value: Any = None
     flow: str | None = None
     output: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+    connector: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    action: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    params: dict[str, str] = Field(default_factory=dict)
+    field: str | None = Field(default=None, max_length=200)
+    match: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def _one(self) -> InputSource:
         if (self.flow is None) != (self.output is None):
             raise MsgError(msg("schedule.input_from", "an input from a run needs both the flow and its output"))
+        if (self.connector is None) != (self.action is None) or (self.connector and not self.field):
+            raise MsgError(msg("schedule.input_action", "an input read by a connector needs the "
+                               "connector, its action and the field to take"))
+        if self.flow and self.connector:
+            raise MsgError(msg("schedule.input_two", "an input comes from one place: a run or a connector"))
+        if self.match:
+            if risky_pattern(self.match):
+                raise MsgError(msg("schedule.input_match", "match: not a regular expression: {reason}",
+                                   reason="a repeated group inside a repeat (like (a+)+) can take for ever"))
+            try:
+                re.compile(self.match)
+            except re.error as e:
+                raise MsgError(msg("schedule.input_match", "match: not a regular expression: {reason}",
+                                   reason=str(e))) from e
         return self
+
+    def kind(self) -> str:
+        return "action" if self.connector else "run" if self.flow else "value"
+
+    def dump(self) -> dict[str, Any]:
+        """Only what is set (a fixed value has no empty `params`)."""
+        return self.model_dump(mode="json", exclude_none=True, exclude_defaults=True)             | ({"value": self.value} if self.kind() == "value" else {})
 
 
 class Schedule(_Strict):
+    def dump(self, **kw: Any) -> dict[str, Any]:
+        """As saved and as the API gives it: inputs with only what is set."""
+        out = self.model_dump(mode="json", exclude_none=True, **kw)
+        out["inputs"] = {k: v.dump() for k, v in self.inputs.items()}
+        return out
+
     id: str = Field(pattern=ID.pattern)
     flow: str = Field(min_length=1, max_length=40)
     title: str = Field(default="", max_length=80)
@@ -90,6 +167,7 @@ class Schedule(_Strict):
     # what to tell the person: problems (a failure or a wait reaches "Needs you"), always (also a
     # notice when a run ends well), never (nothing beyond the run's own history)
     notice: Literal["problems", "always", "never"] = "problems"
+    desktop: bool = False  # also as a desktop notification (Windows toast), while the studio is open
     anchor: float = Field(default_factory=time.time)  # "every N" counts from here
 
     @field_validator("inputs")
@@ -97,7 +175,9 @@ class Schedule(_Strict):
     def _no_secrets(cls, v: dict[str, InputSource]) -> dict[str, InputSource]:
         from .connections.model import _SECRET_LIKE
         for name, src in v.items():
-            if isinstance(src.value, str) and _SECRET_LIKE.search(src.value):
+            texts = [src.value] if isinstance(src.value, str) else []
+            texts += list(src.params.values())
+            if any(_SECRET_LIKE.search(x) for x in texts):
                 raise MsgError(msg("schedule.secret_value", "input {name}: this looks like a secret; "
                                    "secrets stay in environment variables or the keyring", name=name))
         return v
@@ -117,6 +197,11 @@ def _at(day: datetime, hhmm: str) -> float:
 
 def next_after(when: When, after: float, anchor: float = 0.0) -> float:
     """The first time strictly after `after` (a timestamp) when the schedule runs."""
+    if when.kind == "cron":
+        ts = next(cron.times(cron.parse(when.cron), after), None)
+        if ts is None:
+            raise ValueError("no next time")
+        return ts
     if when.kind == "every":
         step = when.seconds()
         if after < anchor:
@@ -204,7 +289,7 @@ def save_all(workspace: str, items: dict[str, Schedule], drop: set[str] | None =
     raw = _raw(workspace)
     keep = {sid: raw[sid] for sid in broken(workspace) if sid not in items and sid not in (drop or set())}
     body = {"version": 1, "schedules": {**keep, **{
-        sid: s.model_dump(mode="json", exclude={"id"}, exclude_none=True) for sid, s in items.items()}}}
+        sid: s.dump(exclude={"id"}) for sid, s in items.items()}}}
     body["schedules"] = dict(sorted(body["schedules"].items()))
     tmp = f.with_suffix(".tmp")
     tmp.write_text(yaml.safe_dump(body, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -262,6 +347,13 @@ def due_between(when: When, start: float, end: float, anchor: float = 0.0) -> tu
         step = when.seconds()
         n = int((end - first) // step) + 1
         return n, first, first + (n - 1) * step
+    if when.kind == "cron":  # one pass over the days (a month of "*/5" is 8 640 times)
+        n, first, last = 0, None, None
+        for ts in cron.times(cron.parse(when.cron), start, end):
+            n, first, last = n + 1, first if first is not None else ts, ts
+            if n >= CRON_COUNT:  # after a long closure: "more than" is enough to ask
+                break
+        return n, first, last
     times = occurrences(when, start, end, anchor, limit=100_000)  # at most one a day
     return len(times), (times[0] if times else None), (times[-1] if times else None)
 

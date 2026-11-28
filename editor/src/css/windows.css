@@ -196,3 +196,13 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .board-item.sched-missed .board-item-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-row-actions { display: flex; justify-content: flex-end; gap: 6px; flex-basis: 100%; padding: 0 4px 4px; }
 .sched-sec .sched-src { margin: 0 0 0 auto; }
+.sched-cron { display: flex; flex-direction: column; gap: 6px; }
+.sched-cron input { max-width: 260px; }
+.sched-cron-ex { display: flex; flex-wrap: wrap; gap: 4px; }
+.sched-cron-ex button { height: auto; padding: 2px 8px; }
+.sched-cron-ex code { font-size: 11px; color: var(--accent); }
+.sched-read { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-left: 2px solid var(--accent-soft); }
+.sched-read .field { margin: 0; }
+.sched-read-more > summary { cursor: pointer; color: var(--muted); }
+.sched-read-more input { width: 100%; margin-top: 4px; }
+.sched-desktop { margin-top: 2px; }

@@ -149,10 +149,12 @@ A schedule runs a flow at set times **while the studio is open**.
 
 1. Open the Run panel and fill in the inputs.
 2. Click **⏱ Schedule…**. The Schedules window opens with these values.
-3. Choose **Daily**, **On days** or **Every** (at least every 5 minutes).
-4. For each input, choose a **Fixed value** or the **Last run of a flow** (a flow and one of its
-   outputs).
-5. Choose the environment and **Tell me** (only problems · every time · never).
+3. Choose **Daily**, **On days**, **Every** or **Cron** (at least 5 minutes between runs).
+4. For each input, choose a **Fixed value**, the **Last run of a flow** (a flow and one of its
+   outputs), or **Read with a connector** (a read action, its parameters and the field of the
+   result; click **Test the read** to see the value now).
+5. Choose the environment and **Tell me** (only problems · every time · never). Tick **Also as
+   a Windows notification** to see the same things on the desktop while the studio is open.
 6. Click **Save schedule**.
 
 The Schedules window also opens from **Flow ▾ → Schedules…**, from Flow properties, and from the

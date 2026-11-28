@@ -1,7 +1,7 @@
 // Unit tests of the schedules in words (node --test; Node runs TypeScript directly).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayName, momentText, needsYou, outcomeKey, stable, timeText, whenText, type When } from "../src/schedText.ts";
+import { dayName, describeCron, momentText, needsYou, outcomeKey, stable, timeText, whenText, type When } from "../src/schedText.ts";
 
 const t = (key: string, vars: Record<string, string | number> = {}) =>
   `${key}(${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(",")})`;
@@ -41,4 +41,14 @@ test("one time format, and one count of what needs you", () => {
 test("outcomes and the saved-form check", () => {
   assert.deepEqual(outcomeKey({ ts: 1, due: 1, how: "schedule", outcome: "skipped" }), { key: "sched.outSkipped", tone: "warn" });
   assert.equal(stable({ b: 1, a: { d: null, c: [2, 1] } }), stable({ a: { c: [2, 1] }, b: 1 }));
+});
+
+test("common cron rules said in words", () => {
+  const say = (x: string) => describeCron(x, t as never, "en");
+  assert.equal(say("0 18 * * fri"), "sched.daysAt(days=Fri,time=6:00 PM)");
+  assert.equal(say("0 9 * * 1-5"), "sched.weekdaysAt(time=9:00 AM)");
+  assert.equal(say("30 7 * * *"), "sched.dailyAt(time=7:30 AM)");
+  assert.equal(say("0 7 1 * *"), "sched.cronMonthDay(day=1,time=7:00 AM)");
+  assert.equal(say("*/30 8-18 * * 1-5"), "sched.everyMinutes(n=30), 8:00 AM–6:59 PM, Mon–Fri");
+  assert.equal(say("0 0 1 jan *"), null);  // not a common shape: the expression is shown
 });

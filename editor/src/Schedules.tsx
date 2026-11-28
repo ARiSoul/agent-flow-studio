@@ -10,7 +10,8 @@ import { Modal } from "./Modal";
 import { formValue, sendValue, ValueField, type FormVal } from "./RunForm";
 import { MoreMenu } from "./RunParts";
 import { ApiError, runApi } from "./runActions";
-import { blankWhen, DAYS, dayName, momentText, outcomeKey, saveBody, stable, whenText, type Schedule, type When } from "./schedText";
+import { blankWhen, DAYS, dayName, describeCron, momentText, outcomeKey, saveBody, sourceKind, stable, whenText,
+  type InputSource, type Schedule, type When } from "./schedText";
 import type { FlowRaw, FlowSummary } from "./types";
 import { shortPath } from "./Workspaces";
 import { typeTag } from "./nodes";
@@ -156,6 +157,11 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
     for (const [n, x] of Object.entries(spec.spec.inputs ?? {})) {
       const src = form.inputs[n];
       if (src?.flow != null) { inputs[n] = { flow: src.flow, output: src.output }; continue; }
+      if (src?.connector != null) {
+        const { value: _v, flow: _f, output: _o, ...read } = src;
+        inputs[n] = { ...read, params: read.params ?? {}, match: read.match || undefined };
+        continue;
+      }
       if (x.type === "file") continue;
       const v = sendValue(x, values[n] ?? formValue(x, x.default));
       // the flow's own default needs no value here (the run takes it): not a change either
@@ -165,10 +171,15 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
     return { ...saveBody(form), inputs };
   }, [form, values, spec]);
   const dirty = !!body && stable(body) !== saved;
+  useEffect(() => { if (dirty) setMsg((m) => (m && !m.bad ? null : m)); }, [dirty]);  // "Saved." is no longer true
   const isNew = !!form && !sel;
 
   const set = (p: Partial<Schedule>) => setForm((f) => (f ? { ...f, ...p } : f));
-  const setWhen = (p: Partial<When>) => setForm((f) => (f ? { ...f, when: { ...f.when, ...p } } : f));
+  const setWhen = (p: Partial<When>) => {
+    setForm((f) => (f ? { ...f, when: { ...f.when, ...p } } : f));
+    setProblems((xs) => xs.filter((x) => partOf(x) !== "when"));  // a changed rule is checked again on save
+    setMsg((m) => (m?.bad ? null : m));
+  };
 
   const save = async () => {
     if (!body || !form) return;
@@ -333,7 +344,7 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
             <fieldset className="sched-sec">
               <legend>{t("sched.when")}</legend>
               <div className="seg" role="radiogroup" aria-label={t("sched.when")}>
-                {(["daily", "weekly", "every"] as const).map((k) => (
+                {(["daily", "weekly", "every", "cron"] as const).map((k) => (
                   <button key={k} role="radio" aria-checked={form.when.kind === k} className={`small${form.when.kind === k ? " on" : ""}`}
                     onClick={() => setWhen({ kind: k })}>{t(`sched.kind.${k}`)}</button>))}
               </div>
@@ -345,7 +356,9 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
                       onClick={() => setWhen({ days: on ? form.when.days.filter((x) => x !== d) : [...form.when.days, d] })}>{dayName(d, locale)}</button>;
                   })}
                 </div>)}
-              {form.when.kind === "every"
+              {form.when.kind === "cron" ? <CronField value={form.when.cron ?? ""} invalid={whenProblems.length > 0}
+                errors={whenProblems.map((p) => fieldText(localizeServer(p, p.msg, lang)))} onChange={(cron) => setWhen({ cron })} />
+                : form.when.kind === "every"
                 ? <div className="row sched-every">
                   <label className="row small">{t("sched.every")}
                     <input type="number" min={1} max={10000} value={form.when.every} aria-label={t("sched.everyN")}
@@ -357,9 +370,10 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
                 : <label className="row small sched-time">{t("sched.at")}
                   <input type="time" value={form.when.time} aria-invalid={whenProblems.length > 0 || undefined}
                     aria-describedby={whenProblems.length ? "sched-when-err" : undefined} onChange={(e) => setWhen({ time: e.target.value })} /></label>}
-              {whenProblems.map((p, i) => <p key={i} id={i === 0 ? "sched-when-err" : undefined} className="field-err small" role="alert">
+              {form.when.kind !== "cron" && whenProblems.map((p, i) => <p key={i} id={i === 0 ? "sched-when-err" : undefined} className="field-err small" role="alert">
                 {fieldText(localizeServer(p, p.msg, lang))}</p>)}
-              {whenProblems.length === 0 && <p className="field-hint">{whenText(form.when, t, locale)} · {t("sched.tz")}</p>}
+              {whenProblems.length === 0 && <p className="field-hint">{whenText(form.when, t, locale)}
+                {form.when.kind === "cron" ? <> · <code>cron {form.when.cron}</code></> : null} · {t("sched.tz")}</p>}
               {preview.length > 0 && (
                 <details className="sched-preview"><summary className="small">{t("sched.nextFive")}{dirty ? ` ${t("sched.untilSaved")}` : ""}</summary>
                   <ul className="small">{preview.map((x) => <li key={x}>{momentText(x, now, t, locale)}</li>)}</ul></details>)}
@@ -372,22 +386,26 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
                 {inputsOf.length === 0 && <p className="muted small">{t("sched.noInputs")}</p>}
                 {inputsOf.map(([n, x]) => {
                   const src = form.inputs[n];
-                  const fromRun = src?.flow != null;
+                  const kind = sourceKind(src);
+                  const fromRun = kind === "run";
                   const setSrc = (v: Schedule["inputs"][string] | null) => set({ inputs: Object.fromEntries(
                     Object.entries({ ...form.inputs, [n]: v }).filter(([, y]) => y != null)) as Schedule["inputs"] });
                   const toggle = (
                     <span className="seg sched-src" role="radiogroup" aria-label={t("sched.sourceOf", { name: x.label || n })}>
-                      <button role="radio" aria-checked={!fromRun} className={`small${!fromRun ? " on" : ""}`} disabled={x.type === "file"}
+                      <button role="radio" aria-checked={kind === "value"} className={`small${kind === "value" ? " on" : ""}`} disabled={x.type === "file"}
                         onClick={() => setSrc(null)}>{t("sched.src.value")}</button>
                       <button role="radio" aria-checked={fromRun} className={`small${fromRun ? " on" : ""}`}
                         onClick={() => setSrc({ flow: form.flow, output: "" })}>{t("sched.src.run")}</button>
+                      <button role="radio" aria-checked={kind === "action"} className={`small${kind === "action" ? " on" : ""}`} disabled={x.type === "file"}
+                        onClick={() => setSrc({ connector: "", action: "", params: {}, field: "" })}>{t("sched.src.action")}</button>
                     </span>);
                   const required = x.required !== false && x.default === undefined;
                   const head = <div className="field-label-row sched-input-head"><span className="field-label">{x.label || n}{required ? " *" : ""}</span>
                     <span className="port-tag">{typeTag(x.type ?? "text", x.multiple)}</span><span className="grow" />{toggle}</div>;
                   return (
                     <div key={n} className="sched-input">
-                      {fromRun ? <>{head}<FromRun flows={flows.filter((f) => f.valid)} value={src!} want={x.type ?? "text"} onChange={(v) => setSrc(v)} /></>
+                      {kind === "action" ? <>{head}<ConnectorRead value={src!} onChange={(v) => setSrc(v)} /></>
+                        : fromRun ? <>{head}<FromRun flows={flows.filter((f) => f.valid)} value={src!} want={x.type ?? "text"} onChange={(v) => setSrc(v)} /></>
                         : x.type === "file" ? <>{head}<p className={`small ${x.required === false ? "muted" : "warn-text"}`}>{t(x.required === false ? "sched.fileOptional" : "sched.fileInput", { name: x.label || n })}</p></>
                         : <ValueField name={n} t={x} value={values[n] ?? formValue(x, x.default)} labelAction={toggle}
                           onChange={(v) => setValues((p) => ({ ...p, [n]: v }))} />}
@@ -412,6 +430,16 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
                   {(["problems", "always", "never"] as const).map((k) => <option key={k} value={k}>{t(`sched.notice.${k}`)}</option>)}
                 </select>
                 <span className="field-hint">{t("sched.noticeHint")}</span></label>
+              <label className="check sched-desktop">
+                <input type="checkbox" checked={!!form.desktop && form.notice !== "never"} disabled={form.notice === "never"}
+                  onChange={(e) => set({ desktop: e.target.checked || undefined })} />
+                {t("sched.desktop")}
+              </label>
+              <span className="field-hint">{t("sched.desktopHint")}{" "}
+                <button className="link small" disabled={form.notice === "never"} onClick={async () => {
+                  const r = await ra.call<{ ok: boolean }>("/api/notify-test", "POST", { text: t("sched.desktopTestText") }).catch(() => ({ ok: false }));
+                  setMsg(r.ok ? { text: t("sched.desktopTestSent") } : { text: t("sched.desktopTestFailed"), bad: true });
+                }}>{t("sched.desktopTest")}</button></span>
               <p className="field-hint">{t("sched.whereStudio")} {t("sched.missedRule")}</p>
             </fieldset>
 
@@ -429,8 +457,8 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
 /** Where a problem shows: the part of the form it is about. */
 function partOf(p: Problem): "when" | "inputs" | "flow" {
   const c = p.code ?? "";
-  if (/^schedule\.(time_invalid|days_empty|every_too_small)$/.test(c) || /^when/.test(p.msg)) return "when";
-  if (/^schedule\.(input_|secret_value)/.test(c) || /^inputs/.test(p.msg)) return "inputs";
+  if (/^schedule\.(time_invalid|days_empty|every_too_small|cron_)/.test(c) || /^when/.test(p.msg)) return "when";
+  if (/^schedule\.(input_|secret_value|connector_|action_)/.test(c) || /^inputs/.test(p.msg)) return "inputs";
   return "flow";
 }
 
@@ -490,4 +518,116 @@ function FromRun({ flows, value, want, onChange }: {
 /** Whether a value of type `from` can feed an input of type `to` (the server checks it too). */
 function fits(from: string, to: string): boolean {
   return from === to || ["text", "markdown", "json"].includes(to) || (from === "integer" && to === "number");
+}
+
+const CRON_EXAMPLES = ["0 9 * * 1-5", "*/30 8-18 * * *", "0 7 1 * *", "0 18 * * fri"];
+
+/** A cron expression (5 fields): its problem right under it, then the meaning of each field and
+ * a few examples to take (said in words the same way as the summary). */
+function CronField({ value, invalid, errors, onChange }: { value: string; invalid: boolean; errors: string[]; onChange: (v: string) => void }) {
+  const { t, lang } = useI18n();
+  const locale = lang === "pt" ? "pt-PT" : lang;
+  return (
+    <div className="sched-cron">
+      <label className="field"><span className="field-label">{t("sched.cronLabel")}</span>
+        <input className="mono" value={value} spellCheck={false} placeholder="0 9 * * 1-5" onChange={(e) => onChange(e.target.value)}
+          aria-invalid={invalid || undefined} aria-describedby={invalid ? "sched-when-err" : "sched-cron-help"} /></label>
+      {errors.map((e, i) => <p key={i} id={i === 0 ? "sched-when-err" : undefined} className="field-err small" role="alert">{e}</p>)}
+      <span className="field-hint" id="sched-cron-help">{t("sched.cronHelp")}</span>
+      <div className="sched-cron-ex">
+        {CRON_EXAMPLES.map((x) => (
+          <button key={x} className="small" onClick={() => onChange(x)} title={x}><code>{x}</code> {describeCron(x, t, locale)}</button>))}
+      </div>
+    </div>
+  );
+}
+
+type ConnMeta = Record<string, { type?: string; actions?: Record<string, { description?: string; access?: string;
+  params?: Record<string, { required?: boolean; type?: string; options?: string[]; description?: string }> }> }>;
+let connsOnce: Promise<ConnMeta> | null = null;
+const loadConns = () => (connsOnce ??= fetch("/api/connections").then((r) => r.json())
+  .then((d: { connections?: ConnMeta }) => d.connections ?? {}).catch(() => ({})));
+
+/** An input read just before the run with a connector's read action: the connector, the action,
+ * its fixed parameters, the field of the result to take, optionally only a part of it; "Test
+ * now" runs it once and shows the value (nothing saved). */
+function ConnectorRead({ value, onChange }: { value: InputSource; onChange: (v: InputSource) => void }) {
+  const { t, lang } = useI18n();
+  const [conns, setConns] = useState<ConnMeta | null>(null);
+  const [test, setTest] = useState<{ ok: boolean; text: string; paths?: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { connsOnce = null; void loadConns().then(setConns); }, []);
+  const readable = Object.entries(conns ?? {}).map(([n, c]) => [n, Object.entries(c.actions ?? {})
+    .filter(([, a]) => (a.access ?? "read") === "read")] as const).filter(([, acts]) => acts.length > 0);
+  const acts = readable.find(([n]) => n === value.connector)?.[1] ?? [];
+  const action = acts.find(([n]) => n === value.action)?.[1];
+  const set = (p: Partial<InputSource>) => { setTest(null); onChange({ ...value, ...p }); };
+  useEffect(() => {  // the first connector and action that can read, when none is chosen yet
+    if (!conns || value.connector) return;
+    const [c, a] = readable[0] ?? [];
+    if (c && a) onChange({ ...value, connector: c, action: a[0][0], params: {} });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conns]);
+  const tryIt = async () => {
+    setBusy(true); setTest(null);
+    try {
+      const r = await ra.call<{ ok: boolean; value?: string; type?: string; reason?: string; error?: string; paths?: string[]; text?: string }>(
+        "/api/schedules/test-read", "POST", { ...value, params: value.params ?? {}, match: value.match || undefined });
+      const act = `${value.connector} · ${value.action}`;
+      setTest(r.ok ? { ok: true, text: t("sched.readGot", { value: r.value ?? "", type: r.type ?? "text" }) }
+        : r.reason === "no_value" ? { ok: false, text: t("sched.readNoValue", { field: value.field ?? "", action: act }),
+          paths: r.paths }
+        : r.reason === "no_match" ? { ok: false, text: t("sched.readNoMatch", { text: r.text ?? "" }) }
+        : { ok: false, text: t("sched.readFailed", { action: act, error: r.error ?? "" }) });
+    } catch (e) {
+      const d = e instanceof ApiError ? (e.detail as { problems?: Problem[] } | undefined) : undefined;
+      setTest({ ok: false, text: d?.problems ? d.problems.map((p) => localizeServer(p, p.msg, lang)).join("; ") : String(e) });
+    } finally { setBusy(false); }
+  };
+  const missing = [...Object.entries(action?.params ?? {}).filter(([p, d]) => d.required !== false && !value.params?.[p]).map(([p]) => p),
+    ...(value.field ? [] : [t("sched.readField").toLowerCase()])];
+  const lacking = !value.connector || !value.action ? t("sched.readPick") : missing.length ? t("sched.readFillFirst", { names: missing.join(", ") }) : null;
+  if (conns && readable.length === 0) return <p className="small warn-text">{t("sched.noReadConnectors")}</p>;
+  return (
+    <div className="sched-read">
+      <div className="grid2">
+        <label className="field"><span className="field-label">{t("sched.readConnector")}</span>
+          <select value={value.connector ?? ""} onChange={(e) => {
+            const a = readable.find(([n]) => n === e.target.value)?.[1][0]?.[0] ?? "";
+            set({ connector: e.target.value, action: a, params: {} });
+          }}>
+            {readable.map(([n]) => <option key={n} value={n}>{n}</option>)}
+          </select></label>
+        <label className="field"><span className="field-label">{t("sched.readAction")}</span>
+          <select value={value.action ?? ""} onChange={(e) => set({ action: e.target.value, params: {} })}>
+            {acts.map(([n, a]) => <option key={n} value={n} title={a.description}>{n}</option>)}
+          </select>
+          {action?.description && <span className="field-hint">{action.description}</span>}</label>
+      </div>
+      {Object.entries(action?.params ?? {}).map(([p, d]) => (
+        <label key={p} className="field"><span className="field-label">{p}{d.required !== false ? " *" : ""}</span>
+          {d.options?.length
+            ? <select value={value.params?.[p] ?? ""} onChange={(e) => set({ params: { ...value.params, [p]: e.target.value } })}>
+              <option value="" />{d.options.map((o) => <option key={o} value={o}>{o}</option>)}</select>
+            : <input value={value.params?.[p] ?? ""} onChange={(e) => set({ params: { ...value.params, [p]: e.target.value } })} />}
+          {d.description && <span className="field-hint">{d.description}</span>}</label>))}
+      <label className="field"><span className="field-label">{t("sched.readField")} *</span>
+        <input className="mono" value={value.field ?? ""} placeholder="items[].price" onChange={(e) => set({ field: e.target.value })} />
+        <span className="field-hint">{t("sched.readFieldHint")}</span></label>
+      <details className="sched-read-more" open={!!value.match}>
+        <summary className="small">{t("sched.readMatch")}</summary>
+        <input className="mono" value={value.match ?? ""} placeholder="([0-9.]+)" aria-label={t("sched.readMatch")}
+          onChange={(e) => set({ match: e.target.value })} />
+        <span className="field-hint">{t("sched.readMatchHint")}</span>
+      </details>
+      <div className="row">
+        <button className="small" disabled={busy || !!lacking} title={lacking ?? undefined} onClick={tryIt}>{t("sched.readTest")}</button>
+        {lacking && !test && <span className="muted small">{lacking}</span>}
+        {test && <span className={`small ${test.ok ? "ok-text" : "field-err"}`} role="status">{test.text}</span>}
+      </div>
+      {!!test?.paths?.length && <div className="field-hint sched-paths">{t("sched.readPaths")}{" "}
+        {test.paths.map((p) => <button key={p} className="link small mono" title={t("sched.readUsePath")} onClick={() => set({ field: p })}>{p}</button>)}</div>}
+      <span className="field-hint">{t("sched.readNote")}</span>
+    </div>
+  );
 }
