@@ -602,7 +602,7 @@ def test_task_text_is_escaped():
 def test_register_and_status_with_a_fake_task_scheduler(monkeypatch):
     from agent_flow_studio import system_tasks as st
     monkeypatch.setenv("AFS_SYSTEM_TASKS_OFF", "0")
-    monkeypatch.setattr(st.os, "name", "nt")
+    monkeypatch.setattr(st, "_windows", lambda: True)
     tasks: dict[str, str] = {}
 
     def fake(args):

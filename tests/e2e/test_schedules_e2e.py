@@ -251,7 +251,7 @@ def test_a_schedule_that_runs_with_the_studio_closed(page, studio, monkeypatch):
 
     from agent_flow_studio import system_tasks as st
     monkeypatch.setenv("AFS_SYSTEM_TASKS_OFF", "0")
-    monkeypatch.setattr(st.os, "name", "nt")
+    monkeypatch.setattr(st, "_windows", lambda: True)
     tasks: dict = {}
 
     def fake(args):  # the Windows Task Scheduler, as the studio sees it

@@ -37,8 +37,13 @@ class TaskError(MsgError):
     pass
 
 
+def _windows() -> bool:
+    """Tests replace this (never `os.name`: the whole process would think it is Windows)."""
+    return os.name == "nt"
+
+
 def available() -> bool:
-    return os.name == "nt" and os.getenv("AFS_SYSTEM_TASKS_OFF") != "1"
+    return _windows() and os.getenv("AFS_SYSTEM_TASKS_OFF") != "1"
 
 
 def task_name(workspace: str, sid: str) -> str:
