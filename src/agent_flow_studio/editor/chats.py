@@ -90,9 +90,13 @@ def get(flow: str, chat_id: str) -> dict[str, Any]:
         raise ChatError(f"damaged conversation file: {e}") from e
 
 
+_last = 0.0  # the last time given by save()
+
+
 def save(flow: str, chat_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    global _last
     p = _path(flow, chat_id)
-    now = time.time()
+    now = _last = max(time.time(), _last + 1e-6)  # never the same time twice (coarse clocks)
     old: dict[str, Any] = {}
     if p.is_file():
         try:
