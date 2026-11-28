@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import ValidationError
 
-from ... import notify, workspaces
+from ... import notify, system_tasks, workspaces
 from ... import schedules as sch
 from ...messages import MsgError, msg, to_json
 from ..runner import RunError
@@ -44,9 +44,17 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     def _detail(s: sch.Schedule, state: dict[str, Any]) -> dict[str, Any]:
         st = state.get(s.id) or {}
         now = runner.clock()
-        return s.dump() | {
+        out = s.dump() | {
             "next": sch.next_after(s.when, now, s.anchor) if s.enabled else None,
-            "last": st.get("last"), "missed_times": st.get("missed"), "skips": int(st.get("skips") or 0)}
+            "last": st.get("last"), "missed_times": st.get("missed"), "skips": int(st.get("skips") or 0),
+            "notice_sent": st.get("notice")}
+        if s.notice_action:  # the approval stays on the server: the page only learns whether it holds
+            out["notice_action"].pop("approval", None)
+            out["notice_approved"] = sch.is_approved(s.notice_action, s.id, _here())
+        if s.mode == "system":
+            out["system"] = runner._task_status(s) if s.enabled else "paused"
+            out["system_task"] = system_tasks.task_name(_here(), s.id)
+        return out
 
     @app.get("/api/schedules")
     def schedules_list(flow: str = "") -> dict[str, Any]:
@@ -59,10 +67,15 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         return {"schedules": sorted(items, key=lambda x: (x["next"] is None, x["next"] or 0)),
                 "file": str(sch.schedules_file(_here())), "environments": envs,
                 "broken": [{"id": k, "error": v} for k, v in sch.broken(_here()).items()],
-                "default_env": workspaces.current_env()}
+                "default_env": workspaces.current_env(), "workspace": _here(),
+                "system_folder": system_tasks.command(_here(), "x")[2]}
 
     def _parse(body: dict[str, Any], sid: str) -> sch.Schedule:
-        data = {k: v for k, v in body.items() if k not in ("next", "last", "missed_times", "skips")}
+        data = {k: v for k, v in body.items() if k not in (
+            "next", "last", "missed_times", "skips", "system", "system_task", "notice_approved",
+            "notice_sent", "register", "approve_notice", "create")}
+        if isinstance(data.get("notice_action"), dict):
+            data["notice_action"] = {k: v for k, v in data["notice_action"].items() if k != "approval"}
         try:
             s = sch.Schedule.model_validate(data | {"id": sid})
             runner.check_schedule(s)
@@ -85,9 +98,11 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     async def schedule_save(sid: str, body: dict[str, Any]) -> dict[str, Any]:
         """Saves a schedule (`new` as the id: a new one, its id from the flow)."""
         items = sch.load_all(_here())
+        taken = set(items) | set(sch.broken(_here()))
         if sid == "new":
-            sid = sch.new_id(set(items) | set(sch.broken(_here())))
-        elif sid not in items:
+            sid = sch.new_id(taken)
+        elif sid not in items and (body.get("create") is not True or sid in taken
+                                   or not sch.ID.fullmatch(sid)):  # a new one takes the reviewed id
             raise HTTPException(404, "that schedule does not exist")
         old = items.get(sid)
         s = _parse(body, sid)
@@ -95,24 +110,52 @@ def register(app: FastAPI, ctx: Ctx) -> None:
             s = s.model_copy(update={"anchor": runner.clock()})  # "every N" counts from the change
         elif old is not None:
             s = s.model_copy(update={"anchor": old.anchor})
+        if s.notice_action:  # approved by the person's click, or kept while nothing changed
+            n = s.notice_action
+            keep = old and old.notice_action and old.notice_action.canon() == n.canon() \
+                and sch.is_approved(old.notice_action, sid, _here())
+            approval = sch.approval_of(n, sid, _here()) if body.get("approve_notice") is True else (
+                old.notice_action.approval if keep and old and old.notice_action else None)
+            s = s.model_copy(update={"notice_action": n.model_copy(update={"approval": approval})})
         items[sid] = s
         sch.save_all(_here(), items)
-        return _detail(s, runner.schedule_state())
+        out = _detail(s, runner.schedule_state())
+        try:  # the Windows task: created or updated only on the person's confirmed click
+            if s.mode == "system" and s.enabled and body.get("register") is True:
+                system_tasks.register(s, _here())
+                runner._task_seen.pop(f"{_here()}/{sid}", None)
+                out["system"] = runner._task_status(s)
+            elif old is not None and old.mode == "system" and (s.mode != "system" or not s.enabled):
+                system_tasks.unregister(_here(), sid)  # back to the studio, or paused: no task
+                runner._task_seen.pop(f"{_here()}/{sid}", None)
+                if s.mode == "system":
+                    out["system"] = "paused"
+        except MsgError as e:
+            out["system_error"] = {"msg": str(e.msgs[0]), **(to_json(e.msgs[0]) or {})}
+        return out
 
     @app.delete("/api/schedules/{sid}", dependencies=[Depends(csrf)])
     async def schedule_delete(sid: str) -> dict[str, Any]:
         items = sch.load_all(_here())
-        if items.pop(sid, None) is None and sid not in sch.broken(_here()):
+        old = items.pop(sid, None)
+        if old is None and sid not in sch.broken(_here()):
             raise HTTPException(404, "that schedule does not exist")
+        if old is not None and old.mode == "system":
+            try:
+                system_tasks.unregister(_here(), sid)
+            except MsgError as e:
+                raise _problems(e) from e
         sch.save_all(_here(), items, drop={sid})
         runner.skip_missed(sid)
         return {"ok": True}
 
     @app.post("/api/schedules/{sid}/run-now", dependencies=[Depends(csrf)])
-    async def schedule_run_now(sid: str) -> dict[str, Any]:
-        """Starts the schedule's run now (or queues it): also answers its missed times."""
+    async def schedule_run_now(sid: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Starts the schedule's run now (or queues it): also answers its missed times. A
+        Windows task hands its run here with `how: system` when the studio is open."""
+        how = "system" if (body or {}).get("how") == "system" else "now"
         try:
-            return await runner.run_schedule_now(sid)
+            return await runner.run_schedule_now(sid, how)
         except RunError as e:
             raise HTTPException(e.status, e.detail) from e
 

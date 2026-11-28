@@ -148,6 +148,42 @@ class InputSource(_Strict):
         return self.model_dump(mode="json", exclude_none=True, exclude_defaults=True)             | ({"value": self.value} if self.kind() == "value" else {})
 
 
+PLACEHOLDERS = {"flow", "title", "status", "run", "when", "link"}
+
+
+class NoticeAction(_Strict):
+    """The pre-approved message of a schedule: a connector action and its parameter texts with
+    {flow} {title} {status} {run} {when} {link} filled in when a run ends."""
+    connector: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    action: str = Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    params: dict[str, str] = Field(default_factory=dict)
+    on: Literal["problems", "always"] = "problems"
+    approval: str | None = Field(default=None, max_length=128)
+
+    @field_validator("params")
+    @classmethod
+    def _texts(cls, v: dict[str, str]) -> dict[str, str]:
+        from .connections.model import _SECRET_LIKE
+        for k, text in v.items():
+            if len(text) > 1000:
+                raise MsgError(msg("schedule.notice_long", "notice {name}: at most 1000 characters",
+                                   name=k))
+            unknown = set(re.findall(r"\{([^{}]*)\}", text)) - PLACEHOLDERS
+            if unknown:
+                raise MsgError(msg("schedule.notice_placeholder", "notice {name}: unknown {{{names}}}; "
+                                   "use {{flow}} {{title}} {{status}} {{run}} {{when}} {{link}}",
+                                   name=k, names=", ".join(sorted(unknown))))
+            if _SECRET_LIKE.search(text):
+                raise MsgError(msg("schedule.secret_value", "input {name}: this looks like a secret; "
+                                   "secrets stay in environment variables or the keyring", name=k))
+        return v
+
+    def canon(self) -> str:
+        """What the approval covers: the connector, the action, the texts and when."""
+        return json.dumps({"c": self.connector, "a": self.action, "p": self.params, "on": self.on},
+                          sort_keys=True, ensure_ascii=False)
+
+
 class Schedule(_Strict):
     def dump(self, **kw: Any) -> dict[str, Any]:
         """As saved and as the API gives it: inputs with only what is set."""
@@ -159,7 +195,9 @@ class Schedule(_Strict):
     flow: str = Field(min_length=1, max_length=40)
     title: str = Field(default="", max_length=80)
     enabled: bool = True
-    mode: Literal["studio"] = "studio"  # stage 3 adds "system" (the Windows Task Scheduler / cron)
+    # studio: runs while the studio is open · system: also with it closed (a Windows Task
+    # Scheduler task, registered only when the person confirms; system_tasks.py)
+    mode: Literal["studio", "system"] = "studio"
     env: str | None = Field(default=None, max_length=40)
     when: When
     inputs: dict[str, InputSource] = Field(default_factory=dict)
@@ -167,7 +205,12 @@ class Schedule(_Strict):
     # what to tell the person: problems (a failure or a wait reaches "Needs you"), always (also a
     # notice when a run ends well), never (nothing beyond the run's own history)
     notice: Literal["problems", "always", "never"] = "problems"
-    desktop: bool = False  # also as a desktop notification (Windows toast), while the studio is open
+    desktop: bool = False  # also as a desktop notification (Windows toast)
+    lang: Literal["en", "pt", "es"] = "en"  # the person's language when saved (desktop notices)
+    # a message sent with a connector when a run ends (as `on` says), only that action and those
+    # texts, approved by the person (an HMAC with a key in the keyring: editing the file by
+    # hand does not approve it)
+    notice_action: NoticeAction | None = None
     anchor: float = Field(default_factory=time.time)  # "every N" counts from here
 
     @field_validator("inputs")
@@ -363,3 +406,86 @@ def uses_auto(spec: Any) -> bool:
     would see its writes go)."""
     return spec.autonomy == "auto" or any(getattr(a, "autonomy", None) == "auto"
                                           for a in spec.agents.values())
+
+
+# --- the pre-approved notice --------------------------------------------------------------------
+KEY_NAME = "schedules/notice-key"
+
+
+def _approval_key() -> bytes:
+    """A random key kept in the keyring (never in a file): only the studio can approve."""
+    import secrets
+
+    from .connections import store
+    kr = store._keyring()
+    key = kr.get_password(store.SERVICE, KEY_NAME)
+    if not key:
+        key = secrets.token_hex(32)
+        kr.set_password(store.SERVICE, KEY_NAME, key)
+    return key.encode()
+
+
+def _covered(n: NoticeAction, sid: str, workspace: str) -> str:
+    """What an approval covers: the message, the schedule, the workspace, and the connector
+    action as defined now (method, path, body, access, the connector's environment and address):
+    a changed definition needs a new approval."""
+    from .connections import store
+    conn = store.load().get(n.connector)
+    act = conn.actions.get(n.action) if conn else None
+    definition = {"action": act.model_dump(mode="json") if act else None,
+                  "env": getattr(conn, "environment", None), "base": getattr(conn, "base_url", None)}
+    return json.dumps({"n": n.canon(), "s": sid, "w": workspace, "d": definition}, sort_keys=True,
+                      ensure_ascii=False, default=str)
+
+
+def approval_of(n: NoticeAction, sid: str, workspace: str) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(_approval_key(), _covered(n, sid, workspace).encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def is_approved(n: NoticeAction | None, sid: str, workspace: str) -> bool:
+    import hmac
+    return bool(n and n.approval and hmac.compare_digest(n.approval, approval_of(n, sid, workspace)))
+
+
+# --- is the studio open? (a scheduled task hands its run to it) ----------------------------------
+def studio_file() -> Path:
+    return Path(os.getenv("AFS_STUDIO_FILE", Path.home() / ".agent-flow-studio" / "studio.json"))
+
+
+def mark_studio(url: str | None) -> None:
+    """The open studio's address (written when it starts, removed when it stops)."""
+    f = studio_file()
+    try:
+        if url is None:
+            f.unlink(missing_ok=True)
+            return
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+HEADLESS_STALE = 120  # seconds: the lock of a headless run nobody touched since then is dead
+
+
+def headless_file() -> Path:
+    return studio_file().with_name("headless.lock")
+
+
+def headless_running() -> bool:
+    """A scheduled run goes now with the studio closed (scheduled.py keeps its lock fresh)."""
+    try:
+        return time.time() - headless_file().stat().st_mtime < HEADLESS_STALE
+    except OSError:
+        return False
+
+
+def studio_url() -> str | None:
+    try:
+        url = json.loads(studio_file().read_text(encoding="utf-8")).get("url")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return url if isinstance(url, str) and re.match(r"^http://(127\.0\.0\.1|localhost):\d+/$", url) else None

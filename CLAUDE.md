@@ -262,6 +262,25 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   text; macOS/Linux tools; `AFS_NOTIFY_OFF=1` in tests): fixed texts, the same notice at most
   once an hour (`TOLD_AGAIN`); `POST /api/notify-test`. `schedText.describeCron` says common cron
   rules in words.
+  **With the studio closed** (`mode: system`, Windows): `system_tasks.py` builds one Task Scheduler
+  task per schedule (XML: triggers per rule, cron → ≤ 48 calendar triggers or refused;
+  InteractiveToken, LeastPrivilege, IgnoreNew, no StartWhenAvailable; no `<Author>` — Windows
+  refuses it with a Description), registers it with `schtasks /Create /XML` only when the PUT has
+  `register: true` (the UI's "Review before saving"), removes it when paused / back to studio /
+  deleted, and compares a `signature` (triggers, command, folder, principal, settings) for
+  `status` (registered · missing · changed · unavailable; cached a minute in `_task_seen`; a
+  missing one is an attention item). `AFS_SYSTEM_TASKS_OFF=1` and a replaceable `_schtasks` keep
+  tests off the machine. The task runs `scheduled.py`: hands the run to the open studio
+  (`studio.json` from the editor's main; `run-now` with `how: system`) or runs it headless
+  (`Runner.headless`: writes needing approval denied; a lock `headless.lock` with a token, which
+  also holds the studio: `holds()` / `start()`); every failure lands in `state.last` and
+  `.schedules/<id>.log`. The studio never fires a system schedule; `_tick_system` counts missed
+  times `SYSTEM_GRACE` after the task's last `checked`. **Pre-approved message**:
+  `Schedule.notice_action` (connector action + texts with {flow} {title} {status} {run} {when}
+  {link}); `approval` = HMAC (key in the keyring) over the message, schedule, workspace and the
+  action's definition; the API never returns it and sets it only with `approve_notice: true`;
+  `_send_notice` checks it, audits names only, masks errors. Toasts: `notify.TEXTS` per
+  `Schedule.lang`, a click opens `http://127.0.0.1:<port>/#flow=…` (local links only).
   Editor: `Schedules.tsx` (window, `ScheduleLine`, `useSchedules`, `openSchedules` event),
   `ScheduleCards.tsx` (Run panel cards for this flow, Board rows, notices), `schedText.ts` (words,
   one time format). E2E: `tests/e2e/test_schedules_e2e.py` (fake clock via `STATE["runner"]`,

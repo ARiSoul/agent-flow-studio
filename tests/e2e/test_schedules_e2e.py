@@ -187,7 +187,7 @@ def test_a_cron_schedule(page, studio):
     cron = win.get_by_role("textbox", name="Cron expression")
     cron.fill("* * * * *")
     win.get_by_role("button", name="Save schedule").click()
-    expect(win.get_by_text("At least 5 minutes between runs")).to_be_visible()
+    expect(win.locator(".field-err", has_text="At least 5 minutes between runs")).to_be_visible()
     expect(cron).to_have_attribute("aria-invalid", "true")
     win.get_by_role("button", name=re.compile(re.escape("0 9 * * 1-5"))).click()
     expect(cron).to_have_value("0 9 * * 1-5")
@@ -236,4 +236,74 @@ def test_an_input_read_with_a_connector(page, studio, monkeypatch):
     io = page.request.get(f"{studio}/api/io/{run['input']}?flow=parallel")
     assert "19.90" in io.text(), io.text()[:300]
     assert len(calls) == 2  # Test now, then the scheduled read
+    assert page.errors == []
+
+
+# --- stage 3: with the studio closed, and the pre-approved message ------------------------------
+CHAT = {"type": "http_api", "base_url": "https://chat.example.invalid", "auth": {"method": "none"},
+        "access": "write", "actions": {"post": {"description": "Posts a message.", "access": "write",
+                                                "method": "POST", "path": "/m", "body": {"text": "{text}"},
+                                                "params": {"text": {"description": "The message."}}}}}
+
+
+def test_a_schedule_that_runs_with_the_studio_closed(page, studio, monkeypatch):
+    from pathlib import Path as P
+
+    from agent_flow_studio import system_tasks as st
+    monkeypatch.setenv("AFS_SYSTEM_TASKS_OFF", "0")
+    monkeypatch.setattr(st.os, "name", "nt")
+    tasks: dict = {}
+
+    def fake(args):  # the Windows Task Scheduler, as the studio sees it
+        if args[0] == "/Create":
+            tasks[args[2]] = P(args[4]).read_text(encoding="utf-16")
+            return 0, "SUCCESS"
+        if args[0] == "/Query":
+            return (0, tasks[args[2]]) if args[2] in tasks else (1, "ERROR")
+        tasks.pop(args[2], None)
+        return 0, "ok"
+    monkeypatch.setattr(st, "_schtasks", fake)
+    page.get_by_role("button", name="Flow actions").click()
+    page.get_by_role("menuitem", name="Schedules…").click()
+    win = page.get_by_role("dialog", name="Schedules")
+    win.get_by_role("textbox", name="Topic *").fill("agents")
+    win.get_by_role("radio", name="Also with the studio closed (Windows Task Scheduler)").check()
+    win.get_by_role("button", name="Save schedule").click()
+    ask = page.get_by_role("dialog", name="Review before saving")
+    expect(ask).to_contain_text("also with the studio closed")
+    ask.get_by_role("button", name="Save and allow").click()
+    status = win.get_by_role("group", name="State of the schedule")
+    expect(status).to_contain_text("Windows task")
+    expect(status).to_contain_text("Registered")
+    assert len(tasks) == 1 and "agent_flow_studio.scheduled" in next(iter(tasks.values()))
+    win.get_by_role("button", name="Pause").click()
+    expect(status).to_contain_text("Removed while the schedule is paused")
+    assert tasks == {}
+    assert page.errors == []
+
+
+def test_a_pre_approved_message(page, studio):
+    assert page.request.put(f"{studio}/api/connections/chat", headers=H, data=CHAT).ok
+    page.get_by_role("button", name="Flow actions").click()
+    page.get_by_role("menuitem", name="Schedules…").click()
+    win = page.get_by_role("dialog", name="Schedules")
+    win.get_by_role("textbox", name="Topic *").fill("agents")
+    win.get_by_role("checkbox", name="Also send a message with a connector when a run ends").check()
+    expect(win.get_by_role("combobox", name="Action")).to_have_value("post")
+    text = win.get_by_role("textbox", name="text *")
+    text.fill("Research: ")
+    win.get_by_role("button", name="{status}").click()
+    expect(text).to_have_value("Research: {status}")
+    expect(win).to_contain_text("Not approved yet")
+    win.get_by_role("button", name="Save schedule").click()
+    ask = page.get_by_role("dialog", name="Review before saving")
+    expect(ask).to_contain_text("chat · post")
+    expect(ask).to_contain_text("Research: {status}")
+    expect(ask).to_contain_text("Research: error")  # the example, as it would be sent
+    ask.get_by_role("button", name="Save and allow").click()
+    expect(win).to_contain_text("Approved: only this action with these texts is sent.")
+    s = page.request.get(f"{studio}/api/schedules").json()["schedules"][0]
+    assert s["notice_approved"] is True and "approval" not in s["notice_action"]
+    text.fill("Research: {status} changed")
+    expect(win).to_contain_text("Not approved yet")
     assert page.errors == []

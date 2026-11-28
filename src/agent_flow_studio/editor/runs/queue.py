@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from ... import workspaces
+from ... import schedules, workspaces
 from ...builder import FlowError, load_flow
 from ...config import settings
 from .model import HOLD_FOR, Run, RunError
@@ -110,6 +110,9 @@ class QueueMixin:
         if live is not None:
             return [{"kind": "running", "input": live.input, "flow": live.flow, "label": "",
                      "workspace": live.workspace or workspaces.STUDIO}]
+        if not getattr(self, "headless", False) and schedules.headless_running():
+            return [{"kind": "running", "input": "", "flow": "", "label": "headless",
+                     "workspace": workspaces.STUDIO}]  # a scheduled run with the studio closed
         now = time.time()  # a change of decision holds any workspace, like the run that goes
         changing = [{"kind": "changing", "input": r.input, "flow": r.flow, "label": "",
                      "since": r.holding} for r in self.runs.values()

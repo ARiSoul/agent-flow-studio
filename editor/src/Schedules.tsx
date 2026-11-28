@@ -1,8 +1,8 @@
 /** The Schedules window: the schedules of this workspace (list) and one schedule (detail): when it
  * runs, where its inputs come from, its environment and what to tell you. A schedule runs while
  * the studio is open; a time that passes while it is closed waits for you (Run now / Skip). */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, errorText, SERVER_OUTDATED } from "./api";
 import { useDialog } from "./Dialog";
 import { useI18n } from "./i18n";
 import { localizeServer, type ServerMsg } from "./i18n/server";
@@ -11,13 +11,14 @@ import { formValue, sendValue, ValueField, type FormVal } from "./RunForm";
 import { MoreMenu } from "./RunParts";
 import { ApiError, runApi } from "./runActions";
 import { blankWhen, DAYS, dayName, describeCron, momentText, outcomeKey, saveBody, sourceKind, stable, whenText,
-  type InputSource, type Schedule, type When } from "./schedText";
+  type InputSource, type NoticeAction, type Schedule, type When } from "./schedText";
 import type { FlowRaw, FlowSummary } from "./types";
 import { shortPath } from "./Workspaces";
 import { typeTag } from "./nodes";
 
 type Env = { name: string; kind: string };
 type ListData = { schedules: Schedule[]; file: string; environments: Env[]; default_env: string | null;
+  workspace?: string; system_folder?: string;
   /** Entries of the file that are not valid schedules: kept as they are, listed apart. */
   broken?: { id: string; error: string }[] };
 type Problem = ServerMsg & { msg: string };
@@ -88,10 +89,15 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<number[]>([]);
   const [now, setNow] = useState(Date.now() / 1000);
-  const first = useRef(true);  // the first load picks a schedule, unless you picked one already
+  const first = useRef(true);
+  const newId = useRef<string | null>(null);  // the id a new schedule gets (shown in the review)  // the first load picks a schedule, unless you picked one already
 
-  const reload = useCallback(async (pick?: string | null) => {
-    const d = await fetch(`/api/schedules`).then((r) => r.json()) as ListData;
+  const reload = useCallback(async () => {
+    const r = await fetch(`/api/schedules`);
+    // a server started before the schedules existed: say so (never a blank window)
+    if (r.status === 404) throw new Error(SERVER_OUTDATED);
+    if (!r.ok) throw new Error(r.statusText);
+    const d = await r.json() as ListData;
     setData(d);
     return d;
   }, []);
@@ -117,7 +123,7 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
         setSel(null); setForm(s); setSaved(""); return;
       }
       if (mine) show(mine);
-    })().catch((e) => setMsg({ text: String(e), bad: true }));
+    })().catch((e) => setMsg({ text: errorText(e, t), bad: true }));
   }, [reload, show, startFlow, prefill]);
 
   // the flow of the form: its inputs
@@ -181,15 +187,39 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
     setMsg((m) => (m?.bad ? null : m));
   };
 
+  /** The two changes to this computer or to another service ask first, with exactly what. */
+  const reviewTask = (s: Schedule) => dialog.confirm({ title: t("sched.reviewTitle"), ok: t("sched.reviewOk"), wide: true,
+    body: <Review task={{ flow: flowTitle(s.flow), rule: whenText(s.when, t, locale),
+      name: s.system_task ?? `\\AgentFlowStudio\\${data?.workspace ?? "studio"}-${s.id}`, folder: data?.system_folder ?? "" }}
+      message={null} example={exampleValues(s.title || flowTitle(s.flow), s.flow)} /> });
+  const savedOne = data?.schedules.find((x) => x.id === sel);
+  const noticeChanged = !!form?.notice_action && (!savedOne?.notice_approved
+    || stable(savedOne?.notice_action) !== stable(form.notice_action));
   const save = async () => {
     if (!body || !form) return;
+    const was = savedOne;
+    const register = form.mode === "system" && form.enabled && (!was || was.mode !== "system"
+      || stable(was.when) !== stable(form.when) || was.system !== "registered");
+    const approve = !!form.notice_action && noticeChanged;
+    // a new schedule gets its id now, so the review names the real Windows task
+    const id = sel ?? (newId.current ??= freshId(new Set((data?.schedules ?? []).map((x) => x.id))));
+    if (register || approve) {
+      const ok = await dialog.confirm({ title: t("sched.reviewTitle"), ok: t("sched.reviewOk"), wide: true,
+        body: <Review task={register ? { flow: flowTitle(form.flow), rule: whenText(form.when, t, locale),
+          name: `\\AgentFlowStudio\\${data?.workspace ?? "studio"}-${id}`, folder: data?.system_folder ?? "" } : null}
+          message={approve ? form.notice_action! : null}
+          example={exampleValues(form.title || flowTitle(form.flow), form.flow)} /> });
+      if (!ok) return;
+    }
     setBusy(true); setProblems([]); setMsg(null);
     try {
-      const s = await ra.call<Schedule>(`/api/schedules/${enc(sel ?? "new")}`, "PUT", body);
+      const s = await ra.call<Schedule & { system_error?: Problem }>(`/api/schedules/${enc(id)}`, "PUT",
+        { ...body, lang, ...(sel ? {} : { create: true }), ...(register ? { register: true } : {}), ...(approve ? { approve_notice: true } : {}) });
+      newId.current = null;
       await reload();
       show(s);
       changed();
-      setMsg({ text: t("sched.saved") });
+      setMsg(s.system_error ? { text: localizeServer(s.system_error, s.system_error.msg, lang), bad: true } : { text: t("sched.saved") });
     } catch (e) {
       const d = e instanceof ApiError ? (e.detail as { problems?: Problem[] } | undefined) : undefined;
       if (d?.problems) {
@@ -221,9 +251,21 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
     } catch (e) { setMsg({ text: e instanceof Error ? e.message : String(e), bad: true }); }
     finally { setBusy(false); }
   };
+  const registerTask = async () => {
+    if (!sel || !savedOne || !(await reviewTask(savedOne))) return;
+    setBusy(true);
+    try {
+      const s = await ra.call<Schedule & { system_error?: Problem }>(`/api/schedules/${enc(sel)}`, "PUT",
+        { ...saveBody(savedOne), lang, register: true });
+      await reload(); show(s); changed();
+      setMsg(s.system_error ? { text: localizeServer(s.system_error, s.system_error.msg, lang), bad: true } : { text: t("sched.taskDone") });
+    } finally { setBusy(false); }
+  };
   const togglePause = async () => {
     if (!form || !sel) return;
-    const s = await ra.call<Schedule>(`/api/schedules/${enc(sel)}`, "PUT", { ...saveBody(data!.schedules.find((x) => x.id === sel)!), enabled: !form.enabled });
+    if (form.mode === "system" && !form.enabled && savedOne && !(await reviewTask(savedOne))) return;  // Resume makes the task again
+    const s = await ra.call<Schedule>(`/api/schedules/${enc(sel)}`, "PUT", { ...saveBody(data!.schedules.find((x) => x.id === sel)!),
+      enabled: !form.enabled, lang, ...(form.mode === "system" && !form.enabled ? { register: true } : {}) });
     await reload(); show(s); changed();
   };
   const confirmSwitch = async () => !dirty || dialog.confirm({
@@ -272,6 +314,9 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
               <span className="conn-item-meta">{whenText(s.when, t, locale)}{s.title ? ` · ${flowTitle(s.flow)}` : ""}</span>
               <span className="conn-item-tags">
                 <span className={`tag${s.enabled ? " ok" : ""}`}>{t(s.enabled ? "sched.on" : "sched.paused")}</span>
+                {s.mode === "system" && <span className="tag sched-closed">{t("sched.tagClosed")}</span>}
+                {s.mode === "system" && s.enabled && (s.system === "missing" || s.system === "changed") && (
+                  <span className="tag warn">⚠ {t("sched.tagNoTask")}</span>)}
                 {s.env && <span className={`tag env-${envs.find((e) => e.name === s.env)?.kind ?? "dev"}`}>{s.env}</span>}
                 {s.missed_times && <span className="tag warn">⏱ {t("sched.missedTag", { n: s.missed_times.count })}</span>}
               </span>
@@ -299,7 +344,7 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
                     {flows.filter((f) => f.valid).map((f) => <option key={f.name} value={f.name}>{f.title || f.name}</option>)}
                   </select></label>
                 : <h3 className="conn-name">{flowTitle(form.flow)}</h3>}
-              <span className="tag">{t("sched.inStudio")}</span>
+              <span className="tag">{t(form.mode === "system" ? "sched.alsoClosed" : "sched.inStudio")}</span>
               {!form.enabled && <span className="tag">{t("sched.paused")}</span>}
             </div>
 
@@ -330,6 +375,17 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
                     : <span className="muted">{t("sched.never")}</span>}
                 </div>
                 {(form.skips ?? 0) >= 3 && <p className="small warn-text">{t("sched.keepsSkipping", { n: form.skips ?? 0 })}</p>}
+                {form.mode === "system" && form.system && (
+                  <div className="conn-status-row">
+                    <span className="conn-status-label">{t("sched.taskLabel")}</span>
+                    <span className={`conn-test-line ${form.system === "registered" ? "ok" : form.system === "paused" ? "" : "bad"}`}
+                      title={form.system_task}>{t(`sched.task.${form.system}` as never)}
+                      {form.system === "registered" && form.system_task ? <> · <code className="sched-task-name">{form.system_task}</code></> : null}</span>
+                    {["missing", "changed"].includes(form.system) && !dirty && (
+                      <button className="small" disabled={busy} onClick={() => void registerTask()}>{t("sched.taskRegister")}</button>)}
+                  </div>)}
+                {form.notice_action && form.notice_sent && !form.notice_sent.ok && (
+                  <p className="small warn-text">{t("sched.noticeFailed", { error: form.notice_sent.error ?? "" })}</p>)}
                 <div className="conn-status-row">
                   {!(form.missed_times && form.enabled) && (  // with missed times, "Run once now" above does it
                     <button className={`small btn-run${envKind === "prod" ? " prod" : ""}`} disabled={busy || dirty || !form.enabled}
@@ -440,7 +496,22 @@ export function Schedules({ flow: startFlow, prefill, onClose, onOpenFlow }: {
                   const r = await ra.call<{ ok: boolean }>("/api/notify-test", "POST", { text: t("sched.desktopTestText") }).catch(() => ({ ok: false }));
                   setMsg(r.ok ? { text: t("sched.desktopTestSent") } : { text: t("sched.desktopTestFailed"), bad: true });
                 }}>{t("sched.desktopTest")}</button></span>
-              <p className="field-hint">{t("sched.whereStudio")} {t("sched.missedRule")}</p>
+              <div className="field" role="radiogroup" aria-label={t("sched.where")}>
+                <span className="field-label">{t("sched.where")}</span>
+                <label className="check"><input type="radio" name="sched-where" checked={form.mode !== "system"}
+                  onChange={() => set({ mode: "studio" })} />{t("sched.whereStudioOpt")}</label>
+                <label className="check"><input type="radio" name="sched-where" checked={form.mode === "system"}
+                  onChange={() => set({ mode: "system" })} />{t("sched.whereSystemOpt")}</label>
+                {form.mode === "system"
+                  ? <ul className="sched-note warn small">
+                    <li>{t("sched.closed1")}</li><li>{t("sched.closed2")}</li><li>{t("sched.closed3")}</li>
+                    {envKind === "prod" && <li>{t("sched.closedProd")}</li>}</ul>
+                  : <span className="field-hint">{t("sched.whereStudio")}</span>}
+                <span className="field-hint">{t("sched.missedRule")}</span>
+              </div>
+              <NoticeField value={form.notice_action ?? null} approved={!noticeChanged && !!form.notice_action}
+                example={exampleValues(form.title || flowTitle(form.flow), form.flow)}
+                onChange={(n) => set({ notice_action: n })} />
             </fieldset>
 
           </div>
@@ -545,8 +616,9 @@ function CronField({ value, invalid, errors, onChange }: { value: string; invali
 type ConnMeta = Record<string, { type?: string; actions?: Record<string, { description?: string; access?: string;
   params?: Record<string, { required?: boolean; type?: string; options?: string[]; description?: string }> }> }>;
 let connsOnce: Promise<ConnMeta> | null = null;
+let connCache: ConnMeta | null = null;  // the last list (where a message goes)
 const loadConns = () => (connsOnce ??= fetch("/api/connections").then((r) => r.json())
-  .then((d: { connections?: ConnMeta }) => d.connections ?? {}).catch(() => ({})));
+  .then((d: { connections?: ConnMeta }) => (connCache = d.connections ?? {})).catch(() => ({})));
 
 /** An input read just before the run with a connector's read action: the connector, the action,
  * its fixed parameters, the field of the result to take, optionally only a part of it; "Test
@@ -630,4 +702,144 @@ function ConnectorRead({ value, onChange }: { value: InputSource; onChange: (v: 
       <span className="field-hint">{t("sched.readNote")}</span>
     </div>
   );
+}
+
+const NOTICE_PARTS = ["title", "status", "run", "when", "link", "flow"];
+
+/** A message sent with a connector when a run ends: the connector, its action, the texts of its
+ * parameters (with {title} {status} {run} {when} {link} {flow}) and when. Saving asks the person
+ * to approve exactly that; any later change needs a new approval. */
+function NoticeField({ value, approved, onChange, example }: { value: NoticeAction | null; approved: boolean;
+  onChange: (n: NoticeAction | null) => void; example: Record<string, string> }) {
+  const { t } = useI18n();
+  const [conns, setConns] = useState<ConnMeta | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const boxes = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  /** A part goes where the cursor is, with a space before it when it would touch a word. */
+  const insertAt = (p: string, part: string) => {
+    if (!value) return;
+    const text = value.params[p] ?? "";
+    const el = boxes.current[p];
+    const at = el ? el.selectionStart : text.length;
+    const end = el ? el.selectionEnd : text.length;
+    const before = text.slice(0, at);
+    const glue = before && !/\s$/.test(before) ? " " : "";
+    set({ params: { ...value.params, [p]: before + glue + part + text.slice(end) } });
+    setTimeout(() => { if (el) { el.focus(); const c = at + glue.length + part.length; el.setSelectionRange(c, c); } }, 0);
+  };
+  useEffect(() => { connsOnce = null; void loadConns().then(setConns); }, []);
+  const withActions = Object.entries(conns ?? {}).filter(([, c]) => Object.keys(c.actions ?? {}).length > 0);
+  const acts = Object.entries(conns?.[value?.connector ?? ""]?.actions ?? {});
+  const action = acts.find(([n]) => n === value?.action)?.[1];
+  const set = (p: Partial<NoticeAction>) => value && onChange({ ...value, ...p });
+  const start = () => {
+    const [c, meta] = withActions[0] ?? [];
+    const a = Object.keys(meta?.actions ?? {})[0];
+    if (c && a) onChange({ connector: c, action: a, params: {}, on: "problems" });
+  };
+  return (
+    <div className="field sched-notice">
+      <label className="check"><input type="checkbox" checked={!!value} disabled={!value && withActions.length === 0}
+        onChange={(e) => (e.target.checked ? start() : onChange(null))} />{t("sched.noticeAction")}</label>
+      {!value && withActions.length === 0 && conns && <span className="field-hint">{t("sched.noticeNoConnectors")}</span>}
+      {value && <>
+        <div className="grid2">
+          <label className="field"><span className="field-label">{t("sched.readConnector")}</span>
+            <select value={value.connector} onChange={(e) => onChange({ ...value, connector: e.target.value,
+              action: Object.keys(conns?.[e.target.value]?.actions ?? {})[0] ?? "", params: {} })}>
+              {withActions.map(([n]) => <option key={n} value={n}>{n}</option>)}
+            </select></label>
+          <label className="field"><span className="field-label">{t("sched.noticeActionLabel")}</span>
+            <select value={value.action} onChange={(e) => set({ action: e.target.value, params: {} })}>
+              {acts.map(([n, a]) => <option key={n} value={n}>{n}{a.access === "write" ? ` (${t("sched.noticeWrites")})` : ""}</option>)}
+            </select>
+            {action?.description && <span className="field-hint">{action.description}</span>}</label>
+        </div>
+        {destination(value) && <span className="field-hint">{t("sched.noticeTo", { to: destination(value) })}</span>}
+        {Object.entries(action?.params ?? {}).map(([p, d]) => (
+          <label key={p} className="field"><span className="field-label">{p}{d.required !== false ? " *" : ""}</span>
+            <textarea rows={2} value={value.params[p] ?? ""} onFocus={() => setFocus(p)}
+              ref={(el) => { boxes.current[p] = el; }}
+              onChange={(e) => set({ params: { ...value.params, [p]: e.target.value } })} />
+            {value.params[p] && <span className="sched-preview-line">{t("sched.noticeExample")} {renderNotice(value.params[p], example)}</span>}
+          </label>))}
+        <div className="sched-parts small">{t("sched.noticeParts")}{" "}
+          {NOTICE_PARTS.map((x) => <button key={x} className="link small mono" disabled={!focus}
+            aria-label={t("sched.insertPart", { part: `{${x}}`, what: t(`sched.part.${x}` as never) })}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => focus && insertAt(focus, `{${x}}`)}>{`{${x}}`}</button>)}</div>
+        <label className="field"><span className="field-label">{t("sched.noticeOn")}</span>
+          <select value={value.on} onChange={(e) => set({ on: e.target.value as NoticeAction["on"] })}>
+            <option value="problems">{t("sched.noticeOnProblems")}</option><option value="always">{t("sched.noticeOnAlways")}</option>
+          </select></label>
+        <span className={`small ${approved ? "ok-text" : "warn-text"}`}>{t(approved ? "sched.noticeApproved" : "sched.noticeToApprove")}</span>
+      </>}
+    </div>
+  );
+}
+
+/** Example values for a message: this schedule's names, a run that did not end well, now. */
+function exampleValues(title = "My schedule", flow = "my-flow"): Record<string, string> {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+  return { flow, title, status: "error", run: `${flow}-s1a2b-${stamp}`,
+    when: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    link: `${location.origin}/#flow=${flow}&run=${flow}-s1a2b-${stamp}` };
+}
+
+/** A new schedule's id (4 characters, like the server's): chosen before the review. */
+function freshId(taken: Set<string>): string {
+  for (;;) {
+    const id = Math.random().toString(16).slice(2, 6);
+    if (id.length === 4 && !/^\d+$/.test(id) && !taken.has(id)) return id;
+  }
+}
+
+/** What the person allows before saving: the Windows task and the message, in labelled rows. */
+function Review({ task, message, example }: { task: { flow: string; rule: string; name: string; folder: string } | null;
+  message: NoticeAction | null; example: Record<string, string> }) {
+  const { t } = useI18n();
+  return (
+    <div className="review">
+      {task && <section>
+        <h3>{t("sched.reviewTask")}</h3>
+        <dl className="review-dl">
+          <dt>{t("sched.flow")}</dt><dd>{task.flow}</dd>
+          <dt>{t("sched.reviewRule")}</dt><dd>{task.rule}</dd>
+          <dt>{t("sched.reviewRunsAs")}</dt><dd>{t("sched.reviewRunsAsText")}</dd>
+          <dt>{t("sched.reviewTaskName")}</dt><dd className="mono">{task.name}</dd>
+          <dt>{t("sched.reviewFolder")}</dt><dd className="mono">{task.folder}</dd>
+        </dl>
+        <p className="review-note">{t("sched.reviewEnv")}</p>
+        <p className="review-note muted">{t("sched.reviewRemove")}</p>
+      </section>}
+      {message && <section>
+        <h3>{t("sched.reviewMessage")}</h3>
+        <dl className="review-dl">
+          <dt>{t("sched.noticeActionLabel")}</dt><dd>{message.connector} · {message.action}
+            {destination(message) && <><br /><code>{destination(message)}</code></>}</dd>
+          {Object.entries(message.params).map(([k, v]) => <Fragment key={k}>
+            <dt>{k.charAt(0).toUpperCase() + k.slice(1)}</dt><dd><pre className="review-block">{v}</pre></dd>
+            <dt>{t("sched.reviewExample")}</dt><dd><pre className="review-block">{renderNotice(v, example)}</pre></dd>
+          </Fragment>)}
+          <dt>{t("sched.noticeOn")}</dt><dd>{t(message.on === "always" ? "sched.noticeOnAlways" : "sched.noticeOnProblems")}</dd>
+        </dl>
+        {Object.values(message.params).some((v) => v.includes("{link}")) && <p className="review-note">{t("sched.linkLocal")}</p>}
+        <p className="review-note muted">{t("sched.reviewNoAsk")}</p>
+      </section>}
+    </div>
+  );
+}
+
+/** The text with its {parts} filled in (the same names the studio fills when it sends). */
+export function renderNotice(text: string, v: Record<string, string>): string {
+  return text.replace(/\{(flow|title|status|run|when|link)\}/g, (_, k: string) => v[k] ?? "");
+}
+
+/** Where a message goes: the connector's address and the action's method and path. */
+function destination(n: NoticeAction): string {
+  const c = (connCache ?? {})[n.connector] as { base_url?: string; actions?: Record<string, { method?: string; path?: string }> } | undefined;
+  const a = c?.actions?.[n.action];
+  return a?.path ? `${a.method ?? "GET"} ${(c?.base_url ?? "").replace(/\/$/, "")}${a.path}` : "";
 }

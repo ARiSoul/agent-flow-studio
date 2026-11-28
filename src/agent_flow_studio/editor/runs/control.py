@@ -269,6 +269,13 @@ class ControlMixin:
 
     def _approver(self, run: Run):  # type: ignore[no-untyped-def]
         async def ask(req: ApprovalRequest) -> tuple[bool, str]:
+            if getattr(self, "headless", False):  # a scheduled run with the studio closed
+                why = "nobody to approve: the run started with the studio closed"
+                self._emit(run, {"type": "approval", "id": req.id, "agent": req.agent, "tool": req.tool,
+                                 "environment": req.environment, "summary": req.summary})
+                self._emit(run, {"type": "approval_result", "id": req.id, "approved": False,
+                                 "summary": req.summary, "comment": why})
+                return False, why
             fut: asyncio.Future[tuple[bool, str]] = asyncio.get_running_loop().create_future()
             run.pending[req.id] = (req, fut)
             self._emit(run, {"type": "approval", "id": req.id, "agent": req.agent,

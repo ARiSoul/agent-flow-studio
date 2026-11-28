@@ -12,10 +12,20 @@ export const sourceKind = (s?: InputSource | null): "value" | "run" | "action" =
   s?.connector != null ? "action" : s?.flow != null ? "run" : "value";
 export type Outcome = { ts: number; due: number; how: "schedule" | "now"; outcome: "started" | "queued" | "skipped" | "error";
   message?: string; input?: string; run?: string };
+/** A message sent with a connector when a run ends, approved by the person (the approval itself
+ * stays on the server; the page only learns `notice_approved`). */
+export type NoticeAction = { connector: string; action: string; params: Record<string, string>; on: "problems" | "always" };
 export type Schedule = {
+  mode: "studio" | "system";
+  lang?: string;
+  notice_action?: NoticeAction | null;
+  notice_approved?: boolean;
+  notice_sent?: { ts: number; ok: boolean; error?: string | null } | null;
+  /** Mode system: the Windows task (registered · missing · changed · unavailable · paused). */
+  system?: string; system_task?: string;
   /** Also as a desktop notification (a Windows toast), while the studio is open. */
   desktop?: boolean;
-  id: string; flow: string; title: string; enabled: boolean; mode: "studio"; env?: string | null; when: When;
+  id: string; flow: string; title: string; enabled: boolean; env?: string | null; when: When;
   inputs: Record<string, InputSource>; missed: "ask"; notice: "problems" | "always" | "never"; anchor?: number;
   next?: number | null; last?: Outcome | null; missed_times?: { count: number; first: number; last: number } | null; skips?: number;
 };
@@ -23,7 +33,9 @@ export type Missed = { schedule: string; flow: string; title: string; count: num
 export type Skipping = { schedule: string; flow: string; title: string; skips: number; since?: number };
 export type Ended = { schedule: string; flow: string; title: string; id: string; input: string; status: string; ended: number;
   message?: string | null };
-export type Failed = { schedule: string; flow: string; title: string; message?: string | null; ts?: number };
+export type Failed = { schedule: string; flow: string; title: string; message?: string | null; ts?: number;
+  /** "notice": the schedule's message did not go (the run itself is fine). */
+  kind?: "notice" | "task" };
 export type Attention = { missed: Missed[]; errors: Failed[]; skipping: Skipping[]; ended: Ended[]; loaded?: boolean };
 
 /** How many things of the schedules wait for you (the same count everywhere): missed times, a
@@ -147,6 +159,6 @@ export function stable(v: unknown): string {
 
 /** The body the API saves (no next/last/skips: the machine's state). */
 export function saveBody(s: Schedule): Record<string, unknown> {
-  const { next: _n, last: _l, skips: _s, missed_times: _m, ...rest } = s;
+  const { next: _n, last: _l, skips: _s, missed_times: _m, system: _y, system_task: _k, notice_approved: _a, notice_sent: _t, ...rest } = s;
   return rest;
 }

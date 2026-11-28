@@ -3,6 +3,7 @@ due runs, missed times that wait for the person, no stacking, inputs from anothe
 and the API. The clock is the test's own (`Runner.clock`); no real model is called."""
 import asyncio
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -483,7 +484,7 @@ def test_connector_inputs_are_checked(shop, tmp_path):
 def test_desktop_notifications(shop, tmp_path, monkeypatch):
     from agent_flow_studio import notify
     told = []
-    monkeypatch.setattr(notify, "desktop", lambda title, text: told.append((title, text)) or True)
+    monkeypatch.setattr(notify, "desktop", lambda title, text, **kw: told.append((title, text)) or True)
     rn = _runner(tmp_path)
     sch.save_all("shop", {"a": sch.Schedule(id="a", flow="analysis", title="Prices", desktop=True,
                                             when={"kind": "daily"}, inputs={"feature": {"value": "x"}}),
@@ -561,9 +562,296 @@ def test_read_failures_are_explained_and_masked(monkeypatch):
 def test_the_same_desktop_notice_at_most_once_an_hour(shop, tmp_path, monkeypatch):
     from agent_flow_studio import notify
     told = []
-    monkeypatch.setattr(notify, "desktop", lambda title, text: told.append(text) or True)
+    monkeypatch.setattr(notify, "desktop", lambda title, text, **kw: told.append(text) or True)
     rn = _runner(tmp_path)
     s = sch.Schedule(id="a", flow="analysis", desktop=True, when={"kind": "daily"}, inputs={})
     rn._tell_desktop(shop, s, "error", "x")
     rn._tell_desktop(shop, s, "error", "y")
     assert told == ["It did not start. Open the studio to see why."]  # once, and never the reason
+
+
+
+# --- stage 3: with the studio closed (Windows Task Scheduler), the pre-approved message ----------
+def test_task_xml_for_each_rule():
+    from agent_flow_studio import system_tasks as st
+    cases = [({"kind": "daily", "time": "09:00"}, [("CalendarTrigger", "09:00", "", "1", (), ())]),
+             ({"kind": "weekly", "time": "08:30", "days": ["mon", "fri"]},
+              [("CalendarTrigger", "08:30", "", "", ("Friday", "Monday"), ())]),
+             ({"kind": "cron", "cron": "30 7 1,15 * *"}, [("CalendarTrigger", "07:30", "", "", (), ("1", "15"))])]
+    for when, trig in cases:
+        s = sch.Schedule(id="ab12", flow="parallel", when=when)
+        sig = st.signature(st.task_xml(s, "studio"))
+        assert list(sig[0]) == trig
+        assert sig[2] == "-m agent_flow_studio.scheduled --schedule ab12 --workspace studio"
+    every = sch.Schedule(id="ab12", flow="p", when={"kind": "every", "every": 15, "unit": "minutes"})
+    assert st.signature(st.task_xml(every, "studio"))[0][0][2] == "PT15M"
+    with pytest.raises(ValueError, match="too detailed"):
+        st.triggers(sch.When(kind="cron", cron="*/5 * * * *"), 0)
+    with pytest.raises(ValueError, match="characters a task name cannot have"):
+        st.task_name("bad name; del", "ab12")
+
+
+def test_task_text_is_escaped():
+    from agent_flow_studio import system_tasks as st
+    s = sch.Schedule(id="ab12", flow="p", title="A <b>&</b> 'x'", when={"kind": "daily"})
+    xml = st.task_xml(s, "studio")
+    assert "<b>" not in xml and "&lt;b&gt;" in xml
+    st.signature(xml)  # it parses
+
+
+def test_register_and_status_with_a_fake_task_scheduler(monkeypatch):
+    from agent_flow_studio import system_tasks as st
+    monkeypatch.setenv("AFS_SYSTEM_TASKS_OFF", "0")
+    monkeypatch.setattr(st.os, "name", "nt")
+    tasks: dict[str, str] = {}
+
+    def fake(args):
+        if args[0] == "/Create":
+            tasks[args[2]] = Path(args[4]).read_text(encoding="utf-16")
+            return 0, "SUCCESS"
+        if args[0] == "/Query":
+            return (0, tasks[args[2]]) if args[2] in tasks else (1, "ERROR: cannot find")
+        if args[0] == "/Delete":
+            return (0, "ok") if tasks.pop(args[2], None) else (1, "ERROR: cannot find")
+        return 1, "?"
+    monkeypatch.setattr(st, "_schtasks", fake)
+    s = sch.Schedule(id="ab12", flow="p", mode="system", when={"kind": "daily", "time": "09:00"})
+    assert st.status(s, "studio") == "missing"
+    st.register(s, "studio")
+    assert st.status(s, "studio") == "registered"
+    later = s.model_copy(update={"when": sch.When(kind="daily", time="10:00")})
+    assert st.status(later, "studio") == "changed"  # the task no longer says what the schedule says
+    st.unregister("studio", "ab12")
+    st.unregister("studio", "ab12")  # nothing to delete: fine
+    assert st.status(s, "studio") == "missing"
+
+
+def test_tests_never_touch_the_task_scheduler():
+    from agent_flow_studio import system_tasks as st
+    assert not st.available()
+    with pytest.raises(ValueError, match="Windows Task Scheduler"):
+        st.register(sch.Schedule(id="ab12", flow="p", mode="system", when={"kind": "daily"}), "studio")
+
+
+def test_a_system_schedule_is_never_started_by_the_studio(shop, tmp_path):
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"w": sch.Schedule(id="w", flow="analysis", mode="system", when={
+        "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "x"}})})
+    _tick(rn, "2026-03-02 08:00")
+    _tick(rn, "2026-03-02 09:00")
+    assert not rn.runs  # Windows starts it
+    _tick(rn, "2026-03-02 09:20")  # 20 minutes later and the task never ran: missed
+    assert _state(shop)["w"]["missed"]["count"] == 1
+
+
+def test_a_headless_run_denies_writes(shop, tmp_path):
+    from agent_flow_studio.editor.runs import control  # noqa: F401 — the approver lives there
+    rn = _runner(tmp_path)
+    rn.headless = True
+
+    class Req:
+        id, agent, tool, environment, summary = "1", "coder", "workspace.write", "dev", "write x"
+
+    async def go():
+        with workspaces.using(shop):
+            r = rn.start("analysis", run_id="h1", inputs={"feature": "x"})
+        ok, why = await rn._approver(r)(Req())
+        while r.task and not r.task.done():
+            await asyncio.sleep(0.01)
+        return ok, why
+    ok, why = asyncio.run(go())
+    assert ok is False and "nobody to approve" in why
+
+
+def test_the_scheduled_command(shop, tmp_path, monkeypatch):
+    from agent_flow_studio import scheduled
+    sch.save_all("shop", {"w": sch.Schedule(id="w", flow="analysis", mode="system", when={"kind": "daily"},
+                                            inputs={"feature": {"value": "x"}}),
+                          "s": sch.Schedule(id="s", flow="analysis", when={"kind": "daily"},
+                                            inputs={"feature": {"value": "x"}})})
+    assert scheduled.main(["--schedule", "s", "--workspace", "shop"]) == 3  # a studio schedule
+    assert scheduled.main(["--schedule", "nope", "--workspace", "shop"]) == 3
+    handed = []
+    sch.mark_studio("http://127.0.0.1:8799/")
+    monkeypatch.setattr(scheduled, "_hand_to_studio", lambda url, ws, sid: handed.append((url, ws, sid)) or 0)
+    assert scheduled.main(["--schedule", "w", "--workspace", "shop"]) == 0
+    assert handed == [("http://127.0.0.1:8799/", "shop", "w")]  # the open studio runs it
+    sch.mark_studio(None)
+    assert sch.studio_url() is None
+
+
+def test_the_message_after_a_run_is_sent_only_when_approved(shop, tmp_path, monkeypatch):
+    from agent_flow_studio.connections import actions, store
+    from agent_flow_studio.connections.model import Connection
+    store.save({"chat": Connection.model_validate({
+        "type": "http_api", "base_url": "https://chat.example.invalid", "auth": {"method": "none"},
+        "access": "write", "actions": {"post": {"description": "Posts.", "access": "write", "method": "POST",
+                                                "path": "/m", "body": {"text": "{text}"},
+                                                "params": {"text": {}}}}})})
+    sent = []
+
+    async def fake_run(name, action, params=None, **kw):
+        sent.append((name, action, params))
+        return {"status": 200, "body": {}}
+    monkeypatch.setattr(actions, "run", fake_run)
+    n = sch.NoticeAction(connector="chat", action="post", on="always",
+                         params={"text": "{title}: {status} ({run})"})
+    rn = _runner(tmp_path)
+    with workspaces.using(shop):
+        rn.check_schedule(sch.Schedule(id="m", flow="analysis", when={"kind": "daily"},
+                                       inputs={"feature": {"value": "x"}}, notice_action=n))
+    # not approved (written by hand): nothing goes, the schedule says so
+    sch.save_all("shop", {"m": sch.Schedule(id="m", flow="analysis", title="Prices", when={"kind": "daily"},
+                                            inputs={"feature": {"value": "x"}}, notice_action=n)})
+    _tick(rn, "2026-03-02 08:00")
+    _tick(rn, "2026-03-02 09:00")
+    assert sent == [] and _state(shop)["m"]["notice"]["ok"] is False
+    with workspaces.using(shop):
+        assert rn.schedule_attention()["errors"][0]["kind"] == "notice"
+    # approved by the studio: it goes, with the texts filled in
+    with workspaces.using(shop):
+        ok = n.model_copy(update={"approval": sch.approval_of(n, "m", "shop")})
+    sch.save_all("shop", {"m": sch.Schedule(id="m", flow="analysis", title="Prices", when={"kind": "daily"},
+                                            inputs={"feature": {"value": "x"}}, notice_action=ok)})
+    _tick(rn, "2026-03-03 09:00")
+    assert sent == [("chat", "post", {"text": "Prices: done (analysis-sm-20260303-0900)"})]
+    # a text changed by hand afterwards: no longer approved
+    changed = ok.model_copy(update={"params": {"text": "{title}: {status} — please call me"}})
+    with workspaces.using(shop):
+        assert sch.is_approved(ok, "m", "shop")
+        assert not sch.is_approved(changed, "m", "shop")
+        assert not sch.is_approved(ok, "other", "shop")  # copied to another schedule
+        # the connector's action now writes somewhere else: the approval no longer holds
+        from agent_flow_studio.connections.model import Connection as Conn
+        c = store.load()["chat"].model_dump(mode="json")
+        c["actions"]["post"]["path"] = "/everyone"
+        store.save({"chat": Conn.model_validate(c)})
+        assert not sch.is_approved(ok, "m", "shop")
+
+
+def test_the_approval_survives_saves_and_drops_on_change(tmp_path):
+    from agent_flow_studio import schedules as s2
+    c = TestClient(create_app(tmp_path / "flows", allowed_hosts=["testserver"]))
+    write_flow(tmp_path / "flows", ANALYSIS)
+    from agent_flow_studio.connections import store
+    from agent_flow_studio.connections.model import Connection
+    store.save({"chat": Connection.model_validate({
+        "type": "http_api", "base_url": "https://chat.example.invalid", "auth": {"method": "none"},
+        "access": "write", "actions": {"post": {"description": "Posts.", "access": "write", "method": "POST",
+                                                "path": "/m", "body": {"text": "{text}"}, "params": {"text": {}}}}})})
+    body = {"flow": "analysis", "when": {"kind": "daily"}, "inputs": {"feature": {"value": "x"}},
+            "notice_action": {"connector": "chat", "action": "post", "params": {"text": "{title} {status}"},
+                              "approval": "forged"}}
+    r = c.put("/api/schedules/new", json=body, headers=H).json()
+    assert r["notice_approved"] is False and "approval" not in r["notice_action"]  # never from the page
+    sid = r["id"]
+    r = c.put(f"/api/schedules/{sid}", json={**body, "approve_notice": True}, headers=H).json()
+    assert r["notice_approved"] is True
+    r = c.put(f"/api/schedules/{sid}", json={**body, "title": "renamed"}, headers=H).json()
+    assert r["notice_approved"] is True  # the message did not change
+    body["notice_action"]["params"] = {"text": "{title} changed"}
+    r = c.put(f"/api/schedules/{sid}", json=body, headers=H).json()
+    assert r["notice_approved"] is False
+    assert s2.load_all("studio")[sid].notice_action.approval is None
+
+
+def test_toast_language_and_link():
+    from agent_flow_studio import notify
+    cmd = notify.command("T", "x", platform="win32", link="http://127.0.0.1:8765/#flow=a&run=b")
+    import base64
+    script = base64.b64decode(cmd[-1]).decode("utf-16-le")
+    assert "launch='$link'" in script and "127.0.0.1" not in script  # the link goes as base64
+    bad = notify.command("T", "x", platform="win32", link="https://evil.example/")
+    assert base64.b64encode(b"").decode() in base64.b64decode(bad[-1]).decode("utf-16-le")
+    assert set(notify.TEXTS) == {"en", "pt", "es"} and all(set(v) == set(notify.TEXTS["en"]) for v in notify.TEXTS.values())
+
+
+
+def test_a_headless_run_holds_the_studio(tmp_path):
+    rn = _runner(tmp_path)
+    assert rn.holds() == []
+    sch.headless_file().parent.mkdir(parents=True, exist_ok=True)
+    sch.headless_file().write_text("123-1", encoding="utf-8")
+    assert [h["label"] for h in rn.holds()] == ["headless"]
+    with pytest.raises(Exception, match="studio closed"):
+        rn.start("pipeline")
+    import os
+    old = time.time() - 600
+    os.utime(sch.headless_file(), (old, old))  # its process died
+    assert rn.holds() == []
+
+
+def test_the_headless_lock_lets_one_in(tmp_path, monkeypatch):
+    import os
+
+    from agent_flow_studio import scheduled
+    monkeypatch.setattr(scheduled, "POLL", 0.01)
+    monkeypatch.setattr(scheduled, "LOCK_WAIT", 0.2)
+    a = scheduled._take_lock()
+    assert a and scheduled._take_lock() is None  # busy: the second waits, then gives up
+    old = time.time() - 600
+    os.utime(sch.headless_file(), (old, old))
+    b = scheduled._take_lock()  # a dead holder's lock is taken over
+    assert b and b != a
+    scheduled._release(a)  # the old holder never removes the new lock
+    assert sch.headless_file().read_text(encoding="utf-8") == b
+    scheduled._release(b)
+    assert not sch.headless_file().exists()
+
+
+def test_a_failure_of_the_command_is_recorded(shop, monkeypatch):
+    from agent_flow_studio import scheduled
+    sch.save_all("shop", {"w": sch.Schedule(id="w", flow="analysis", mode="system", when={"kind": "daily"},
+                                            inputs={"feature": {"value": "x"}})})
+
+    def boom(*a, **k):
+        raise RuntimeError("token=abcdefghijklmnop broken")
+    monkeypatch.setattr(scheduled, "_take_lock", boom)
+    assert scheduled.main(["--schedule", "w", "--workspace", "shop"]) == 1
+    last = _state(shop)["w"]["last"]
+    assert last["outcome"] == "error" and "abcdefghijklmnop" not in last["message"]
+    with workspaces.using(shop):  # the runs folder of the tests (scheduled.settings)
+        log = sch.state_file(workspaces.scoped(scheduled.settings.runs_dir)).with_name("w.log")
+    assert "RuntimeError" in log.read_text(encoding="utf-8")
+
+
+GATED = {"version": 1, "name": "gated", "title": "Gated", "execution": "graph",
+         "inputs": {"feature": {"type": "text"}}, "start": "planner",
+         "agents": {"planner": {"description": "Plans.", "prompt": "Plan it.",
+                                "outputs": {"plan": {"type": "markdown"}, "size": {"type": "integer"}}}},
+         "gates": {"check": {"kind": "human", "label": "Check the plan"}},
+         "edges": [{"from": "planner", "to": "check"}]}
+
+
+def test_a_headless_run_stops_at_a_human_gate_and_waits_for_the_person(shop, tmp_path, monkeypatch):
+    from agent_flow_studio import scheduled
+    from agent_flow_studio.builder import compile as compile_mod
+    write_flow(shop.flows_dir, GATED)
+    sch.save_all("shop", {"g": sch.Schedule(id="g", flow="gated", mode="system", when={"kind": "daily"},
+                                            inputs={"feature": {"value": "x"}})})
+    q = agent_query({"planner": lambda rid, n: {"plan": "# Plan", "size": 1}})
+    import agent_flow_studio.editor.runner as runner_mod
+    monkeypatch.setattr(runner_mod, "query", q)
+    real = runner_mod.Runner
+    monkeypatch.setattr(runner_mod, "Runner", lambda base, **k: real(base, query_fn=q))
+    monkeypatch.setattr(compile_mod, "flows_dir", lambda: tmp_path / "flows")
+    assert scheduled.main(["--schedule", "g", "--workspace", "shop"]) == 0  # it ends: no one waits here
+    rn = _runner(tmp_path)  # the studio, opened later
+    with workspaces.using(shop):
+        (w,) = [x for x in rn.waiting() if x["flow"] == "gated"]
+        assert w["kind"] == "gate" and w["label"] == "Check the plan"
+
+
+def test_a_missing_windows_task_needs_the_person(shop, tmp_path, monkeypatch):
+    from agent_flow_studio import system_tasks as st
+    rn = _runner(tmp_path)
+    sch.save_all("shop", {"w": sch.Schedule(id="w", flow="analysis", mode="system", title="Nightly",
+                                            when={"kind": "daily"}, inputs={"feature": {"value": "x"}})})
+    seen = {"status": "registered"}
+    monkeypatch.setattr(st, "status", lambda s, ws: seen["status"])
+    with workspaces.using(shop):
+        assert rn.schedule_attention()["errors"] == []
+        seen["status"] = "missing"
+        rn._task_seen.clear()  # asked again (it is cached a minute)
+        (e,) = rn.schedule_attention()["errors"]
+        assert e["kind"] == "task" and e["title"] == "Nightly" and e["message"] == "missing"

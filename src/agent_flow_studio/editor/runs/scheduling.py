@@ -32,6 +32,8 @@ MATCH_TEXT = 20_000  # the pattern sees at most this much of the field
 # the patterns run in their own two threads: one that never ends cannot take the threads other
 # parts use (and the save check refuses the patterns that can run for ever)
 _MATCH_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="schedule-match")
+SYSTEM_GRACE = 15 * 60  # a Windows task that has not run 15 minutes after its time: missed
+NOTICE_TIMEOUT = 60  # seconds for the pre-approved message of a schedule
 TOLD_AGAIN = 3600  # the same desktop notice for a schedule at most once an hour
 SKIP_WARN = 3  # skipped this many times in a row (the last run still going): say so
 SAVE_EVERY = 60  # seconds: the last check goes to disk at most this often (when nothing else changed)
@@ -126,12 +128,37 @@ async def read_source(name: str, src: sch.InputSource) -> Any:
     }[r["reason"]])
 
 
-def _audit_read(schedule: str, connector: str, action: str, params: list[str]) -> None:
+def _check_notice(n: sch.NoticeAction) -> list[Any]:
+    """The message's connector is here, its action exists, and the texts fill its parameters."""
+    from ...connections import store
+    conn = store.load().get(n.connector)
+    if conn is None:
+        return [msg("schedule.notice_connector", "message: no connector {connector} here",
+                    connector=n.connector)]
+    a = conn.actions.get(n.action)
+    if a is None:
+        return [msg("schedule.notice_action", "message: {connector} has no action {action}",
+                    connector=n.connector, action=n.action)]
+    unknown = set(n.params) - set(a.params)
+    lacking = [p for p, d in a.params.items() if d.required and not n.params.get(p)]
+    if unknown or lacking:
+        return [msg("schedule.notice_params", "message: unknown {unknown}; missing {lacking}",
+                    unknown=", ".join(sorted(unknown)) or "-", lacking=", ".join(lacking) or "-")]
+    return []
+
+
+def _fill(text: str, values: dict[str, str]) -> str:
+    """{name} parts of a notice text (only the known names; nothing else is read)."""
+    return re.sub(r"\{(flow|title|status|run|when|link)\}", lambda m: values[m.group(1)], text)
+
+
+def _audit_read(schedule: str, connector: str, action: str, params: list[str],
+                tool: str = "schedule_input") -> None:
     """A schedule's connector read in runs/audit.jsonl, like an action node (names only)."""
     try:
         settings.runs_dir.mkdir(parents=True, exist_ok=True)
         with (settings.runs_dir / "audit.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": time.time(), "tool": "schedule_input", "agent": f"schedule:{schedule}",
+            f.write(json.dumps({"ts": time.time(), "tool": tool, "agent": f"schedule:{schedule}",
                                 "input": {"connection": connector, "action": action, "params": params}},
                                ensure_ascii=False) + "\n")
     except OSError:
@@ -162,6 +189,9 @@ class ScheduleMixin:
             dirty = False
             for sid, s in items.items():
                 st = state.setdefault(sid, {})
+                if s.mode == "system":  # the Windows task starts it; here only what it missed
+                    dirty |= self._tick_system(ws, s, st, now)
+                    continue
                 key = f"{ws.name}/{sid}"
                 checked = mem.get(key, st.get("checked"))
                 mem[key] = now
@@ -186,6 +216,28 @@ class ScheduleMixin:
                     if k in items and f"{ws.name}/{k}" in mem:
                         v["checked"] = mem[f"{ws.name}/{k}"]
                 sch.save_state(root, {k: v for k, v in state.items() if k in items})
+
+    def _tick_system(self, ws: Any, s: sch.Schedule, st: dict[str, Any], now: float) -> bool:
+        """A schedule run with the studio closed: the task (scheduled.py) records `checked` each
+        time it runs; a time that is more than SYSTEM_GRACE old and after that was missed
+        (the computer was off or asleep). The studio never starts it itself."""
+        checked = st.get("checked")
+        end = now - SYSTEM_GRACE
+        if checked is None or not s.enabled:
+            if checked is None:
+                st["checked"] = now
+                return True
+            return False
+        if end <= float(checked):
+            return False
+        n, first, last = sch.due_between(s.when, float(checked), end, s.anchor)
+        st["checked"] = end
+        if n and last is not None:
+            m = st.get("missed") or {}
+            st["missed"] = {"count": int(m.get("count") or 0) + n, "first": m.get("first") or first,
+                            "last": last}
+            self._tell_desktop(ws, s, "missed", str(st["missed"]["count"]))
+        return True
 
     def _tick_one(self, ws: Any, s: sch.Schedule, st: dict[str, Any], checked: float,
                   now: float) -> bool:
@@ -347,10 +399,13 @@ class ScheduleMixin:
         ws = workspaces.get_or_none(run.workspace or workspaces.STUDIO) or workspaces.STUDIO_WS
         s = sch.load_all(ws.name).get(sched.get("id") or "")
         status = str(ev.get("status") or "")
-        if s is None or s.notice == "never" or status in ("gate", "paused", "decided", "stopped"):
-            return  # a wait shows as one already; a stop was the person's own act
-        if s.notice == "problems" and status == "done":
-            return
+        if s is None or status in ("paused", "decided", "stopped"):
+            return  # a stop was the person's own act
+        n = s.notice_action
+        if n and status != "gate" and (n.on == "always" or status != "done"):
+            self._send_notice(ws, s, run, status)
+        if s.notice == "never" or status == "gate" or (s.notice == "problems" and status == "done"):
+            return  # a wait at a gate shows as one already
         with workspaces.using(ws):
             root = workspaces.scoped(settings.runs_dir)
             state = sch.load_state(root)
@@ -359,6 +414,43 @@ class ScheduleMixin:
                 "id": run.id, "input": run.input, "status": status, "ended": ev.get("ts"),
                 "message": str(ev.get("message") or "")[:200] or None}
             sch.save_state(root, state)
+
+    def _send_notice(self, ws: Any, s: sch.Schedule, run: Any, status: str) -> None:
+        """The schedule's pre-approved message (a task: the run's end never waits for it). Only
+        sent when the approval still matches (the connector, the action, the texts); audited
+        with names only; a failure shows on the schedule."""
+        n = s.notice_action
+        assert n is not None
+        from datetime import datetime
+
+        from ...connections import actions as conn_actions
+        base = sch.studio_url() or "http://127.0.0.1:8765/"
+        values = {"flow": s.flow, "title": s.title or s.flow, "status": status, "run": run.input,
+                  "when": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                  "link": f"{base}#flow={s.flow}&run={run.input}"}
+
+        async def go() -> None:
+            error = None
+            if not sch.is_approved(n, s.id, ws.name):
+                error = "the message is not approved (it changed since): open the schedule to approve it"
+            else:
+                params = {k: _fill(v, values) for k, v in n.params.items()}
+                _audit_read(s.id, n.connector, n.action, list(params), tool="schedule_notice")
+                try:
+                    await asyncio.wait_for(conn_actions.run(n.connector, n.action, params), NOTICE_TIMEOUT)
+                except asyncio.TimeoutError:  # not the built-in TimeoutError on Python 3.10
+                    error = f"no answer in {NOTICE_TIMEOUT} seconds"
+                except Exception as e:  # noqa: BLE001 — the run is done; the message says why
+                    error = mask(str(e))[:300]
+            with workspaces.using(ws):
+                root = workspaces.scoped(settings.runs_dir)
+                state = sch.load_state(root)
+                st = state.setdefault(s.id, {})
+                st["notice"] = {"ts": time.time(), "ok": error is None, "error": error}
+                sch.save_state(root, state)
+        task = asyncio.get_running_loop().create_task(go())
+        self._sched_tasks.add(task)
+        task.add_done_callback(self._sched_tasks.discard)
 
     def _tell_desktop(self, ws: Any, s: sch.Schedule, kind: str, detail: str) -> None:
         """A desktop notification, when the schedule asks for one (English: the server has no
@@ -371,12 +463,10 @@ class ScheduleMixin:
             return  # a schedule that fails every 5 minutes says it once an hour, not each time
         self._sched_told[key] = now
         name = s.title or s.flow
-        text = {"missed": f"Missed {detail} time(s) while the studio was closed: open the studio "
-                          "to run it once or skip.",
-                "error": "It did not start. Open the studio to see why.",
-                "ended": "The scheduled run ended well." if detail == "done"
-                else f"The scheduled run did not end well ({detail})."}.get(kind, detail)
-        notify.desktop(f"Agent Flow Studio · {name}", text)
+        kind = "done" if kind == "ended" and detail == "done" else "bad" if kind == "ended" else kind
+        text = notify.TEXTS.get(s.lang, notify.TEXTS["en"])[kind].format(n=detail)
+        base = sch.studio_url() or "http://127.0.0.1:8765/"
+        notify.desktop(f"Agent Flow Studio · {name}", text, link=f"{base}#flow={s.flow}")
 
     # --- the person
     def check_schedule(self, s: sch.Schedule) -> None:
@@ -394,6 +484,15 @@ class ScheduleMixin:
             errors.append(msg("schedule.auto_flow", "this flow writes without asking (autonomy: "
                               "autonomous). A scheduled run must ask before it writes: choose "
                               "another autonomy in Flow properties"))
+        if s.mode == "system":
+            from ... import system_tasks
+            try:
+                system_tasks.triggers(s.when, s.anchor)
+                system_tasks.task_name(workspaces.current().name, s.id or "new")
+            except MsgError as e:
+                errors += e.msgs
+        if s.notice_action:
+            errors += _check_notice(s.notice_action)
         if s.env and s.env not in workspaces.current().env_names():
             errors.append(msg("schedule.env_unknown", "environment {env}: not in this workspace",
                               env=s.env))
@@ -421,7 +520,7 @@ class ScheduleMixin:
         if errors:
             raise MsgError(*errors)
 
-    async def run_schedule_now(self, sid: str) -> dict[str, Any]:
+    async def run_schedule_now(self, sid: str, how: str = "now") -> dict[str, Any]:
         """Run once now (the person's button): also answers its missed times and its error.
         Inputs read with a connector are read first (the person waits for them)."""
         s = sch.load_all(workspaces.current().name).get(sid)
@@ -431,11 +530,13 @@ class ScheduleMixin:
         ws = workspaces.current()
         if self._schedule_busy(s.id, ws.name):
             raise RunError(409, "the last run of this schedule still goes")
-        last = await self._fire_async(ws, s, self.clock(), "now")
+        last = await self._fire_async(ws, s, self.clock(), how)
         state = sch.load_state(root)  # read after the start: nothing in between is lost
         st = state.setdefault(sid, {})
         st["last"] = last
-        if last["outcome"] in ("started", "queued"):
+        if how == "system":  # the Windows task: its time is checked; the person's cards stay
+            st["checked"] = self.clock()
+        elif last["outcome"] in ("started", "queued"):
             for k in ("missed", "error_seen"):
                 st.pop(k, None)
             st["skips"] = 0
@@ -458,12 +559,25 @@ class ScheduleMixin:
             st["skips"] = 0
         elif what == "error":
             st["error_seen"] = True
+            if st.get("notice"):
+                st["notice"]["seen"] = True
         elif what == "ended":
             st.pop("ended", None)
         sch.save_state(root, state)
 
     def skip_missed(self, sid: str) -> None:
         self.dismiss_schedule(sid, "missed")
+
+    def _task_status(self, s: sch.Schedule) -> str:
+        """The Windows task of a schedule (asked at most once a minute: it starts a process)."""
+        from ... import system_tasks
+        key, now = f"{workspaces.current().name}/{s.id}", time.time()
+        hit = self._task_seen.get(key)
+        if hit and now - hit[0] < 60 and hit[2] == s.when:
+            return hit[1]
+        status = system_tasks.status(s, workspaces.current().name)
+        self._task_seen[key] = (now, status, s.when)
+        return status
 
     def schedule_state(self) -> dict[str, Any]:
         """The machine state of this workspace's schedules (last, missed, skips), by id."""
@@ -498,4 +612,10 @@ class ScheduleMixin:
                 out["skipping"].append(base | {"skips": st["skips"], "since": last.get("ts")})
             if st.get("ended"):
                 out["ended"].append(base | st["ended"])
+            if s.mode == "system" and s.enabled and self._task_status(s) in ("missing", "changed"):
+                out["errors"].append(base | {"kind": "task", "message": self._task_status(s)})
+            notice = st.get("notice") or {}
+            if notice and not notice.get("ok") and not notice.get("seen"):
+                out["errors"].append(base | {"kind": "notice", "message": notice.get("error"),
+                                             "ts": notice.get("ts")})
         return out

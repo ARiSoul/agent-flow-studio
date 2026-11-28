@@ -7,7 +7,9 @@ import {
 import { useI18n } from "./i18n";
 import { FolderBrowser } from "./FolderBrowser";
 
-export interface ConfirmOpts { title: string; message?: string; ok?: string; danger?: boolean }
+export interface ConfirmOpts { title: string; message?: string; ok?: string; danger?: boolean;
+  /** A structured body instead of the message (a review before a change: labelled rows). */
+  body?: ReactNode; wide?: boolean }
 export interface FieldOpts {
   key: string; label: string; value?: string; placeholder?: string; hint?: string;
   /** A select instead of a text input. */
@@ -91,7 +93,7 @@ function DialogBox({ open }: { open: Open }) {
 
   return (
     <div className="modal dialog-layer" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
-      <div ref={box} className="modal-box dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"
+      <div ref={box} className={`modal-box dialog${open.kind === "confirm" && open.opts.wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title"
         onKeyDown={(e) => {
           // stops here: an Escape must not also close the window behind (e.g. Connectors)
           e.stopPropagation();
@@ -104,6 +106,7 @@ function DialogBox({ open }: { open: Open }) {
         }}>
         <h2 id="dialog-title" className="dialog-title">{title}</h2>
         {message && <p className="dialog-message">{message}</p>}
+        {open.kind === "confirm" && open.opts.body}
         {fields.filter(shown).map((f) => f.checkbox ? (
           <label key={f.key} className="check">
             <input type="checkbox" checked={values[f.key] === "1"}

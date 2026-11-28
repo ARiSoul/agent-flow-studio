@@ -206,3 +206,21 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .sched-read-more > summary { cursor: pointer; color: var(--muted); }
 .sched-read-more input { width: 100%; margin-top: 4px; }
 .sched-desktop { margin-top: 2px; }
+.sched-note { margin: 4px 0; padding: 6px 10px 6px 24px; border-radius: 6px; background: var(--panel-2); }
+.sched-note.warn { background: var(--human-soft); border-left: 3px solid var(--human); color: var(--text); }
+.sched-note li { margin: 2px 0; }
+.tag.sched-closed { background: var(--accent-soft); color: var(--accent); }
+.sched-preview-line { display: block; margin-top: 4px; padding: 4px 8px; border-radius: 4px; background: var(--panel-2);
+  font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; color: var(--text); }
+.sched-task-name { font-size: 11px; overflow-wrap: anywhere; }
+.sched-notice { display: flex; flex-direction: column; gap: 6px; }
+.dialog.wide { width: min(560px, 94vw); }
+.review { display: flex; flex-direction: column; gap: 14px; max-height: 60vh; overflow: auto; margin-bottom: 8px; }
+.review h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; }
+.review-dl { display: grid; grid-template-columns: 88px 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+.review-dl dt { font-size: 12px; color: var(--muted); }
+.review-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.review-dl .mono, .review-dl code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.review-block { margin: 0; padding: 4px 8px; border-radius: 4px; background: var(--panel-2); white-space: pre-wrap;
+  font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.review-note { margin: 6px 0 0; font-size: 12px; }

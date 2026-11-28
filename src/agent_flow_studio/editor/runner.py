@@ -24,6 +24,7 @@ from claude_agent_sdk import (
     query,
 )
 
+from .. import schedules as _sched
 from .. import workspaces
 from ..builder import load_flow
 from ..builder.compile import (
@@ -87,6 +88,8 @@ class Runner(QueueMixin, ScheduleMixin, HistoryMixin, ControlMixin, ExecutionMix
         # saved runs at a gate, per runs folder: (when scanned, items); dropped on any change
         self._gates: dict[Path, tuple[float, list[dict[str, Any]]]] = {}
         self.clock = time.time  # the schedules' clock (tests give their own)
+        self._task_seen: dict[str, tuple[float, str, Any]] = {}  # Windows task status, a minute
+        self.headless = False  # True in scheduled.py: nobody to approve, the lock is its own
         self._sched_checked: dict[str, float] = {}  # "<ws>/<schedule>": last check (disk: now and then)
         self._sched_reading: set[str] = set()  # "<ws>/<schedule>" whose inputs a connector reads now
         self._sched_tasks: set[Any] = set()  # those reads (kept so they are not collected)
@@ -143,6 +146,8 @@ class Runner(QueueMixin, ScheduleMixin, HistoryMixin, ControlMixin, ExecutionMix
         free inputs of the target agent in agent mode."""
         if self.active():
             raise RunError(409, "a run is already in progress; wait or stop it")
+        if not getattr(self, "headless", False) and _sched.headless_running():
+            raise RunError(409, "a scheduled run is going with the studio closed; wait for it")
         if mode == "from":  # an earlier run of this id, from `target` on
             return self.run_from((run_id or run_input or "").strip(), target or "", given or {})
         ws, env = workspaces.current(), workspaces.current_env()

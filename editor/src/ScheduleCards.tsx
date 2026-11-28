@@ -82,8 +82,8 @@ export function ScheduleCards({ att, reload, flow, onStarted, onOpenRun, onBoard
           </Card>);
       })}
       {errors.map((e) => (
-        <Card key={`e-${e.schedule}`} tone="failed" icon="⏱" title={t("sched.errorTitle", { name: e.title || e.flow })}
-          label={t("sched.errorTitle", { name: e.title || e.flow })} meta={e.ts ? momentText(e.ts, now, t, locale) : undefined}
+        <Card key={`e-${e.schedule}`} tone="failed" icon="⏱" title={t(e.kind === "notice" ? "sched.noticeTitle" : e.kind === "task" ? "sched.taskTitle" : "sched.errorTitle", { name: e.title || e.flow })}
+          label={t(e.kind === "notice" ? "sched.noticeTitle" : e.kind === "task" ? "sched.taskTitle" : "sched.errorTitle", { name: e.title || e.flow })} meta={e.ts ? momentText(e.ts, now, t, locale) : undefined}
           ask={e.message ?? ""}>
           <div className="row">
             <button className="small" onClick={() => openSchedules({ flow: e.flow })}>{t("sched.openSchedule")}</button>
@@ -139,7 +139,7 @@ export function MissedRows({ att, reload, onOpenRun }: { att: Attention; reload:
         <button className="board-item-main" onClick={() => openSchedules({ flow: e.flow })} title={e.message ?? ""}>
           <span className="board-item-glyph" aria-hidden="true">✕</span>
           <span className="board-item-text">
-            <span className="board-item-title">{t("sched.errorTitle", { name: e.title || e.flow })}</span>
+            <span className="board-item-title">{t(e.kind === "notice" ? "sched.noticeTitle" : e.kind === "task" ? "sched.taskTitle" : "sched.errorTitle", { name: e.title || e.flow })}</span>
             <span className="board-item-state">{e.message}</span>
           </span>
         </button>

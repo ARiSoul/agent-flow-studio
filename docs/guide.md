@@ -158,12 +158,24 @@ A schedule runs a flow at set times **while the studio is open**.
 6. Click **Save schedule**.
 
 The Schedules window also opens from **Flow ▾ → Schedules…**, from Flow properties, and from the
-Board (**All schedules…**). A time that passes while the studio is closed never runs by itself:
+Board (**All schedules…**).
+
+**With the studio closed (Windows).** In **Where it runs**, choose **Also with the studio closed
+(Windows Task Scheduler)** and save: **Review before saving** shows the Windows task and asks you
+to allow it. Windows then starts the schedule as you, while you are signed in. If the studio is
+open, the studio runs it; if not, it runs alone, and a write that needs approval is refused
+(nobody to approve). Pause, Delete or **Only while the studio is open** remove the task.
+
+**A message after a run.** Tick **Also send a message with a connector when a run ends**, choose
+the action and write the texts with {title} {status} {link}… The review shows an example; you
+approve exactly that message, and any change needs a new approval.
+
+A time that passes while the studio (or, for the Windows task, the computer) is off never runs by itself:
 a **Missed** card asks you to **Run once now** or **Skip** them. A start that fails, and a
 scheduled run that does not end well, stay under **Needs you** until you dismiss them. A flow
 with autonomy `auto` cannot be scheduled. Schedules belong to this computer
 (`~/.agent-flow-studio/schedules/`), not to the flow. Running with the studio closed (Windows
-Task Scheduler) comes in a later version.
+Task Scheduler) is described above.
 
 ## Website connectors (a site used like a person)
 For a platform without an API, the **Website** connector type drives a real browser with **your

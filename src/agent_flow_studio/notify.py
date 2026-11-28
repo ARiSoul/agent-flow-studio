@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,10 +23,13 @@ _PS = r"""
 $d = { param($b) [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)) }
 $title = [Security.SecurityElement]::Escape((& $d '{title}'))
 $text = [Security.SecurityElement]::Escape((& $d '{text}'))
+$link = [Security.SecurityElement]::Escape((& $d '{link}'))
+$open = ''
+if ($link) { $open = " activationType='protocol' launch='$link'" }
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $x = New-Object Windows.Data.Xml.Dom.XmlDocument
-$x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$title</text><text>$text</text></binding></visual></toast>")
+$x.LoadXml("<toast$open><visual><binding template='ToastGeneric'><text>$title</text><text>$text</text></binding></visual></toast>")
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app}').Show([Windows.UI.Notifications.ToastNotification]::new($x))
 """
 
@@ -34,11 +38,30 @@ def _b64(s: str) -> str:
     return base64.b64encode(s.encode("utf-8")).decode("ascii")
 
 
-def command(title: str, text: str, platform: str = sys.platform) -> list[str] | None:
-    """The command that shows the notification here, or None (no way to show one)."""
+# the only links a notification opens: the local studio, at a flow or a run
+LINK = re.compile(r"^http://(127\.0\.0\.1|localhost):\d{2,5}/(#[A-Za-z0-9=&_.-]{0,200})?$")
+# what the schedules say on the desktop, in the person's language (never a reason or a value)
+TEXTS = {
+    "en": {"missed": "Missed {n} time(s) while the studio was closed. Open the studio to run it once or skip.",
+           "error": "It did not start. Open the studio to see why.",
+           "done": "The scheduled run ended well.", "bad": "The scheduled run did not end well."},
+    "pt": {"missed": "{n} hora(s) perdida(s) com o estúdio fechado. Abre o estúdio para correr uma vez ou saltar.",
+           "error": "Não começou. Abre o estúdio para ver porquê.",
+           "done": "A execução agendada acabou bem.", "bad": "A execução agendada não acabou bem."},
+    "es": {"missed": "{n} hora(s) perdida(s) con el estudio cerrado. Abre el estudio para ejecutarlo una vez u omitir.",
+           "error": "No empezó. Abre el estudio para ver por qué.",
+           "done": "La ejecución programada terminó bien.", "bad": "La ejecución programada no terminó bien."},
+}
+
+
+def command(title: str, text: str, platform: str = sys.platform, link: str | None = None) -> list[str] | None:
+    """The command that shows the notification here, or None (no way to show one). `link`: a
+    click on it opens the studio there (Windows; only a local studio address)."""
     title, text = title[:120], text[:300]
+    link = link if link and LINK.fullmatch(link) else ""
     if platform == "win32":
-        script = _PS.replace("{title}", _b64(title)).replace("{text}", _b64(text)).replace("{app}", PS_APP_ID)
+        script = (_PS.replace("{title}", _b64(title)).replace("{text}", _b64(text))
+                  .replace("{link}", _b64(link)).replace("{app}", PS_APP_ID))
         enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
         return ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
                 "-EncodedCommand", enc]
@@ -51,11 +74,11 @@ def command(title: str, text: str, platform: str = sys.platform) -> list[str] | 
     return None
 
 
-def desktop(title: str, text: str) -> bool:
+def desktop(title: str, text: str, link: str | None = None) -> bool:
     """Shows a desktop notification; False when off, not possible here, or it failed to start."""
     if os.getenv("AFS_NOTIFY_OFF") == "1":
         return False
-    cmd = command(title, text)
+    cmd = command(title, text, link=link)
     if cmd is None:
         return False
     try:

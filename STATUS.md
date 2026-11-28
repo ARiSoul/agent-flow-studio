@@ -28,9 +28,21 @@ terms — no emails —, what was done) and commit + push.
   audited with names only; error text masked); an optional **Windows notification** while the
   studio is open (missed / did not start / ended, at most once an hour for the same notice; fixed
   texts, never the reason; "Send a test notification").
-- **Next (stage 3):** the Windows Task Scheduler (runs with the studio closed; explicit button
-  with confirmation; CLI `--schedule <id>`), the pre-approved connector notice (only that action
-  and that text), and for the desktop toast: a click that opens the run, and the UI language.
+- **Scheduler, stage 3 of 3** (done, reviewed to 10/10 by the three reviewers): "Where it runs" —
+  **also with the studio closed**: one Windows Task Scheduler task per schedule
+  (`\AgentFlowStudio\<ws>-<id>`, as the person, least privilege, registered only after "Review
+  before saving" → "Save and allow"; Pause/Delete/back to the studio remove it; a task changed or
+  deleted outside the studio shows "⚠ no Windows task" and under Needs you). The task runs
+  `pythonw -m agent_flow_studio.scheduled`: it hands the run to the open studio, or runs it alone
+  (writes needing approval refused; a human gate stops the run for later; one such run at a time,
+  and it holds the studio). The XML was checked on this machine's real Task Scheduler (a disabled
+  test task, deleted). A **pre-approved message** with a connector after a run (only that action
+  and those texts; HMAC with a keyring key over the message, schedule, workspace and the action's
+  definition: any change needs a new approval). Desktop notices open the studio when clicked and
+  use the language saved with the schedule.
+- **Next:** try a real schedule end to end with the studio closed (a real flow, then reopen the
+  studio); maybe stage 4 ideas: macOS/Linux (launchd/cron), a schedule per environment chooser on
+  the Board.
 - Also committed earlier today (not pushed): the split of the largest editor files
   (`appParts/layoutHelpers|canvasHandlers|shortcuts`, `connParts/`, `RunPanelParts.tsx`, styles
   in `css/` by area).
@@ -390,9 +402,8 @@ have English names. No YAML key, enum value, tool id or env var changed, so old 
    run's inputs to another flow; the assistant could propose splitting a big flow into
    subflows.
 
-16. [ ] **Scheduler, stage 3** (stages 1 and 2 done 2026-11-28): Windows Task Scheduler / cron
-    registration (studio closed), CLI `--schedule`, pre-approved connector notice; toast click
-    opens the run; toast texts in the UI language.
+16. [x] **Scheduler** (stages 1–3 done 2026-11-28). Not done: running with the studio closed on
+    macOS/Linux (launchd / cron).
 
 10. [ ] Files for agents, next: sound of a video (a transcription tool), PDF and Office files,
    images/videos in the workspace folder (`workspace.read` shows images; no video there yet).
@@ -706,3 +717,6 @@ start the editor or the CLI (the studio does not read `.env`).
   parts; reviewed by DevOps, designer and end user.
 - 2026-11-28 · home machine (account B) · Scheduler stage 2: cron (in words), inputs read with a
   connector (Test the read), Windows notifications; reviewed by DevOps, designer and end user.
+- 2026-11-28 · home machine (account B) · Scheduler stage 3: runs with the studio closed (Windows
+  Task Scheduler, checked on the real one), pre-approved connector message, toast click and
+  language; reviewed by DevOps, designer and end user.

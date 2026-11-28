@@ -280,7 +280,7 @@ function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: Worksp
     const on = schedules.filter((s) => s.enabled).sort((x, y) => (x.next ?? 0) - (y.next ?? 0));  // the next first
     for (const s of on) if (!out[s.flow]) {
       const more = on.filter((x) => x.flow === s.flow).length - 1;
-      out[s.flow] = whenText(s.when, t, locale) + (more > 0 ? ` +${more}` : "");
+      out[s.flow] = whenText(s.when, t, locale) + (s.mode === "system" ? ` · ${t("sched.tagClosed")}` : "") + (more > 0 ? ` +${more}` : "");
     }
     return out;
   }, [schedules, t, lang]);

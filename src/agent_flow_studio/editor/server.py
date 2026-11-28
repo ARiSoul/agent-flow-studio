@@ -163,6 +163,10 @@ def main() -> None:
     base = (a.flows or flows_dir()).resolve()
     app = create_app(base, allowed_hosts=hosts)
     url = f"http://127.0.0.1:{a.port}/"
+    from .. import schedules as sch
+    sch.mark_studio(url)  # a scheduled task hands its run to the open studio
+    import atexit
+    atexit.register(sch.mark_studio, None)
     print(f"Flow editor at {url}  (flows: {base})")
     if not a.no_browser:
         webbrowser.open(url)

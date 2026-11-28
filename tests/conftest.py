@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_flow_studio import engine, hooks
+from agent_flow_studio import engine, hooks, scheduled
 from agent_flow_studio.config import settings
 from agent_flow_studio.editor import chats, uploads
 from agent_flow_studio.editor import runner as runner_mod
@@ -34,7 +34,7 @@ def _runs_dir(tmp_path, monkeypatch):
     """Safety net: no test writes in the real runs/ folder. Fixtures that need the folder use
     the same path (tmp_path / "runs")."""
     s = replace(settings, runs_dir=tmp_path / "runs")
-    for mod in (hooks, engine, runner_mod, artifacts, io_tool, chats, server_mod, uploads,
+    for mod in (hooks, engine, runner_mod, scheduled, artifacts, io_tool, chats, server_mod, uploads,
                 control, events, history, queue, scheduling, workspace_context,  # the runner's parts
                 api_common):  # the API helpers that use it
         monkeypatch.setattr(mod, "settings", s)
@@ -70,6 +70,8 @@ def _connection_files(tmp_path, monkeypatch):
     monkeypatch.setenv("PROVIDERS_FILE", str(tmp_path / "providers.yaml"))
     monkeypatch.setenv("AFS_SCHEDULES_DIR", str(tmp_path / "schedules"))
     monkeypatch.setenv("AFS_NOTIFY_OFF", "1")  # no desktop notification from a test
+    monkeypatch.setenv("AFS_SYSTEM_TASKS_OFF", "1")  # never a real Task Scheduler task
+    monkeypatch.setenv("AFS_STUDIO_FILE", str(tmp_path / "studio.json"))
     monkeypatch.setenv("AFS_PUBLIC_CONNECTIONS_FILE", str(tmp_path / "connections.public.yaml"))
 
 
