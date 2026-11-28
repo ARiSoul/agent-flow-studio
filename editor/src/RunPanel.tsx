@@ -11,10 +11,10 @@
 // - "New run" (RunSetup), "Current" (RunAttention cards, then the steps or the log, then the
 //   results) and "History" (RunHistory). One scroll area per view.
 // The canvas follows the run (traceOf / edgeTraceOf) and a click on a node opens its step.
+import { AskBox, ResumePlan } from "./RunPanelParts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, currentWorkspaceName } from "./api";
 import { useDialog } from "./Dialog";
-import { GrowingTextarea } from "./fields";
 import { useI18n } from "./i18n";
 import { Attention } from "./RunAttention";
 import { Compare, HistoryView, type PastRun } from "./RunHistory";
@@ -614,18 +614,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           ? t(need.quiet ? "rp.waitsQuiet" : "rp.waitsFor", { label: gate.label }) : t("rp.pausedShort")}</div>}
         {runErr && <p className="field-err small" role="alert">{runErr}</p>}
         {(primary || secondary) && <div className="rp-actions">{primary}{secondary}</div>}
-        {planOpen && plan && (
-          <div className="rp-plan small" id="rp-plan">
-            <div><span className="rp-ok">✓ {t("run.resumeKeep")}</span> {plan.reuse.join(", ") || "—"}</div>
-            <div><span className="rp-redo">↻ {t("run.resumeRedo")}</span> {plan.redo.join(", ")}</div>
-            {plan.changed.length > 0 && (
-              <label className="row small warn-text">
-                <input type="checkbox" checked={keepEdited} onChange={(e) => setKeepEdited(e.target.checked)} />
-                {t("run.resumeKeepEdited", { names: plan.changed.join(", ") })}
-              </label>)}
-            {plan.gates.length > 0 && <div className="muted">{t("run.resumeGates", { names: plan.gates.join(", ") })}</div>}
-            <div className="muted">{t("rp.sameFolder", { run: run.input })}</div>
-          </div>)}
+        {planOpen && plan && <ResumePlan plan={plan} keepEdited={keepEdited} setKeepEdited={setKeepEdited} input={run.input} />}
         {noResume && <p className="muted small">{noResume}</p>}
       </>}
     </div>);
@@ -674,28 +663,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
         <LogView events={events} t0={t0} steps={steps.map((s) => s.node)} fileName={viewIn} onStep={showStep} />)}
       <Results run={viewIn} files={runFiles} outputs={outputs} lastOut={lastOut} done={run.status === "done"} typeOf={typeOf} usedBy={usedBy} arts={arts} runDir={runDir}
         highlight={highlight} onShow={setShown} onFile={openFile} onFolder={openFolder} onStep={showStep} />
-      {!running && askable.length > 0 && (
-        <section className="rp-ask" ref={askRef}>
-          {!askOpen ? <button className="small" onClick={() => setAskOpen(true)}>{t("rp.askOpen")}</button> : (
-            <div className="gate-card ask-card">
-              <b>{t("run.askTitle")}</b>
-              <p className="small muted">{t("run.askHelp")}</p>
-              {(askable.length > 1 || askable[0] !== "") && (
-                <label className="row small">
-                  {t("run.askTo")}
-                  <select value={askTo} onChange={(e) => setAskTo(e.target.value)}>
-                    {askable.map((a) => <option key={a} value={a}>{a || t("run.askFlow")}</option>)}
-                  </select>
-                </label>)}
-              <GrowingTextarea minRows={2} placeholder={t("run.askPlaceholder")} value={askText} aria-label={t("run.askPlaceholder")}
-                onChange={(e) => setAskText(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(); } }} />
-              <div className="row">
-                <button className="primary small" disabled={!askText.trim()} onClick={ask} title="Ctrl+Enter">{t("run.askSend")}</button>
-                <button className="small" onClick={() => setAskOpen(false)}>{t("dialog.cancel")}</button>
-              </div>
-            </div>)}
-        </section>)}
+      {!running && askable.length > 0 && <AskBox refEl={askRef} askable={askable} open={askOpen} setOpen={setAskOpen}
+        to={askTo} setTo={setAskTo} text={askText} setText={setAskText} onAsk={ask} />}
       {running && runView === "log" && unseen > 0 && !atBottom && <button className="rp-jump" onClick={toBottom}>↓ {i18n.tn("rp.newEvents", unseen)}</button>}
     </div>);
 

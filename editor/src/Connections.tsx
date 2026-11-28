@@ -2,147 +2,21 @@
 // a type picker, and the selected connector with what people do most first (secret, sign-in,
 // Test connection) and the rare settings in folded sections (remembered per type). The shared
 // Modal shell asks before unsaved edits are lost (Escape, backdrop, ×, another connector).
-import { useEffect, useState, type ReactNode } from "react";
-import { errorText, PRIVATE_TERMS } from "./api";
+import { useEffect, useState } from "react";
+import { errorText } from "./api";
 import { useDialog } from "./Dialog";
 import { LANGS, useI18n } from "./i18n";
-import { localizeServer, type ServerMsg } from "./i18n/server";
+import { localizeServer } from "./i18n/server";
 import { locLabel } from "./LibraryManager";
 import { Modal, useModalGuard } from "./Modal";
 import { MoreMenu } from "./RunParts";
 import { shortPath } from "./Workspaces";
 import { useWorkspaceActions } from "./Workspaces";
+import { AuthFields } from "./connParts/AuthFields";
+import { Section } from "./connParts/Section";
+import { API_ACTIONS_EXAMPLE, blank, freeActionName, req, SLUG, stepLine, typeGroup, WEB_ACTIONS_EXAMPLE,
+  type Auth, type Conn, type Meta, type Recorded } from "./connParts/model";
 
-const MUTATE = { "Content-Type": "application/json", "X-Flow-Editor": "1" };
-const SLUG = /^[a-z][a-z0-9_]{0,39}$/;
-const ENTRA_TYPES = new Set(["azure", "azure_devops", "microsoft_graph"]);
-
-interface Exchange { url: string; grant_type: string; token_param?: string }
-interface Auth {
-  method: string; header?: string; username?: string | null; tenant_id?: string | null; client_id?: string | null;
-  token_url?: string | null; scope?: string | null; authorize_url?: string | null;
-  authorize_params?: Record<string, string>; token_auth?: "body" | "basic"; token_in?: "header" | "query";
-  exchange?: Exchange | null;
-}
-interface OAuthStatus { signed_in: boolean; expires_at: number | null; refreshable: boolean }
-interface Conn {
-  type: string; description?: string; instructions?: string; environment?: string; base_url?: string | null; organization?: string | null;
-  test_path?: string | null; allowed_paths?: string[]; auth: Auth; secrets?: Record<string, string>; access?: string;
-  actions?: Record<string, { description: string; access?: string; method?: string; path?: string;
-    params?: Record<string, unknown> }>;
-  actions_yaml?: string; actions_only?: boolean;
-  web?: { login_url?: string | null; signed_in_selector?: string | null; signed_out_url?: string | null;
-    browser?: string; timeout_s?: number };
-  web_session?: { profile: boolean; signing_in: boolean } | null;
-  location?: string;  // "local" (connections.yaml) or an extension (its connections.yaml)
-  secret?: { field: string | null; source: string | null; set: boolean; optional?: boolean };
-  oauth?: OAuthStatus | null;
-}
-// a website action being recorded in a visible window (connections/recorder.py)
-interface Recorded {
-  name: string;  // the connector
-  recording: boolean; steps: Record<string, unknown>[]; params: Record<string, unknown>;
-  typed?: Record<string, { label: string; value: string }>;  // param → what was typed (local only)
-  posted?: boolean;  // the page sent POST requests while recording
-  warnings: (ServerMsg & { msg: string })[]; problems: string[]; error: string | null; yaml?: string;
-}
-const stepLine = (s: Record<string, unknown>) => {
-  const [k, v] = Object.entries(s)[0] ?? ["?", ""];
-  return `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`;
-};
-// recorded_1, recorded_2…: the first name not used in the actions text
-const freeActionName = (text: string) => {
-  const used = new Set([...text.matchAll(/^([a-z][a-z0-9_]*):/gm)].map((m) => m[1]));
-  let i = 1;
-  while (used.has(`recorded_${i}`)) i++;
-  return `recorded_${i}`;
-};
-interface Preset { label: string; base_url: string; test_path: string; auth: Partial<Auth> }
-interface Meta {
-  types: Record<string, { label: string; methods: string[]; base_url: string | null; test_path: string;
-    oauth?: { authorize_url: string; token_url: string; scope: string } | null }>;
-  methods: Record<string, { label: string; secret: string | null; optional?: boolean }>;
-  environments: string[];
-  file: string;
-  oauth_redirect_uri: string;
-  oauth_presets: Record<string, Preset>;
-  connections: Record<string, Conn>;
-  locations?: string[];
-}
-
-async function req<T>(url: string, method: string, body?: unknown): Promise<T> {
-  const r = await fetch(url, { method, headers: MUTATE, body: body === undefined ? undefined : JSON.stringify(body) });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    const d = (data as { detail?: unknown }).detail;
-    const terms = (d as { private_terms?: string[] } | undefined)?.private_terms;
-    if (terms) throw new Error(PRIVATE_TERMS + terms.join(", "));  // public: names private words
-    throw new Error(Array.isArray(d) ? d.map((x: { msg: string }) => x.msg).join("; ") : String(d ?? r.statusText));
-  }
-  return data as T;
-}
-
-// examples for the actions editor (YAML; the server validates them on save)
-const API_ACTIONS_EXAMPLE = `get_ticket:
-  description: Reads one ticket (summary, state, notes).
-  path: /api/tickets/{number}
-  query: {fields: "summary,state,notes"}
-  params:
-    number: {pattern: "INC[0-9]{7}", description: Ticket number}
-add_note:
-  description: Adds a work note to a ticket.
-  access: write          # needs access: write; follows the flow autonomy (approval)
-  method: POST
-  path: /api/tickets/{number}/notes
-  body: {text: "{text}"}
-  params:
-    number: {pattern: "INC[0-9]{7}"}
-    text: {max_length: 2000}
-`;
-const WEB_ACTIONS_EXAMPLE = `open_ticket:
-  description: Opens a ticket and reads its summary and notes.
-  params:
-    number: {pattern: "INC[0-9]{7}"}
-  steps:
-    - goto: /ticket/{number}
-    - click: "text=Notes"            # a tab
-    - extract: {summary: "#summary", notes: ".notes"}
-search_user:
-  description: Searches a user by email and reads the result table.
-  params:
-    email: {pattern: "[^@\\\\s]+@[^@\\\\s]+"}
-  steps:
-    - goto: /users
-    - fill: {selector: "input[name=q]", value: "{email}"}
-    - press: {selector: "input[name=q]", key: Enter}
-    - wait_for: "table.results"
-    - extract_table: "table.results"
-`;
-
-/** A folded part of the form; whether it is open is kept per connector type (on this machine). */
-function Section({ id, type, title, open: first, children }: { id: string; type: string; title: string; open?: boolean; children: ReactNode }) {
-  const key = `afs.conn.open.${type}.${id}`;
-  const [open, setOpen] = useState(() => { try { const v = localStorage.getItem(key); return v === null ? !!first : v === "1"; } catch { return !!first; } });
-  return (
-    <details className="conn-sec" open={open} onToggle={(e) => {
-      const o = (e.currentTarget as HTMLDetailsElement).open; setOpen(o);
-      try { localStorage.setItem(key, o ? "1" : "0"); } catch { /* no storage */ }
-    }}>
-      <summary>{title}</summary>
-      <div className="conn-sec-body">{children}</div>
-    </details>
-  );
-}
-
-/** The type picker's groups: services, then websites (the apps with a sign-in come after). */
-const typeGroup = (k: string) => (k === "website" ? "web" : "service");
-
-const blank = (type: string, meta: Meta): Conn => ({ type, environment: "dev", auth: { method: meta.types[type].methods[0] } });
-const lines = (o?: Record<string, string>) => Object.entries(o ?? {}).map(([k, v]) => `${k}=${v}`).join("\n");
-const unlines = (s: string) => Object.fromEntries(s.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
-  const i = l.indexOf("=");
-  return i < 0 ? [l, ""] : [l.slice(0, i).trim(), l.slice(i + 1).trim()];
-}));
 
 export function Connections({ onClose }: { onClose: () => void }) {
   const { t, tOr, lang } = useI18n();
@@ -220,7 +94,6 @@ export function Connections({ onClose }: { onClose: () => void }) {
   const savedSecret = saved?.secret;
   const signIn = saved?.oauth ?? null;
   const method = form?.auth.method;
-  const generic = form?.type === "http_api";
   const fmtDate = (s: number) => new Date(s * 1000).toLocaleString(LANGS[lang].html);
 
   const run = async (fn: () => Promise<void>) => {
@@ -548,107 +421,7 @@ export function Connections({ onClose }: { onClose: () => void }) {
             </Section>
 
             <Section id="auth" type={form.type} title={t("conn.secAuth")} open={isNew}>
-              {generic && (
-                <label className="field"><span className="field-label">{t("conn.preset")}</span>
-                  <select value="" onChange={(e) => applyPreset(e.target.value)}>
-                    <option value="">{t("conn.presetNone")}</option>
-                    {Object.entries(meta.oauth_presets).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
-                  </select>
-                  <span className="field-hint">{t("conn.presetHint")}</span></label>)}
-              <label className="field"><span className="field-label">{t("conn.method")}</span>
-                <select value={form.auth.method} onChange={(e) => setAuth({ method: e.target.value,
-                  // these two only exist for sign-in on a page; the server refuses them otherwise
-                  ...(e.target.value !== "oauth_browser" ? { token_in: "header", exchange: null } : {}) })}>
-                  {tp.methods.map((x) => <option key={x} value={x}>{tOr(`conn.methodLabel.${x}`, meta.methods[x].label)}</option>)}</select></label>
-              {method === "api_key" && (
-                <label className="field"><span className="field-label">{t("conn.header")}</span>
-                  <input value={form.auth.header ?? "X-API-Key"} onChange={(e) => setAuth({ header: e.target.value })} /></label>)}
-              {method === "basic" && (
-                <label className="field"><span className="field-label">{form.type === "atlassian" ? t("conn.email") : t("conn.username")}</span>
-                  <input value={form.auth.username ?? ""} onChange={(e) => setAuth({ username: e.target.value })} />
-                  {form.type === "atlassian" && <span className="field-hint">{t("conn.atlassianHint")}</span>}</label>)}
-              {method === "client_credentials" && (
-                <div className="grid2">
-                  {generic
-                    ? <label className="field"><span className="field-label">{t("conn.tokenUrl")}</span>
-                      <input value={form.auth.token_url ?? ""} placeholder="https://…/oauth2/token" onChange={(e) => setAuth({ token_url: e.target.value })} /></label>
-                    : <label className="field"><span className="field-label">Tenant ID</span>
-                      <input value={form.auth.tenant_id ?? ""} onChange={(e) => setAuth({ tenant_id: e.target.value })} /></label>}
-                  <label className="field"><span className="field-label">Client ID</span>
-                    <input value={form.auth.client_id ?? ""} onChange={(e) => setAuth({ client_id: e.target.value })} /></label>
-                </div>)}
-              {(method === "client_credentials" || method === "azure_cli" || method === "managed_identity") && (
-                <label className="field"><span className="field-label">Scope</span>
-                  <input value={form.auth.scope ?? ""} placeholder={t("conn.scopeDefault")} onChange={(e) => setAuth({ scope: e.target.value || null })} /></label>)}
-              {(method === "azure_cli" || method === "gh_cli") && (
-                <p className="muted small">{t("conn.cliSession", { cmd: method === "azure_cli" ? "az login" : "gh auth login" })}</p>)}
-              {method === "managed_identity" && <>
-                <label className="field"><span className="field-label">{t("conn.miClientId")}</span>
-                  <input value={form.auth.client_id ?? ""} onChange={(e) => setAuth({ client_id: e.target.value || null })} /></label>
-                <p className="muted small">{t("conn.miHint")}</p>
-              </>}
-              {method === "oauth_browser" && <>
-                <div className="grid2">
-                  <label className="field"><span className="field-label">{t("conn.clientIdOauth")}</span>
-                    <input value={form.auth.client_id ?? ""} onChange={(e) => setAuth({ client_id: e.target.value })} /></label>
-                  {ENTRA_TYPES.has(form.type) && (
-                    <label className="field"><span className="field-label">Tenant ID</span>
-                      <input value={form.auth.tenant_id ?? ""} placeholder={t("conn.tenantOptional")} onChange={(e) => setAuth({ tenant_id: e.target.value || null })} /></label>)}
-                </div>
-                <div className="grid2">
-                  <label className="field"><span className="field-label">{t("conn.authorizeUrl")}</span>
-                    <input value={form.auth.authorize_url ?? ""} placeholder={tp.oauth?.authorize_url ?? "https://…/authorize"} onChange={(e) => setAuth({ authorize_url: e.target.value || null })} /></label>
-                  <label className="field"><span className="field-label">{t("conn.tokenUrl")}</span>
-                    <input value={form.auth.token_url ?? ""} placeholder={tp.oauth?.token_url ?? "https://…/token"} onChange={(e) => setAuth({ token_url: e.target.value || null })} /></label>
-                </div>
-                <label className="field"><span className="field-label">Scope</span>
-                  <input value={form.auth.scope ?? ""} placeholder={tp.oauth?.scope ?? ""} onChange={(e) => setAuth({ scope: e.target.value || null })} /></label>
-                {generic && <>
-                  <div className="grid2">
-                    <label className="field"><span className="field-label">{t("conn.tokenIn")}</span>
-                      <select value={form.auth.token_in ?? "header"} onChange={(e) => setAuth({ token_in: e.target.value as Auth["token_in"] })}>
-                        <option value="header">{t("conn.tokenInHeader")}</option>
-                        <option value="query">{t("conn.tokenInQuery")}</option>
-                      </select></label>
-                    <label className="field"><span className="field-label">{t("conn.tokenAuth")}</span>
-                      <select value={form.auth.token_auth ?? "body"} onChange={(e) => setAuth({ token_auth: e.target.value as Auth["token_auth"] })}>
-                        <option value="body">{t("conn.tokenAuthBody")}</option>
-                        <option value="basic">{t("conn.tokenAuthBasic")}</option>
-                      </select></label>
-                  </div>
-                  <label className="field"><span className="field-label">{t("conn.extraParams")}</span>
-                    <textarea className="mono" rows={2} defaultValue={lines(form.auth.authorize_params)} key={`${sel}-${form.auth.authorize_url}-params`}
-                      onBlur={(e) => setAuth({ authorize_params: unlines(e.target.value) })} />
-                    <span className="field-hint">{t("conn.extraParamsHint")}</span></label>
-                  {form.auth.exchange && <p className="muted small">{t("conn.exchange", { grant: form.auth.exchange.grant_type, url: form.auth.exchange.url })}</p>}
-                </>}
-                <label className="field"><span className="field-label">{t("conn.redirectUri")}</span>
-                  <code className="redirect">{meta.oauth_redirect_uri}</code>
-                  <span className="field-hint">{t("conn.redirectHint")}</span></label>
-              </>}
-              {form.type === "website" && <>
-                <p className="muted small">{t("conn.webHint")}</p>
-                <div className="grid2">
-                  <label className="field"><span className="field-label">{t("conn.webLoginUrl")}</span>
-                    <input value={form.web?.login_url ?? ""} placeholder="/login" onChange={(e) => setWeb({ login_url: e.target.value || null })} /></label>
-                  <label className="field"><span className="field-label">{t("conn.webBrowser")}</span>
-                    <select value={form.web?.browser ?? "msedge"} onChange={(e) => setWeb({ browser: e.target.value })}>
-                      <option value="msedge">Microsoft Edge</option>
-                      <option value="chrome">Google Chrome</option>
-                      <option value="chromium">Chromium (Playwright)</option>
-                    </select></label>
-                </div>
-                <div className="grid2">
-                  <label className="field"><span className="field-label">{t("conn.webSignedIn")}</span>
-                    <input className="mono" value={form.web?.signed_in_selector ?? ""} placeholder="#user-menu"
-                      onChange={(e) => setWeb({ signed_in_selector: e.target.value || null })} />
-                    <span className="field-hint">{t("conn.webSignedInHint")}</span></label>
-                  <label className="field"><span className="field-label">{t("conn.webSignedOut")}</span>
-                    <input className="mono" value={form.web?.signed_out_url ?? ""} placeholder="/login"
-                      onChange={(e) => setWeb({ signed_out_url: e.target.value || null })} />
-                    <span className="field-hint">{t("conn.webSignedOutHint")}</span></label>
-                </div>
-              </>}
+              <AuthFields form={form} meta={meta} sel={sel} setAuth={setAuth} setWeb={setWeb} applyPreset={applyPreset} />
             </Section>
 
             <Section id="instructions" type={form.type} title={t("conn.secInstructions")}>

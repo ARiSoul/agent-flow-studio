@@ -1,16 +1,9 @@
 import { EnvKindContext } from "./envKind";
-import { en } from "./i18n/en";
-import { es } from "./i18n/es";
-import { pt } from "./i18n/pt";
-
-/** The placeholder prompts of new steps, in every language (a flow made in one language may be
- * opened in another); the server's blank flow (api/common.py `_blank`) uses the English ones. */
-const PLACEHOLDER_PROMPTS = [en, pt, es].flatMap((m) => [m["default.agentPrompt"], m["default.blankPrompt"]]);
 import { BuildGuide, guideHidden, setGuideHidden } from "./BuildGuide";
 import { localizeServer } from "./i18n/server";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { clampSize, DEFAULT_SIZES, loadSizes, saveSizes, Splitter, type PanelSizes } from "./Splitter";
-import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type Edge, type EdgeChange, type IsValidConnection, type Node, type NodeChange } from "@xyflow/react";
+import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { api } from "./api";
 import { Chat } from "./Chat";
 import { Connections } from "./Connections";
@@ -28,19 +21,18 @@ import { Prefs } from "./appParts/Prefs";
 import { Palette } from "./appParts/Palette";
 import { useI18n } from "./i18n";
 import { useTheme } from "./theme";
-import { clone, ensureLayout, inputsBox, NODE_STYLES, nodeNames, nodeSize, type NodeStyle, newAgent, newGate, removeNode, setSavedSize, tidy, uniqueKey, uniqueName } from "./model";
+import { clone, ensureLayout, NODE_STYLES, type NodeStyle, newAgent, newGate, removeNode, tidy, uniqueName } from "./model";
 import { INPUTS_NODE, nodeTypes } from "./nodes";
-import type { Catalog, Doc, FlowRaw, FlowSummary, FlowTemplate, LibraryAgent, Selection, Validation } from "./types";
+import type { Catalog, Doc, FlowSummary, FlowTemplate, LibraryAgent, Selection, Validation } from "./types";
 import { useCanvasGraph } from "./appParts/graph";
 import { useNodeActions } from "./appParts/nodeActions";
 import { useLibraryActions } from "./appParts/libraryActions";
 import { useCanvasMenus } from "./appParts/menus";
 import { useFlowFiles } from "./appParts/flowFiles";
-import { type Clip, PALETTE, type PaletteKind, type Panel, DATA_LINKS_KEY, LAST_FLOW_KEY, VIEW_KEY, HIDDEN_KEY, parseDataEdge, LocationBadge } from "./appParts/shared";
-
-/** Fit the flow at a zoom where the cards stay readable (0.8–1). */
-const FIT = { padding: 0.15, minZoom: 0.8, maxZoom: 1 };
-const WIDE_MIN = 0.65;  // the first view may go this low so a slightly wide flow shows whole
+import { FIT, firstView, freeSpot, linkAfter, withPlaceholderWarnings } from "./appParts/layoutHelpers";
+import { useCanvasHandlers } from "./appParts/canvasHandlers";
+import { useShortcuts } from "./appParts/shortcuts";
+import { type Clip, PALETTE, type PaletteKind, type Panel, DATA_LINKS_KEY, LAST_FLOW_KEY, VIEW_KEY, HIDDEN_KEY, LocationBadge } from "./appParts/shared";
 
 function Editor() {
   const rf = useReactFlow();
@@ -193,24 +185,10 @@ function Editor() {
       past.current = [];
       future.current = [];
       setTimeout(() => {
-        // the first view, from the flow's own layout (React Flow may still hold the previous flow):
-        // all of it at a readable zoom (0.8–1); a flow too big for that shows its start at the top
-        const el = document.querySelector(".canvas"), names = nodeNames(d.spec);
-        const boxes = names.map((n) => { const p = d.spec.layout?.[n] ?? { x: 0, y: 0 }; const z = nodeSize(d.spec, n, nodeStyle); return { x: p.x, y: p.y, w: z.w, h: z.h }; });
-        const ib = inputsBox(d.spec);  // the run inputs card above the start counts too
-        if (ib) boxes.push(ib);
-        if (!el || !boxes.length) { rf.fitView(FIT); return; }
-        const x0 = Math.min(...boxes.map((b) => b.x)), x1 = Math.max(...boxes.map((b) => b.x + b.w));
-        const y0 = Math.min(...boxes.map((b) => b.y)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
-        const W = el.clientWidth, H = el.clientHeight, M = 48;  // M: room for the canvas tools and the edges
-        const fitW = (W - M) / (x1 - x0), fitH = (H - M - 56) / (y1 - y0);
-        // readable (≥ 0.8) when it fits; a flow a little too wide still shows all its width, down to
-        // 0.65 (the person sees the whole flow first); wider than that, it starts at its start node
-        const zoom = fitW < FIT.minZoom && fitW >= WIDE_MIN ? fitW : Math.max(FIT.minZoom, Math.min(FIT.maxZoom, fitW, fitH));
-        const start = d.spec.layout?.[d.spec.start];
-        const x = W / 2 - ((x0 + x1) / 2) * zoom;  // centred across (it fits at 0.8 unless it is very wide)
-        const y = fitH >= zoom || !start ? 56 + (H - 56) / 2 - ((y0 + y1) / 2) * zoom : 56 - (ib ? ib.y : start.y) * zoom;
-        rf.setViewport({ x, y, zoom });
+        // the first view, from the flow's own layout (React Flow may still hold the previous flow)
+        const el = document.querySelector(".canvas");
+        const v = el ? firstView(d.spec, nodeStyle, el.clientWidth, el.clientHeight) : null;
+        if (v) rf.setViewport(v); else rf.fitView(FIT);
       }, 50);
     }).catch((e) => flash(String(e), true));
   }, [current, rf]);
@@ -286,165 +264,26 @@ function Editor() {
     return () => window.removeEventListener("afs:open-connectors", open);
   }, []);
 
-  // ---- shortcuts
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector(".modal-shell")) return;  // a window is open: its keys only
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key === "s") { e.preventDefault(); save(); }
-      if (mod && e.key === "Enter" && !(e.target as HTMLElement)?.closest?.("input,textarea,select,.dialog-layer,.ctx-menu,.modal,.right")) {
-        e.preventDefault(); runFlowRef.current();
-      }
-      const inField = (e.target as HTMLElement)?.closest("input,textarea,select");
-      if (mod && e.key === "z" && !inField) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
-      if (mod && e.key === "y" && !inField) { e.preventDefault(); redo(); }
-      // panels, as in VS Code: Ctrl+B palette, Ctrl+Alt+B right panel, Ctrl+J bottom panel
-      // (physical keys: with Ctrl+Alt = AltGr, e.key changes on many keyboard layouts)
-      if (mod && !e.shiftKey && e.code === "KeyB") { e.preventDefault(); togglePanel(e.altKey ? "insp" : "pal"); }
-      if (mod && !e.shiftKey && !e.altKey && e.code === "KeyJ") { e.preventDefault(); togglePanel("bottom"); }
-      // node shortcuts: only on the canvas selection, never while typing or in a dialog/menu
-      const busy = inField || (e.target as HTMLElement)?.closest?.(".dialog-layer,.ctx-menu,.modal");
-      const node = sel?.kind === "node" ? sel.id : null;
-      if (busy || menu) return;
-      const textSelected = !!window.getSelection()?.toString();
-      if (mod && e.key === "c" && node && !textSelected) copyNode(node);
-      if (mod && e.key === "v" && clip.current && !textSelected) { e.preventDefault(); pasteNode(); }
-      if (mod && e.key === "d" && node) { e.preventDefault(); duplicateNode(node); }
-      if (e.key === "F2" && node) { e.preventDefault(); renameDialog(node); }
-    };
-    const onUnload = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("beforeunload", onUnload);
-    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("beforeunload", onUnload); };
-  });
+  // ---- shortcuts (and the browser's "leave page?" warning with unsaved changes)
+  useShortcuts({ save, undo, redo, togglePanel, runFlowRef, sel, menu, clip, dirty,
+    copyNode: (n) => copyNode(n), pasteNode: () => pasteNode(), duplicateNode: (n) => duplicateNode(n), renameDialog: (n) => renameDialog(n) });
 
   // what the parts in appParts/ use (see EditorCtx); later actions join it as they are made
   // the server's check plus one of the editor's own: a step still holding the placeholder prompt
-  const shownVal = useMemo<Validation | null>(() => {
-    if (!val || !doc) return val;
-    const placeholders = PLACEHOLDER_PROMPTS;
-    const extra = Object.entries(doc.spec.agents).filter(([, a]) => !a.action && !a.subflow && !a.prompt_file
-      && (!a.prompt?.trim() || placeholders.includes(a.prompt.trim())))
-      .map(([n]) => ({ loc: `agents.${n}.prompt`, msg: t("warn.placeholderPrompt", { agent: n }), nodes: [n] }));
-    return extra.length ? { ...val, warnings: [...(val.warnings ?? []), ...extra] } : val;
-  }, [val, doc, t]);
+  const shownVal = useMemo(() => withPlaceholderWarnings(val, doc, (agent) => t("warn.placeholderPrompt", { agent })), [val, doc, t]);
   const ctx = { catalog, clip, copyAgent, current, dialog, dims, dirty, doc, flash, flows, kbMenu, library, nodeStyle, refreshFlows, remove, rf, sel, setCurrent, setDoc, setLibrary, setMenu, setRight, setRunReq, setSel, setView, showData, t, templates, trace, update, val: shownVal };
   const { nodes, edges } = useCanvasGraph(ctx);
-  const onNodesChange = useCallback((changes: NodeChange[]) => {
-    const moves = changes.filter((c) => c.type === "position" && c.position);
-    if (moves.length) update((d) => {
-      d.spec.layout = d.spec.layout ?? {};
-      for (const c of moves) if (c.type === "position" && c.position) {
-        d.spec.layout[c.id] = { ...d.spec.layout[c.id], x: Math.round(c.position.x), y: Math.round(c.position.y) };
-      }
-    }, false);
-    // the resize handles: the new size goes into the layout (with the position, which moves when
-    // a node is resized from its top or left side)
-    const sized = changes.filter((c) => c.type === "dimensions" && c.dimensions && c.resizing !== undefined);
-    if (sized.length) update((d) => {
-      d.spec.layout = d.spec.layout ?? {};
-      for (const c of sized) if (c.type === "dimensions" && c.dimensions) {
-        const w = Math.round(c.dimensions.width), h = Math.round(c.dimensions.height);
-        // only a size the flow format accepts (40–4000 × 30–4000); anything else keeps the old one;
-        // each node style keeps its own size
-        if (w >= 40 && w <= 4000 && h >= 30 && h <= 4000) setSavedSize(d.spec, c.id, nodeStyle, { w, h });
-      }
-    }, false);
-    const dimsCh = changes.filter((c) => c.type === "dimensions" && c.dimensions);
-    if (dimsCh.length) setDims((p) => {
-      const n = { ...p };
-      for (const c of dimsCh) if (c.type === "dimensions" && c.dimensions) n[c.id] = c.dimensions;
-      return n;
-    });
-    for (const c of changes) {
-      if (c.type === "select" && c.selected) setSel({ kind: "node", id: c.id });
-    }
-  }, [update, nodeStyle]);
-  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
-    for (const c of changes) {
-      if (c.type !== "select" || !c.selected) continue;
-      if (c.id.startsWith("d:")) setSel({ kind: "data", ...parseDataEdge(c.id) });
-      else setSel({ kind: "edge", index: Number(c.id.slice(1)) });
-    }
-  }, []);
-  // Delete on the canvas: one single change (one undo step) for nodes and links
-  const onDelete = useCallback(({ nodes: ns, edges: es }: { nodes: Node[]; edges: Edge[] }) => {
-    if (!doc) return;
-    const ids = ns.map((n) => n.id).filter((id) => id !== doc.spec.start);
-    if (ids.length < ns.length) flash(t("app.startNotDeleted"), true);
-    const drop = new Set(es.filter((e) => e.id.startsWith("e")).map((e) => Number(e.id.slice(1))));
-    const links = es.filter((e) => e.id.startsWith("d:")).map((e) => parseDataEdge(e.id));
-    if (!ids.length && !drop.size && !links.length) return;
-    update((d) => {
-      d.spec.edges = (d.spec.edges ?? []).filter((_, i) => !drop.has(i));
-      for (const l of links) { const i = d.spec.agents[l.agent]?.inputs?.[l.input]; if (i) delete i.from; }
-      for (const id of ids) removeNode(d.spec, id);
-    });
-    setSel(null);
-  }, [doc, update, t]);
-  // Data link: an output port (out:<x>) onto an input port (in:<y>) sets that input's `from`;
-  // onto "+ input" (in:+) or the node's top handle it creates an input named after the output.
-  const isValidConnection: IsValidConnection = useCallback((c) => {
-    if (!doc || c.source === c.target) return false;
-    if (c.sourceHandle?.startsWith("out:")) return c.target in doc.spec.agents;
-    return true;
-  }, [doc]);
-  const onConnect = useCallback((c: Connection) => {
-    if (!doc || !c.source || !c.target || c.source === c.target) return;
-    if (c.sourceHandle?.startsWith("out:")) {
-      const out = c.sourceHandle.slice(4), target = c.target;
-      const ref = c.source === INPUTS_NODE ? `input.${out}` : `${c.source}.${out}`;  // the run inputs card
-      if (!(target in doc.spec.agents)) return flash(t("app.dataToGate"), true);
-      const ins = doc.spec.agents[target].inputs ?? {};
-      const th = c.targetHandle?.startsWith("in:") && c.targetHandle !== "in:+" ? c.targetHandle.slice(3) : null;
-      if (th && ins[th]?.from === ref) return flash(t("app.edgeExists"), true);
-      const name = th ?? uniqueKey(Object.keys(ins), out);
-      update((d) => {
-        const a = d.spec.agents[target];
-        a.inputs = { ...a.inputs, [name]: { ...a.inputs?.[name], from: ref } };
-      });
-      if (!showData) flash(t("app.dataLinkHidden"));
-      setSel({ kind: "data", agent: target, input: name });
-      return;
-    }
-    if ((doc.spec.edges ?? []).some((e) => e.from === c.source && e.to === c.target)) return flash(t("app.edgeExists"), true);
-    const index = (doc.spec.edges ?? []).length;
-    update((d) => { d.spec.edges = [...(d.spec.edges ?? []), { from: c.source!, to: c.target!, when: "" }]; });
-    setSel({ kind: "edge", index });
-  }, [doc, update, t, showData]);
+  const { onNodesChange, onEdgesChange, onDelete, isValidConnection, onConnect } = useCanvasHandlers({
+    doc, update, setSel, setDims, nodeStyle, flash, t, showData });
 
   // ---- palette
-  /** Where a node added with a click goes: under the selected node (else under the lowest one),
-   * moved down until it covers no other node; the view follows it. `anchor`: the node above. */
-  const freeSpot = (spec: FlowRaw, after: string | null): { x: number; y: number; anchor?: string } => {
-    const names = nodeNames(spec).filter((n) => spec.layout?.[n]);
-    const box = (n: string) => ({ ...spec.layout![n], ...nodeSize(spec, n, nodeStyle) });
-    const ib = inputsBox(spec);
-    if (!names.length) return rf.screenToFlowPosition({ x: window.innerWidth / 2 - 120, y: window.innerHeight / 2 - 50 });
-    const anchor = after && spec.layout?.[after] ? after
-      : names.reduce((a, b) => (box(b).y + box(b).h > box(a).y + box(a).h ? b : a));
-    const a = box(anchor);
-    const w = nodeSize({ ...spec, agents: { ...spec.agents, "@new": { description: "", prompt: "" } } }, "@new", nodeStyle).w;
-    const p = { x: Math.round(a.x + (a.w - w) / 2), y: Math.round(a.y + a.h + 60) };
-    const hits = () => [...names.map(box), ...(ib ? [ib] : [])].some((b) => {
-      return p.x < b.x + b.w + 20 && b.x < p.x + w + 20 && p.y < b.y + b.h + 20 && b.y < p.y + 160;
-    });
-    for (let i = 0; i < 50 && hits(); i++) p.y += 80;
-    setTimeout(() => rf.setCenter(p.x + w / 2, p.y + 60, { zoom: rf.getZoom(), duration: 250 }), 30);
-    return { ...p, anchor };
-  };
   const addNode = (kind: PaletteKind, at?: { x: number; y: number }) => {
     if (!doc) return;
     const id = uniqueName(doc.spec, PALETTE.find((p) => p.kind === kind)!.base);
-    const p = at ?? freeSpot(doc.spec, sel?.kind === "node" ? sel.id : null);
-    // a click adds the node after the step above it: linked, so it never starts unreachable
-    const anchor = at ? undefined : (p as { anchor?: string }).anchor;
-    const human = anchor && doc.spec.gates?.[anchor]?.kind === "human";
-    const from = anchor && (doc.spec.agents[anchor] || human) ? anchor : null;
-    // the anchor's plain links (no condition): the new step takes them over (it goes in between)
-    const step = kind === "agent" || kind === "action" || kind === "subflow";
-    const plainNext = from && !human && step ? (doc.spec.edges ?? []).filter((e) => e.from === from && !e.if?.trim() && !e.when?.trim()) : [];
-    const graph = doc.spec.execution === "graph";
+    // a click: under the selected step (the view follows it), linked so it never starts unreachable
+    const spot = at ? null : freeSpot(doc.spec, sel?.kind === "node" ? sel.id : null, nodeStyle);
+    const p = at ?? spot ?? rf.screenToFlowPosition({ x: window.innerWidth / 2 - 120, y: window.innerHeight / 2 - 50 });
+    if (spot) setTimeout(() => rf.setCenter(spot.x + spot.w / 2, spot.y + 60, { zoom: rf.getZoom(), duration: 250 }), 30);
     update((d) => {
       if (kind === "agent") d.spec.agents[id] = newAgent(t("default.agentDescription"), t("default.agentPrompt"));
       // an action node: a connector action run by the studio (no prompt, no model)
@@ -458,11 +297,7 @@ function Editor() {
       }
       else d.spec.gates = { ...d.spec.gates, [id]: newGate(kind, t(`node.${kind}`)) };
       d.spec.layout = { ...d.spec.layout, [id]: { x: Math.round(p.x), y: Math.round(p.y) } };
-      if (from) {
-        const moved = new Set(plainNext.map((e) => e.to));
-        d.spec.edges = [...(d.spec.edges ?? []).map((e) => (e.from === from && moved.has(e.to) && !e.if?.trim() && !e.when?.trim() ? { ...e, from: id } : e)),
-          human && graph ? { from, to: id, if: `${from}.decision == "approve"`, label: t("node.approved") } : { from, to: id }];
-      }
+      linkAfter(d.spec, kind, id, spot?.anchor, t("node.approved"));
     });
     setSel({ kind: "node", id });
   };

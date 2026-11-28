@@ -19,8 +19,9 @@ If `CLAUDE.local.md` exists (outside git), follow those local instructions too.
   `editor/src/i18n/server.<lang>.ts` (pt, es) so the editor shows it in the UI language.
 
 ## Editor themes
-Colors only through CSS tokens (`var(--bg)`, `var(--accent)`, `var(--on-accent)`…) in
-`editor/src/styles.css` — no hard-coded colors in components. Each theme is a
+Colors only through CSS tokens (`var(--bg)`, `var(--accent)`, `var(--on-accent)`…) defined in
+`editor/src/css/themes.css` — no hard-coded colors in components. `editor/src/styles.css` imports
+the style files of `editor/src/css/` by area, in cascade order. Each theme is a
 `[data-theme="<id>"]` block with the same tokens. A new theme = that block + an entry in `THEMES`
 (`editor/src/theme.tsx`) + its id in `editor/public/theme-init.js` + `theme.<id>` in every i18n file.
 
@@ -250,9 +251,12 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
 - Frontend in `editor/` (Vite + React + @xyflow/react, i18n in `editor/src/i18n/`) → build in
   `src/agent_flow_studio/editor/static/`. `App.tsx` is the Editor (state, canvas handlers, layout)
   with its parts as hooks in `editor/src/appParts/` (`graph`: canvas nodes/links from the flow;
-  `nodeActions`, `libraryActions`, `menus`, `flowFiles`); each hook takes a `Pick<EditorCtx, …>`
+  `nodeActions`, `libraryActions`, `menus`, `flowFiles`, `canvasHandlers`, `shortcuts`; pure helpers in
+  `layoutHelpers.ts`: first view, click placement, links, placeholder warning); each hook takes a `Pick<EditorCtx, …>`
   (`appParts/shared.tsx`) of exactly what it uses. `Inspector.tsx` picks the panel; the panels
-  are in `editor/src/inspectorPanels/` (`AgentPanel`, `GatePanel`, `FlowPanel`, `shared`). Folder
+  are in `editor/src/inspectorPanels/` (`AgentPanel`, `GatePanel`, `FlowPanel`, `shared`). The
+  Connectors window's parts are in `editor/src/connParts/` (`model`, `AuthFields`, `Section`); the Run
+  panel's self-contained parts in `RunPanelParts.tsx`. Folder
   names never equal a file name in another case (`App.tsx` vs `app/` look alike on Windows).
   Editor layout (reviewed by a design critic, a DevOps engineer and an end user to 10/10):
   the top bar is one row down to 1180 px and never wraps — context on the left (workspace + env
