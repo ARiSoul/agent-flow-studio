@@ -25,6 +25,14 @@ terms — no emails —, what was done) and commit + push.
   (subagent) over 4 rounds to 10/10: verdict + gains first, grouped sections, long lists
   collapse ("Show all"), focus and footer shadow checked with Playwright; the dark theme's
   `--on-accent` is now dark (#0f1218) for AA contrast on all primary buttons.
+- **Building a first flow made easier** (backlog 8) and the building panels reviewed, with the three
+  reviewers: New flow with start cards (describe it to the assistant, a blank flow with one
+  working step, templates incl. the new `watch-value`: a connector action, a decision on the last
+  run's value, three stops, no model); a "Get started" guide on new flows; a click adds a step under
+  the selected one and links it; problems as badges on the cards, in plain words; the run inputs
+  as a card on the canvas; "Save and run"; agent and flow properties grouped; Providers like
+  Connectors; chat accessible names and a "Build this flow for me" start. Not done: a scheduler
+  (Run settings says how to run a flow on a schedule with the CLI today).
 - **Connectors, Agent library and Run history redone** with the three reviewers (DevOps brief →
   designer spec → end user, 2 rounds): one window shell (`Modal.tsx`: focus, Escape, "Discard
   your changes?" for unsaved edits, the editor's shortcuts off behind it). Connectors: state and
@@ -340,7 +348,8 @@ have English names. No YAML key, enum value, tool id or env var changed, so old 
 6. [ ] More flows/templates, library agents and skills (phase 4 of the builder).
 7. [x] Translate backend messages (validation, errors, input reasons such as "required") to the
    UI language (done 2026-11-20, second machine).
-8. [ ] Make building flows much easier. The first real flow by hand (website action → compare
+8. [x] Make building flows much easier (done 2026-11-28: start cards, Get started guide, click-to-add,
+   problem badges, watch-value template). Next: a scheduler (run a flow every day from the studio). The first real flow by hand (website action → compare
    with the last run → message) took many rounds; with the assistant it worked. Ideas: starters
    for common patterns ("check a value and compare it with the last run"), the assistant as the
    default way to start a flow, a guided wizard, clearer empty states and hints on the canvas.
@@ -652,3 +661,6 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-11-28 · home machine (account B) · Connectors, Agent library and Run history redone with
   DevOps, designer and end user; Board measured with 40 flows (one runs scan); tests isolated from
   the machine; README rewritten, full guide in docs/guide.md.
+- 2026-11-28 · home machine (account B) · Building a first flow made easier (start cards, Get started
+  guide, click-to-add with links, problem badges, run inputs card, Save and run, watch-value template)
+  and the building panels regrouped; reviewed by DevOps, designer and end user.

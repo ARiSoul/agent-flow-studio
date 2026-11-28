@@ -1,0 +1,21 @@
+title: Watch a value (tell me when it changes)
+description: |
+  Reads one value with a connector's read action (no model, no cost) and compares it with the
+  value of the last run. The flow stops with a message: what changed, or that nothing changed.
+  Use it for a price, a count, a status or a version. The connector needs a read action that
+  returns the value (Connectors → Actions, or Record on a website connector).
+params:
+  connector:
+    label: Connector
+    kind: connector
+    hint: The connector that reads the value (an API or a website with your sign-in).
+  action:
+    label: Read action
+    kind: text
+    default: get_value
+    hint: The name of the connector's read action that returns the value.
+  field:
+    label: Field of the result
+    kind: text
+    default: value
+    hint: Where the value is in the action's result (a field name or a path like data.price).

@@ -263,3 +263,13 @@ export function tidy(doc: Doc): Doc {
   if (d.spec.model === "" || d.spec.model === null) delete d.spec.model;
   return d;
 }
+
+/** Where the run inputs card goes (above and left of the start step), or null with no typed
+ * inputs. The canvas draws it there; the first view and click placement count it too. */
+export function inputsBox(spec: FlowRaw): { x: number; y: number; w: number; h: number } | null {
+  const n = Object.keys(spec.inputs ?? {}).length;
+  if (!n) return null;
+  const st = spec.layout?.[spec.start] ?? { x: 0, y: 0 };
+  const h = 40 + 18 * n;
+  return { x: st.x - 250, y: st.y - h - 30, w: 220, h };
+}

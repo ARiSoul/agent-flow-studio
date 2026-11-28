@@ -1,6 +1,8 @@
 /** The flow files: switch (asking about unsaved changes), open a pasted run link, create from
  * blank, a template or a copy, delete and move. */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { NewFlow, type NewFlowChoice } from "../NewFlow";
+import { setGuideHidden } from "../BuildGuide";
 import { api, errorText } from "../api";
 import { locLabel } from "../LibraryManager";
 import { parseRunLink } from "../runLink";
@@ -31,8 +33,20 @@ export function useFlowFiles(c: Pick<EditorCtx, "catalog" | "current" | "dialog"
     while (flows.some((f) => f.name === n)) n = `${base}-${i++}`;
     return n;
   };
+  // the New flow window (start cards) and a goal for the assistant of a flow made "by describing it"
+  const [pick, setPick] = useState<((c: NewFlowChoice | null) => void) | null>(null);
+  const [assistGoal, setAssistGoal] = useState<{ flow: string; text: string; nonce: number } | null>(null);
+  const newFlowWindow = pick && <NewFlow templates={templates} locations={catalog?.locations ?? ["local"]}
+    taken={flows.map((f) => f.name)} onDone={(c) => { pick(c); setPick(null); }}
+    connectors={Object.keys(catalog?.connections ?? {}).length}
+    onConnectors={() => window.dispatchEvent(new CustomEvent("afs:open-connectors"))} />;
   const createFlow = async (copyFrom?: string, copyTitle?: string) => {
     if (!(await confirmDiscard())) return;
+    if (!copyFrom) {
+      const c = await new Promise<NewFlowChoice | null>((resolve) => setPick(() => resolve));
+      if (!c) return;
+      return makeFlow(c.name, c.title, c.location, c.start.startsWith("@") ? null : c.start, c.start === "@describe" ? c.goal : "");
+    }
     const r = await dialog.form({
       title: copyFrom ? t("app.duplicateTitle") : t("app.newFlowTitle"),
       message: copyFrom ? t("app.newFlowCopy", { name: copyFrom }) : undefined,
@@ -51,8 +65,12 @@ export function useFlowFiles(c: Pick<EditorCtx, "catalog" | "current" | "dialog"
       ],
     });
     if (!r) return;
-    const { name } = r;
-    const tmpl = templates.find((x) => x.id === r.from);
+    return makeFlow(r.name, r.title, r.location || "local", null, "", copyFrom);
+  };
+  /** Creates the flow (blank, from a template after its parameters, or a copy) and opens it; with a
+   * goal, the flow's assistant gets it as the first message. */
+  const makeFlow = async (name: string, title: string, location: string, template: string | null, goal: string, copyFrom?: string) => {
+    const tmpl = templates.find((x) => x.id === template);
     let params: Record<string, string> | undefined;
     if (tmpl && Object.keys(tmpl.params).length) {
       const p = await dialog.form({
@@ -76,9 +94,11 @@ export function useFlowFiles(c: Pick<EditorCtx, "catalog" | "current" | "dialog"
       params = p;
     }
     try {
-      await api.create(name, r.title || name, copyFrom ? { copy_from: copyFrom } : tmpl ? { template: tmpl.id, params } : undefined,
-        r.location || "local");
+      await api.create(name, title || name, copyFrom ? { copy_from: copyFrom } : tmpl ? { template: tmpl.id, params }
+        : { blank: { description: t("default.blankDescription"), prompt: t("default.blankPrompt") } }, location || "local");
+      if (!copyFrom) setGuideHidden(name, false);  // a new flow starts with "Get started"
       await refreshFlows(); setCurrent(name); flash(t("app.created", { name }));
+      if (goal) { setAssistGoal({ flow: name, text: goal, nonce: Date.now() }); setRight("chat"); }
     }
     catch (e) { flash(errorText(e, t), true); }
   };
@@ -106,5 +126,5 @@ export function useFlowFiles(c: Pick<EditorCtx, "catalog" | "current" | "dialog"
       flash(t("loc.moved", { name: current, place: locLabel(t, r.location) }));
     } catch (e) { flash(errorText(e, t), true); }
   };
-  return { confirmDiscard, switchFlow, createFlow, deleteFlow, moveFlow };
+  return { confirmDiscard, switchFlow, createFlow, deleteFlow, moveFlow, newFlowWindow, assistGoal, clearGoal: () => setAssistGoal(null) };
 }

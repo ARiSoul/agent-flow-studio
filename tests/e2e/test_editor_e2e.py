@@ -13,6 +13,13 @@ except ImportError:  # the fixtures skip (or fail, in CI) with the reason
 pytestmark = pytest.mark.e2e
 
 
+def open_section(page, name: str) -> None:
+    """Opens a folded part of the properties panel (it may be open already)."""
+    closed = page.locator("details.insp-sec:not([open]) > summary", has_text=name)
+    if closed.count():
+        closed.first.click()
+
+
 def start_run(page, topic: str = "agents") -> None:
     page.get_by_role("button", name="Run", exact=True).click()
     page.get_by_role("textbox", name="Topic *").fill(topic)
@@ -81,9 +88,11 @@ def test_stop_ends_a_run_and_new_run_is_ready_again(page, model):
 
 def test_a_provider_added_from_the_model_field_reaches_the_model_picker(page):
     page.get_by_role("button", name="Properties", exact=True).click()
+    open_section(page, "Run settings")
     page.get_by_role("button", name="Providers…").first.click()
     window = page.get_by_role("dialog", name="Model providers")
-    window.get_by_role("button", name="+ Gateway (other models)").click()
+    window.get_by_role("button", name="+ New provider…").click()
+    window.get_by_role("button", name=re.compile(r"^Gateway \(other models\)")).click()
     window.get_by_role("textbox", name=re.compile(r"^Name ")).fill("e2e")  # label + hint
     window.get_by_role("textbox", name="Base URL").fill("http://localhost:4999")
     window.get_by_role("textbox", name=re.compile(r"^Models ")).fill("gpt-5")
@@ -147,11 +156,13 @@ def test_a_new_blank_flow_is_created_and_opened(page):
     form = page.get_by_role("dialog", name="New flow")
     form.get_by_role("textbox", name=re.compile(r"^Name")).fill("e2e-flow")
     form.get_by_role("textbox", name=re.compile(r"^Title")).fill("E2E flow")
-    form.get_by_role("button", name="Next").click()
+    expect(form.get_by_role("radio", name=re.compile("^Blank"))).to_be_checked()  # the default start
+    form.get_by_role("button", name="Create").click()
     expect(page.locator(".tb-toast")).to_contain_text("Flow e2e-flow created.")  # the visible toast
     expect(page.get_by_role("combobox", name="Flow")).to_have_value("e2e-flow")
     # a new flow runs on the graph engine (the recommended mode)
     page.get_by_role("button", name="Properties", exact=True).click()
+    open_section(page, "Engine")
     expect(page.get_by_role("combobox", name="Execution")).to_have_value("graph")
     assert page.errors == []
 
@@ -173,6 +184,7 @@ def test_a_long_orchestrator_flow_is_converted_to_the_graph_engine(page):
     expect(dialog.get_by_role("region", name="Conditions removed")).to_contain_text("was: finished")
     dialog.get_by_role("button", name="Convert draft").click()
     expect(dialog).to_be_hidden()
+    open_section(page, "Engine")
     expect(page.get_by_role("combobox", name="Execution")).to_have_value("graph")
     expect(page.get_by_role("button", name="Convert to the graph engine…")).to_have_count(0)
     expect(page.get_by_role("button", name="Save", exact=True)).to_be_enabled()  # not saved yet

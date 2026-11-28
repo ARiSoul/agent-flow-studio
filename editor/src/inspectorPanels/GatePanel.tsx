@@ -45,7 +45,8 @@ export function GatePanel({ id, doc, update, select, val }: { id: string } & Omi
           <textarea rows={3} className={msgErrors.length ? "bad" : undefined} value={g.message ?? ""}
             placeholder={t("insp.stopMessagePlaceholder")} onChange={(e) => setMessage(e.target.value)} />
           {msgErrors.map((m, k) => <span key={k} className="field-err">{m}</span>)}
-          <div className="refs">
+          <div className="refs" role="group" aria-label={t("expr.insert")}>
+            <span className="refs-label small muted">{t("expr.insert")}</span>
             {exprRefs(doc.spec, "").map((r) => (
               <button key={r} className="small ref" title={t("insp.insert")}
                 onClick={() => setMessage(`${g.message ?? ""}{${r}}`)}>{r}</button>))}
@@ -134,7 +135,8 @@ function BranchesEditor({ id, doc, update, select, val }: { id: string; doc: Doc
       </ol>
       <div className="row"><button className="small" onClick={addBranch}>{t("insp.branchAdd")}</button></div>
       {active !== null && (
-        <div className="refs">
+        <div className="refs" role="group" aria-label={t("expr.insert")}>
+            <span className="refs-label small muted">{t("expr.insert")}</span>
           {refs.map((r) => (
             <button key={r} className="small ref" title={t("insp.insert")} onClick={() => {
               const i = active >= 0 ? active : -1 - active;

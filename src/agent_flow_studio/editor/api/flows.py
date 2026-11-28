@@ -375,7 +375,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
             raw = yaml.safe_load((d / "flow.yaml").read_text(encoding="utf-8"))
             raw |= {"name": body.name, "title": body.title}
         else:
-            raw = _blank(body.name, body.title)
+            raw = _blank(body.name, body.title, body.blank)
         try:
             spec = FlowSpec.model_validate(raw)
         except ValidationError as e:

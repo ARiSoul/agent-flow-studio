@@ -7,7 +7,7 @@ import { IOListEditor } from "../IOEditors";
 import { isTyped, SLUG, tidy } from "../model";
 import { useI18n } from "../i18n";
 import type { Catalog, Doc, FlowRaw, McpRaw } from "../types";
-import { AUTONOMY, ModelNote, PromptEditor, type Update, VarChips, WRITE_TOOL_NAMES, csv, insertAt, kv, lines, unkv } from "./shared";
+import { AUTONOMY, ModelNote, PromptEditor, Sec, type Update, VarChips, WRITE_TOOL_NAMES, csv, insertAt, kv, lines, unkv } from "./shared";
 
 /** Converts the draft to the graph engine after showing what works differently (nothing is
  * saved: the person saves the flow as always). */
@@ -102,10 +102,39 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
   const reserved = new Set(catalog.servers);
   return (
     <>
+      <h3 className="insp-section">{t("insp.secBasics")}</h3>
+      {s.execution !== "graph" && <ConvertToGraph doc={doc} update={update} />}
       <Field label={t("insp.title")}><input value={s.title} onChange={(e) => set((x) => { x.title = e.target.value; })} /></Field>
       <Field label={t("insp.description")}>
         <textarea rows={3} value={s.description ?? ""} onChange={(e) => set((x) => { x.description = e.target.value; })} />
       </Field>
+      <Field label={t("insp.start")}>
+        <select value={s.start} onChange={(e) => set((x) => { x.start = e.target.value; })}>
+          {Object.keys(s.agents).map((a) => <option key={a}>{a}</option>)}
+        </select>
+      </Field>
+      <h3 className="insp-section">{t("io.flowInputs")}</h3>
+      {isTyped(s)
+        ? <p className="muted small">{t("io.flowInputsHint")}</p>
+        // no inputs and no legacy input of its own: each run only gets an id (no input to fill in)
+        : !s.input && !s.task ? <p className="muted small">{t("io.noInputsHint")}</p>
+        : <>
+          <p className="muted small">{t("io.legacyHint")}</p>
+          <div className="grid2">
+            <Field label={t("insp.input")}><input value={s.input?.label ?? t("insp.inputDefault")}
+              onChange={(e) => set((x) => { x.input = { ...x.input, label: e.target.value }; })} /></Field>
+            <Field label={t("insp.inputPattern")} hint={t("insp.inputPatternHint")}>
+              <input className="mono" value={s.input?.pattern ?? "^[A-Za-z0-9_-]{1,40}$"}
+                onChange={(e) => set((x) => { x.input = { ...x.input, pattern: e.target.value }; })} /></Field>
+          </div>
+        </>}
+      <IOListEditor root="input" doc={doc} catalog={catalog} update={update} />
+        <details className="field schedule">
+          <summary className="field-label">{t("insp.schedule")}</summary>
+          <span className="field-hint">{t("insp.scheduleHint")}</span>
+          <code className="schedule-cmd">agent-flow-studio &lt;run-id&gt; --flow {s.name}</code>
+        </details>
+      <Sec id="flow.run" title={t("insp.secRun")} meta={s.model || t("insp.modelDefault")}>
       <div className="grid2">
         <Field label={t("insp.model")}>
           <input list="models" value={s.model ?? ""} placeholder={t("insp.modelDefault")}
@@ -114,24 +143,6 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
         <Field label={t("insp.maxTurns")}><input type="number" min={1} max={500} value={s.max_turns ?? 60}
           onChange={(e) => set((x) => { x.max_turns = Number(e.target.value) || undefined; })} /></Field>
       </div>
-      <Field label={t("insp.execution")}>
-        <select value={s.execution ?? "orchestrator"} onChange={(e) => set((x) => { x.execution = e.target.value as FlowRaw["execution"]; })}>
-          <option value="graph">{t("insp.execGraph")} — {t("insp.execRecommended")}</option>
-          <option value="orchestrator">{t("insp.execOrchestrator")}</option>
-        </select>
-      </Field>
-      {s.execution !== "graph" && <ConvertToGraph doc={doc} update={update} />}
-      {(() => {
-        const graph = s.execution === "graph";
-        const mode = (g: boolean) => <div className={g === graph ? "on" : ""}>
-          <b>{t(g ? "insp.execGraph" : "insp.execOrchestrator")}</b> — {t(g ? "insp.executionGraphHint" : "insp.executionOrchHint")}
-          <div className="muted">{t(g ? "insp.execGraphOnly" : "insp.execOrchWhen")}</div>
-        </div>;
-        return <div className="exec-modes small" role="note">
-          {mode(graph)}
-          <details className="exec-compare"><summary>{t("insp.compareModes")}</summary>{mode(!graph)}</details>
-        </div>;
-      })()}
       {s.execution === "graph" && (
         <Field label={t("insp.maxParallel")} hint={t("insp.maxParallelHint")}>
           <NumberInput value={s.max_parallel ?? 4} min={1} max={16} step={1}
@@ -151,35 +162,35 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
                 onChange={(v) => set((x) => { x.retry = { ...x.retry, wait: v ?? 15 }; })} /></span>
           </div>
         </Field></div>)}
-      <h3>{t("io.flowInputs")}</h3>
-      {isTyped(s)
-        ? <p className="muted small">{t("io.flowInputsHint")}</p>
-        // no inputs and no legacy input of its own: each run only gets an id (no input to fill in)
-        : !s.input && !s.task ? <p className="muted small">{t("io.noInputsHint")}</p>
-        : <>
-          <p className="muted small">{t("io.legacyHint")}</p>
-          <div className="grid2">
-            <Field label={t("insp.input")}><input value={s.input?.label ?? t("insp.inputDefault")}
-              onChange={(e) => set((x) => { x.input = { ...x.input, label: e.target.value }; })} /></Field>
-            <Field label={t("insp.inputPattern")} hint={t("insp.inputPatternHint")}>
-              <input className="mono" value={s.input?.pattern ?? "^[A-Za-z0-9_-]{1,40}$"}
-                onChange={(e) => set((x) => { x.input = { ...x.input, pattern: e.target.value }; })} /></Field>
-          </div>
-        </>}
-      <IOListEditor root="input" doc={doc} catalog={catalog} update={update} />
+      </Sec>
+      <Sec id="flow.engine" title={t("insp.secEngine")} meta={t(s.execution === "graph" ? "insp.execGraph" : "insp.execOrchestrator")}>
+      <Field label={t("insp.execution")}>
+        <select value={s.execution ?? "orchestrator"} onChange={(e) => set((x) => { x.execution = e.target.value as FlowRaw["execution"]; })}>
+          <option value="graph">{t("insp.execGraph")} — {t("insp.execRecommended")}</option>
+          <option value="orchestrator">{t("insp.execOrchestrator")}</option>
+        </select>
+      </Field>
+      {(() => {
+        const graph = s.execution === "graph";
+        const mode = (g: boolean) => <div className={g === graph ? "on" : ""}>
+          <b>{t(g ? "insp.execGraph" : "insp.execOrchestrator")}</b> — {t(g ? "insp.executionGraphHint" : "insp.executionOrchHint")}
+          <div className="muted">{t(g ? "insp.execGraphOnly" : "insp.execOrchWhen")}</div>
+        </div>;
+        return <div className="exec-modes small" role="note">
+          {mode(graph)}
+          <details className="exec-compare"><summary>{t("insp.compareModes")}</summary>{mode(!graph)}</details>
+        </div>;
+      })()}
       <Field label={t("insp.task")} hint={t(isTyped(s) ? "insp.taskHintTyped" : "insp.taskHint")}>
         <textarea ref={taskRef} rows={3} value={s.task ?? ""} onChange={(e) => set((x) => { x.task = e.target.value; })} />
       </Field>
       <VarChips catalog={catalog} onInsert={(x) => set((y) => { y.task = insertAt(taskRef.current, s.task ?? "", x); })} />
-      <Field label={t("insp.start")}>
-        <select value={s.start} onChange={(e) => set((x) => { x.start = e.target.value; })}>
-          {Object.keys(s.agents).map((a) => <option key={a}>{a}</option>)}
-        </select>
-      </Field>
       <Field label={t("insp.orchestratorPrompt")} hint={t("insp.orchestratorPromptHint")}>
         <PromptEditor owner={s.orchestrator ?? {}} defaultPath="prompts/orchestrator.md" doc={doc} update={update}
           pick={(d) => (d.spec.orchestrator = d.spec.orchestrator ?? {})} catalog={catalog} />
       </Field>
+      </Sec>
+      <Sec id="flow.advanced" title={t("insp.secAdvanced")}>
       {catalog.workspace && catalog.workspace.name !== "studio" && <>
         <h3>{t("ctx.flowTitle")}</h3>
         <label className="check">
@@ -254,6 +265,7 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
           onClick={() => { set((x) => { x.mcp_servers = { ...x.mcp_servers, [newMcp]: { type: "stdio", command: "", tools: [] } }; }); setNewMcp(""); }}>
           + MCP</button>
       </div>
+      </Sec>
     </>
   );
 }

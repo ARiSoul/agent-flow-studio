@@ -116,7 +116,7 @@ export const serverPt: Record<string, string> = {
   "spec.tool_not_allowed": "{agent}: {tool} não está na lista permitida do MCP {server}",
   "spec.tool_unknown": "{agent}: a ferramenta {tool} não existe no catálogo nem nos MCPs do flow",
   "spec.unknown_contract": "contrato desconhecido {contract}; disponíveis: {available}",
-  "spec.unreachable": "agentes sem ligação a partir de {start}: {agents}",
+  "spec.unreachable": "{agent} não é alcançável: nada o executa. Arrasta uma ligação até ele a partir do ponto de baixo de um passo anterior.",
   "spec.writes_no_save": "o agente {agent} escreve artefactos mas não tem artifacts.save_artifact",
   "type.accept_format": "accept: {ext} tem de ter a forma .md",
   "type.accept_only_file": "o 'accept' é só para file",

@@ -219,7 +219,7 @@ export function AgentInputsEditor({ id, doc, update, focus }: { id: string; doc:
                   {src.later.map((s) => <option key={s.ref} value={s.ref}>{label(s.ref, s.t)}</option>)}
                 </optgroup>}
                 {src.previous.length > 0 && <optgroup label={t("io.previousRun")}>
-                  {src.previous.map((s) => <option key={s.ref} value={s.ref}>{label(s.ref, s.t)}</option>)}
+                  {src.previous.map((s) => <option key={s.ref} value={s.ref}>{t("from.previous", { ref: label(s.ref.slice(9), s.t) })}</option>)}
                 </optgroup>}
               </select>
               <button className="icon" title={t("insp.remove")} onClick={() => update((d) => { delete pick(d)[name]; })}>×</button>
@@ -277,7 +277,8 @@ export function ExprInput({ value, refs, errors, onChange }: {
       <textarea ref={box} className={`mono${errors.length ? " bad" : ""}`} rows={2} spellCheck={false} value={value}
         placeholder='planner.size > 1 and input.depth == "deep"' onChange={(e) => onChange(e.target.value)} />
       {errors.map((e, i) => <span key={i} className="field-err">{e}</span>)}
-      <div className="refs">
+      <div className="refs" role="group" aria-label={t("expr.insert")}>
+            <span className="refs-label small muted">{t("expr.insert")}</span>
         {refs.length === 0 && <span className="muted small">{t("insp.noRefs")}</span>}
         {refs.map((r) => <button key={r} className="small ref" onClick={() => insert(r)} title={t("insp.insert")}>{r}</button>)}
       </div>

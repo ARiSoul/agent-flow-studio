@@ -80,7 +80,7 @@ def test_the_api_plans_the_conversion_without_saving(tmp_path: Path):
     # a new blank flow is a graph flow with no condition to ask a model about
     assert c.post("/api/flows", headers=H, json={"name": "fresh", "title": "Fresh"}).status_code == 201
     fresh = yaml.safe_load((tmp_path / "fresh" / "flow.yaml").read_text(encoding="utf-8"))
-    assert fresh["execution"] == "graph" and all("when" not in e for e in fresh["edges"])
+    assert fresh["execution"] == "graph" and all("when" not in e for e in fresh.get("edges", []))
 
 
 def test_an_agents_own_loop_is_not_an_agent_after_it():

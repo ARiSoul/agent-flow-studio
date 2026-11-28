@@ -63,7 +63,6 @@ export function Palette({ catalog, library, addNode, insertLibrary, manage }: {
             </div>))}
         </div>
         <p className="pal-hint" aria-hidden="true">{hint ? t(PALETTE.find((p) => p.kind === hint)!.hint) : t("palette.tileHint")}</p>
-        <details className="pal-help"><summary>{t("palette.howTo")}</summary><p>{t("palette.help")}</p></details>
       </Section>
 
       <Section id="lib" title={t("palette.library")} open={open.lib} toggle={() => toggle("lib")}

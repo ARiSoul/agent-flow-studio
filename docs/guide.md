@@ -58,6 +58,14 @@ For everyday commands, read [operations.md](../operations.md).
 
 ## Visual editor
 `agent-flow-studio-editor` opens http://127.0.0.1:8765:
+- **Start a flow**: **New** opens a window with start cards: *Describe it to the assistant* (the
+  flow's assistant builds a draft from your sentence), *Blank* (one working step with one output) or
+  a template, for example *Watch a value* (a connector's read action, compared with the last run,
+  no model). A new flow shows **Get started**, a short checklist that opens the right field for each
+  step; it hides after the first finished run (Flow ▾ → Show the Get started guide).
+- **Add steps**: click a tile to add a step under the selected one, already linked; drag a tile to
+  place it freely. A card with a problem shows a badge with the reason; the **Run inputs** card
+  above the start shows what each run gets, and its dots can be dragged to an agent's input.
 - **Language**: the interface is available in Portuguese, English and Spanish (selector in the
   toolbar; the choice is saved in the browser).
 - **Theme**: System (follows light/dark of the OS), Light, Dark, Sepia, Ocean and High contrast

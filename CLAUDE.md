@@ -287,6 +287,16 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   Workspace/Extension (`libLocLabel`), `POST /api/agents/check` while typing, Save in place then
   move. History: plain causes (`plainCause`), `unpriced` runs counted ("n runs not priced").
   E2E: `tests/e2e/test_windows_e2e.py`.
+  Building a flow (reviewed the same way): New flow is a window of start cards (`NewFlow.tsx`:
+  Describe it to the assistant → a blank flow + the goal as the chat's first message; Blank = one
+  step `step_1` with output `result`, texts in the UI language; the templates, incl. `watch-value`).
+  `BuildGuide.tsx` ("Get started", only on flows made with New, `afs.guide.<flow>`): steps from
+  the flow and its validation, every model step, "Pass data…", hides after a finished run. A tile
+  click adds under the selected step (`freeSpot`) and links it (in between plain successors; after
+  a human gate on "approve"). Problems show as `.node-issue` badges (`spec.unreachable` is one
+  message per step). Flows with typed inputs show a "Run inputs" card (`@inputs`, `inputsBox`).
+  Run form: "Save and run", Start off with problems. Properties panels are grouped (`Sec`).
+  E2E: `tests/e2e/test_build_e2e.py`.
 
 ## Conventions
 - Python ≥ 3.10, typing, `ruff` (line 100). Flow prompts in `flows/<flow>/prompts/*.md`.

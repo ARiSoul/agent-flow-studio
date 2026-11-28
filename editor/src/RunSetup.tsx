@@ -95,11 +95,12 @@ export function runBody(spec: FlowRaw, flow: string, runId: string, inputs: Reco
   return isTyped(spec) ? { flow, mode: "full", run_id: runId, inputs, ...extra } : { flow, mode: "full", input: runId, ...extra };
 }
 
-export function SetupView({ flow, doc, dirty, mock, running, past, openRun, prefill, onStarted, queue, queueLog, onQueued, onUnqueue, onOpenQueued }: {
+export function SetupView({ flow, doc, dirty, mock, running, past, openRun, prefill, onStarted, queue, queueLog, onQueued, onUnqueue, onOpenQueued, onSave, problems = 0, onProblems }: {
   flow: string; doc: Doc; dirty: boolean; mock: boolean; running: boolean; past: PastRun[];
   openRun?: string; prefill: Prefill | null; onStarted: (r: RunInfo) => void;
   /** Runs that wait to start (only one runs at a time): while one runs, Run puts the new one here. */
   queue: Queued[]; queueLog: QueueLog[]; onQueued: () => void; onUnqueue: (id: string) => void; onOpenQueued: (input: string) => void;
+  onSave?: () => Promise<boolean>; problems?: number; onProblems?: () => void;
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
@@ -236,11 +237,13 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
       ...(Object.keys(g).length ? { given: g } : {}), ...(typed && Object.keys(handoff).length ? { handoff } : {}) };
     return typed ? { ...base, run_id: newRid || null, inputs: out } : { ...base, input: newRid };
   };
-  const canStart = !dirty && (needsTarget ? !!target : true)
+  // unsaved edits: one click saves and runs; problems: fix them first (the button says so)
+  const canStart = (!dirty || !!onSave) && problems === 0 && (needsTarget ? !!target : true)
     && (mode === "from" ? !!baseRun : idOnly ? RUN_ID.test(newRid) : !!newRid);
   const start = async () => {
     setErr(null); setRunIdErr(null);
     if (!canStart) return;
+    if (dirty && !(await onSave?.())) return;
     const body = collect();
     if (!body) return setErr(t("run.form.fix"));
     if (usesExtensionTools(spec) && !mock && !(await dialog.confirm({ title: t("run.realTitle"), message: t("run.confirmReal"), ok: t("run.realOk"), danger: true }))) return;
@@ -354,7 +357,8 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
           </div>)}
 
         {(!agentLike || (mode === "agent" && !baseRun)) && (idOnly ? (
-          <div className="field">
+          <details className="field rp-id-sec" open={!!runIdErr || (!!runId.trim() && !RUN_ID.test(runId.trim()))}>
+            <summary className="field-label">{t("run.idSection")} <span className="muted mono">{runId}</span></summary>
             <label className="field-label" htmlFor="rp-runid">{t("run.runId")}</label>
             <span className="row">
               <input id="rp-runid" className={`mono grow${runIdErr || (runId.trim() && !RUN_ID.test(runId.trim())) ? " bad" : ""}`} value={runId}
@@ -364,7 +368,7 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
             {(runIdErr || (runId.trim() && !RUN_ID.test(runId.trim())))
               ? <span className="field-err" id="rp-runid-hint">{runIdErr ?? t("run.runIdHint")}</span>
               : <span className="field-hint" id="rp-runid-hint">{t("rp.runIdHint")}</span>}
-          </div>
+          </details>
         ) : (
           <div className="field">
             <label className="field-label" htmlFor="rp-input">{label}</label>
@@ -429,13 +433,14 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
       <div className="rp-foot">
         {usesExtensionTools(spec) && (
           <span className={`badge ${mock ? "" : "warn"}`} title={t("run.mockTitle")}>{mock ? t("run.mock") : t("run.real")}</span>)}
-        {dirty && <span className="field-err small">{t("run.saveFirst")}</span>}
+        {problems > 0 && <button className="link small field-err" onClick={onProblems}>{i18n.tn("run.fixFirst", problems)}</button>}
         {running && <span className="muted small">{t("rp.oneAtATime")}</span>}
         {err && <span className="field-err small" role="alert">{err}</span>}
         {prod && <span className="run-prod-note small">{t("run.prodNote")}</span>}
         <button className={`btn-run rp-go${prod ? " prod" : ""}`} disabled={!canStart} onClick={start}
-          title={dirty ? t("run.saveFirstTitle") : running ? t("rp.queueTitle") : `${t("rp.go")} (Ctrl+Enter)`}>
-          {running ? `⧗ ${t("rp.queueGo")}` : `▶ ${t(mode === "from" ? "rp.runFromStep" : mode === "agent" ? "rp.goAgent" : prod ? "board.runProd" : "rp.go")}`}</button>
+          title={problems ? undefined : dirty ? t("run.saveAndRunTitle") : running ? t("rp.queueTitle") : `${t("rp.go")} (Ctrl+Enter)`}>
+          {running ? `⧗ ${t("rp.queueGo")}` : dirty ? `▶ ${t(prod ? "run.saveAndRunProd" : "run.saveAndRun")}`
+            : `▶ ${t(mode === "from" ? "rp.runFromStep" : mode === "agent" ? "rp.goAgent" : prod ? "board.runProd" : "rp.go")}`}</button>
       </div>
       {(queue.length > 0 || queueLog.length > 0) && (
         <section className="rp-queue small" aria-label={t("rp.queued")}>

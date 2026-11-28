@@ -60,7 +60,7 @@ const typing = () => {
   return !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
 };
 
-export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFocusNode, onAttention, onOpenRun, onRetrySetting, onRunState }: {
+export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFocusNode, onAttention, onOpenRun, onRetrySetting, onRunState, onSave, problems, onProblems }: {
   flow: string; doc: Doc; dirty: boolean; mock: boolean; onTrace: (t: Trace) => void;
   request?: RunRequest | null;
   /** The node selected on the canvas: its step opens in the Current view. */
@@ -69,6 +69,11 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   onFocusNode?: (node: string) => void;
   /** Opens the flow's Properties at its Retry setting (the retry card's link). */
   onRetrySetting?: () => void;
+  /** Saves the flow; true when it is saved (the run form offers "Save and run"). */
+  onSave?: () => Promise<boolean>;
+  /** How many validation errors the flow has now, and how to show them. */
+  problems?: number;
+  onProblems?: () => void;
   /** The run shown here: idle, running, or waiting for the person at a gate. */
   onRunState?: (s: "idle" | "running" | "gate") => void;
   /** How many things wait for the person in this workspace (gates, write approvals, paused runs). */
@@ -720,7 +725,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           prefill={prefill} onStarted={(r) => { show(r, true); }}
           queue={queue.queued} queueLog={queue.log} onQueued={loadWaiting}
           onUnqueue={(id) => ra.unqueue(id).then(loadWaiting).catch((e) => setRunErr(String((e as Error).message)))}
-          onOpenQueued={(inp) => openPast(inp)} />
+          onOpenQueued={(inp) => openPast(inp)} onSave={onSave} problems={problems} onProblems={onProblems} />
       </div>
       <div className="rp-view" role="tabpanel" id="rp-view-run" aria-labelledby="rp-tab-run" hidden={view !== "run"}>{current}</div>
       <div className="rp-view" role="tabpanel" id="rp-view-history" aria-labelledby="rp-tab-history" hidden={view !== "history"}>

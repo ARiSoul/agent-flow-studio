@@ -3,8 +3,8 @@
 import { useMemo } from "react";
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import { CONTEXT_NODE, edgeKey } from "../RunPanel";
-import { inputKind, nodeSize, savedSize, sourceIO } from "../model";
-import { type Port } from "../nodes";
+import { inputKind, inputsBox, nodeSize, savedSize, sourceIO } from "../model";
+import { INPUTS_NODE, type NodeIssue, type Port } from "../nodes";
 import { dataEdgeId } from "./shared";
 import type { EditorCtx } from "./shared";
 
@@ -12,6 +12,13 @@ export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "
   const { catalog, dims, doc, nodeStyle, sel, showData, t, trace, val } = c;
   // ---- React Flow graph (derived from the flow; the flow is the single source of truth)
   const errNodes = useMemo(() => new Set((val?.errors ?? []).flatMap((e) => e.nodes)), [val]);
+  // the first problem of each node (an error before a warning): a badge on its card
+  const issues = useMemo(() => {
+    const out: Record<string, NodeIssue> = {};
+    for (const [level, list] of [["bad", val?.errors ?? []], ["warn", val?.warnings ?? []]] as const)
+      for (const e of list) for (const n of e.nodes) if (!out[n]) out[n] = { ...e, level };
+    return out;
+  }, [val]);
   const nodes: Node[] = useMemo(() => {
     if (!doc) return [];
     const s = doc.spec, pos = (id: string) => { const p = s.layout?.[id]; return { x: p?.x ?? 0, y: p?.y ?? 0 }; };
@@ -32,7 +39,7 @@ export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "
         return {
           id, type: "agent", position: pos(id), measured: dims[id], ...size(id),
           selected: sel?.kind === "node" && sel.id === id,
-          data: { name: id, agent: a, start: s.start === id, error: errNodes.has(id), run: trace.nodes[id], ins, outs,
+          data: { name: id, agent: a, start: s.start === id, error: errNodes.has(id), issue: issues[id], run: trace.nodes[id], ins, outs,
             style: nodeStyle, lib: a.origin ? val?.origins?.[id] : undefined,
             model: a.action || a.subflow ? null
               : a.model && a.model !== "inherit" ? { name: a.model, from: "agent" as const }
@@ -43,19 +50,28 @@ export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "
       ...Object.entries(s.gates ?? {}).map(([id, g]) => ({
         id, type: "gate", position: pos(id), measured: dims[id], ...size(id),
         selected: sel?.kind === "node" && sel.id === id,
-        data: { name: id, gate: g, error: errNodes.has(id), run: trace.nodes[id], style: nodeStyle },
+        data: { name: id, gate: g, error: errNodes.has(id), issue: issues[id], run: trace.nodes[id], style: nodeStyle },
       })),
+      // the run inputs: one card above the start step (not part of the flow's layout)
+      ...(Object.keys(s.inputs ?? {}).length ? [(() => {
+        const ins = Object.entries(s.inputs ?? {});
+        const box = inputsBox(s)!;
+        return { id: INPUTS_NODE, type: "inputs", position: { x: box.x, y: box.y }, measured: dims[INPUTS_NODE], draggable: false,
+          selectable: false, deletable: false, focusable: false,
+          data: { label: t("node.runInputs"), hint: t("node.runInputsHint"),
+            inputs: ins.map(([n, x]) => ({ name: n, type: x.type ?? "text", multiple: !!x.multiple })) } };
+      })()] : []),
       // "always" in a workspace: the context update is the last (system) step of every run
       ...(catalog?.workspace && catalog.workspace.name !== "studio" && s.context_update === "always" ? [(() => {
         const ps = Object.values(s.layout ?? {});
         const x = ps.length ? Math.min(...ps.map((p) => p.x)) : 0;
         const y = ps.length ? Math.max(...ps.map((p) => p.y)) + 220 : 0;
-        return { id: CONTEXT_NODE, type: "context", position: { x, y }, draggable: false, selectable: false,
+        return { id: CONTEXT_NODE, type: "context", position: { x, y }, measured: dims[CONTEXT_NODE], draggable: false, selectable: false,
           deletable: false, connectable: false,
           data: { run: trace.nodes[CONTEXT_NODE], label: t("ctx.nodeLabel"), hint: t("ctx.nodeHint"), badge: t("ctx.nodeBadge") } };
       })()] : []),
     ];
-  }, [doc, sel, errNodes, dims, trace, nodeStyle, val, catalog, t]);
+  }, [doc, sel, errNodes, issues, dims, trace, nodeStyle, val, catalog, t]);
   const edges: Edge[] = useMemo(() => {
     if (!doc) return [];
     const s = doc.spec;
@@ -85,9 +101,10 @@ export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "
         const ref = i.from ?? "";
         const root = ref.slice(0, ref.indexOf("."));
         const out = ref.slice(ref.indexOf(".") + 1);
-        if (!ref.includes(".") || root === "input" || !s.agents[root]?.outputs?.[out]) continue;
+        const fromInput = root === "input" && !!s.inputs?.[out];
+        if (!ref.includes(".") || (!fromInput && !s.agents[root]?.outputs?.[out])) continue;
         data.push({
-          id: dataEdgeId(an, n), source: root, target: an, sourceHandle: `out:${out}`, targetHandle: `in:${n}`,
+          id: dataEdgeId(an, n), source: fromInput ? INPUTS_NODE : root, target: an, sourceHandle: `out:${out}`, targetHandle: `in:${n}`,
           className: "data", type: "default", selected: sel?.kind === "data" && sel.agent === an && sel.input === n,
         });
       }

@@ -105,7 +105,8 @@ export const api = {
   io: (run: string, flow: string) =>
     call<RunIO>(`/api/io/${encodeURIComponent(run)}?flow=${encodeURIComponent(flow)}`).then((r) => r.data),
   templates: () => call<FlowTemplate[]>("/api/templates").then((r) => r.data),
-  create: (name: string, title: string, from?: { copy_from?: string; template?: string; params?: Record<string, string> },
+  create: (name: string, title: string, from?: { copy_from?: string; template?: string; params?: Record<string, string>;
+    blank?: { description: string; prompt: string } },
     location = "local") =>
     call<{ name: string }>("/api/flows", {
       method: "POST",

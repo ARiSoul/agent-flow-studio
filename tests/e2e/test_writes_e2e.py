@@ -14,6 +14,13 @@ except ImportError:  # the fixtures skip (or fail, in CI) with the reason
 
 pytestmark = pytest.mark.e2e
 
+
+def open_section(page, name: str) -> None:
+    """Opens a folded part of the properties panel (it may be open already)."""
+    closed = page.locator("details.insp-sec:not([open]) > summary", has_text=name)
+    if closed.count():
+        closed.first.click()
+
 CONTENT = "def hello():\n    return 'hi'\n"
 
 
@@ -71,6 +78,7 @@ def test_autonomy_saved_while_a_write_waits_lets_it_through(page, model, repo):
     start_dev_run(page, model)
     expect(write_card(page)).to_be_visible()
     page.get_by_role("button", name="Properties", exact=True).click()
+    open_section(page, "Advanced")
     page.get_by_role("combobox", name="Autonomy").select_option("auto")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator(".tb-toast")).to_contain_text("Saved to flows/dev/flow.yaml")  # the visible toast

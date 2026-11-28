@@ -91,8 +91,10 @@ function LibraryCard({ p, onSaved }: { p: Proposal; onSaved: () => void }) {
   );
 }
 
-export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace }: {
+export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, first, onFirstSent }: {
   flow: string; lang: Lang; doc?: Doc; apply?: (d: Doc) => void; onBusy: (b: boolean) => void;
+  /** A first message to send at once (a flow made by describing it); `onFirstSent` clears it. */
+  first?: { text: string; nonce: number } | null; onFirstSent?: () => void;
   onLibrary: () => void; workspace?: WorkspaceChat;  // flow = "@workspace" then
 }) {
   const { t } = useI18n();
@@ -214,13 +216,28 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace }: {
       setB(false);
     }
   };
+  // the goal of a flow made by describing it: sent once, as the person's first message
+  const sentFirst = useRef<number | null>(null);
+  useEffect(() => {
+    if (!first || sentFirst.current === first.nonce || !doc) return;
+    sentFirst.current = first.nonce;
+    onFirstSent?.();
+    send(t("new.firstMessage", { goal: first.text }));
+  }, [first, doc]);  // eslint-disable-line react-hooks/exhaustive-deps -- once per goal
 
   return (
     <div className="chat">
-      <div className="chat-log">
+      <div className="chat-log" role="log" aria-live="polite" aria-label={t("chat.logLabel")}>
         {items.length === 0 && (
           <div className="chat-empty">
             <p>{t(workspace ? "wsa.intro" : "chat.intro")}</p>
+            {/* a new flow (one step, no gates): the first suggestion builds it from a sentence */}
+            {!workspace && doc && Object.keys(doc.spec.agents).length <= 1 && !Object.keys(doc.spec.gates ?? {}).length && (
+              <button className="suggest suggest-first" onClick={() => {
+                setInput(t("chat.buildFor"));
+                setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat.inputLabel")}"]`);
+                  el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); }, 0);
+              }}>{t("chat.buildFor")}</button>)}
             {(workspace ? WS_SUGGESTIONS : SUGGESTIONS).map((s) => <button key={s} className="suggest" onClick={() => send(t(s))}>{t(s)}</button>)}
           </div>
         )}
@@ -258,7 +275,7 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace }: {
             <button className="small" onClick={() => setActive(null)} title={t("cmd.detach")} aria-label={t("cmd.detach")}>✕</button>
           </div>)}
         {cmdError && <span className="field-err">{cmdError}</span>}
-        <textarea rows={3} value={input} placeholder={t("chat.placeholder")}
+        <textarea rows={3} value={input} placeholder={t("chat.placeholder")} aria-label={t("chat.inputLabel")}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} />
         <div className="chat-actions">

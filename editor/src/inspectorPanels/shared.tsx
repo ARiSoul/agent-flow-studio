@@ -1,5 +1,5 @@
 /** Shared parts of the Inspector panels: props, small parsers, the prompt editor, the model note. */
-import { useRef } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import type { Catalog, Doc, Selection, Validation } from "../types";
 
@@ -134,3 +134,17 @@ export function ModelNote({ model, catalog, open }: { model?: string | null; cat
  * not retried by itself after a temporary error. */
 export const WRITE_TOOL_NAMES = ["workspace.edit", "workspace.write", "workspace.bash", "connections.http_write"];
 
+/** A folded part of a properties panel; open or closed is kept on this machine, per part. */
+export function Sec({ id, title, meta, anchor, children }: { id: string; title: string; meta?: string; anchor?: string; children: ReactNode }) {
+  const key = `afs.insp.${id}`;
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } });
+  return (
+    <details className="insp-sec" data-sec={anchor} open={open} onToggle={(e) => {
+      const o = (e.currentTarget as HTMLDetailsElement).open; setOpen(o);
+      try { localStorage.setItem(key, o ? "1" : "0"); } catch { /* no storage */ }
+    }}>
+      <summary><span>{title}</span>{meta && <span className="muted small insp-sec-meta">{meta}</span>}</summary>
+      <div className="insp-sec-body">{children}</div>
+    </details>
+  );
+}

@@ -239,3 +239,22 @@ def test_git_finds_the_repos_below_a_folder_that_is_not_one(tmp_path):
                 asyncio.run(git_tool.run_git("status", [], repo=bad))
     finally:
         git_tool.configure(None)
+
+
+def test_the_watch_value_template_needs_no_model(tmp_path, monkeypatch):
+    """A connector's read action, a decision on the last run's value, three stops: no agent
+    session at all."""
+    monkeypatch.setenv("CONNECTIONS_FILE", str(tmp_path / "connections.yaml"))
+    store.save({"shop": Connection.model_validate(
+        {"type": "http_api", "base_url": "https://shop.example.invalid", "auth": {"method": "none"},
+         "actions": {"get_price": {"description": "Reads the price.", "path": "/price"}}})})
+    spec, prompts = tpl.render("watch-value", "price-watch", "Price watch",
+                               {"connector": "shop", "action": "get_price", "field": "data.price"})
+    assert spec.autonomy == "approve" and spec.execution == "graph" and prompts == {}
+    fetch = spec.agents["fetch"]
+    assert fetch.action and fetch.action.connector == "shop" and fetch.action.name == "get_price"
+    assert fetch.action.outputs["value"].from_ == "data.price"
+    assert {g.kind for g in spec.gates.values()} == {"decision", "stop"}
+    d = tmp_path / "flows" / spec.name
+    d.mkdir(parents=True)
+    compile_flow(spec, d, resolve_secrets=False, configure_artifacts=False)  # valid as it is

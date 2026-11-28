@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorText } from "./api";
 import { useDialog } from "./Dialog";
+import { Modal, useModalGuard } from "./Modal";
 import { useI18n } from "./i18n";
 import type { MessageKey } from "./i18n/en";
 
@@ -57,7 +58,10 @@ export function Providers({ onClose, focus }: { onClose: () => void; focus?: str
   const [check, setCheck] = useState<Check | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [base, setBase] = useState("null");  // the form as saved (unsaved edits differ)
+  const [picking, setPicking] = useState(false);  // the kind picker of a new provider
   const pick = useCallback((n: string, p: Prov) => {
+    setBase(JSON.stringify({ f: p, m: p.models.join("\n") })); setPicking(false);
     setSel(n); setName(n); setForm(structuredClone(p)); setModelsText(p.models.join("\n"));
     setKeyValue(""); setKeyEnv(p.key?.startsWith("${") ? p.key.slice(2, -1) : ""); setMsg(null); setCheck(null);
   }, []);
@@ -69,13 +73,10 @@ export function Providers({ onClose, focus }: { onClose: () => void; focus?: str
     return m;
   }, [pick]);
   useEffect(() => { reload(focus ?? null).catch(() => undefined); }, [reload, focus]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  const dirty = form !== null && (sel === "" || JSON.stringify({ f: form, m: modelsText }) !== base);
+  const guard = useModalGuard(dirty);
 
-  if (!meta) return <div className="modal"><div className="modal-box">{t("conn.loading")}</div></div>;
+  if (!meta) return <Modal title={t("prov.title")} onClose={onClose}><p className="muted pad">{t("conn.loading")}</p></Modal>;
   const isNew = sel === "";
   const shared = !!form?.location && form.location !== "local";
   const run = async (fn: () => Promise<void>) => {
@@ -83,8 +84,9 @@ export function Providers({ onClose, focus }: { onClose: () => void; focus?: str
     try { await fn(); } catch (e) { setMsg({ text: errorText(e, t), bad: true }); } finally { setBusy(false); }
   };
   const set = (patch: Partial<Prov>) => setForm((f) => f && { ...f, ...patch });
-  const blank = (kind: Kind) => {
-    setSel(""); setName(""); setForm({ kind, models: [] }); setModelsText(""); setKeyValue(""); setKeyEnv("");
+  const blank = async (kind: Kind) => {
+    if (!(await guard())) return;
+    setBase("null"); setSel(""); setName(""); setForm({ kind, models: [] }); setModelsText(""); setKeyValue(""); setKeyEnv("");
     setMsg(null); setCheck(null);
   };
   const models = () => modelsText.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
@@ -124,7 +126,7 @@ export function Providers({ onClose, focus }: { onClose: () => void; focus?: str
     if (!sel || !(await dialog.confirm({ title: t("prov.deleteTitle"), message: t("prov.confirmDelete", { name: sel }),
       ok: t("conn.delete"), danger: true }))) return;
     await req(`/api/providers/${sel}`, "DELETE");
-    setSel(null); setForm(null);
+    setSel(null); setForm(null); setBase("null");
     await reload(null);
   });
   const addModels = (ids: string[]) => {
@@ -136,34 +138,75 @@ export function Providers({ onClose, focus }: { onClose: () => void; focus?: str
     : p.key_status === "missing" ? t("prov.keyMissing") : t("prov.keyNone");
 
   return (
-    <div className="modal" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal-box conns" role="dialog" aria-label={t("prov.title")}>
-        <div className="panel-head">
-          <h2>{t("prov.title")}</h2>
-          <span className="muted small">{meta.file} · {t("prov.secretsWhere")}</span>
-          <button className="icon-btn modal-close" onClick={onClose} aria-label={t("conn.close")} title={t("conn.close")}>×</button>
-        </div>
+    <Modal title={t("prov.title")} meta={t("prov.meta")} metaTitle={meta.file} onClose={onClose} dirty={dirty}
+      className="conns" live={check ? (check.ok === null ? t("prov.testCloud") : check.message ?? "") : msg?.text ?? ""}
+      foot={form && <>
+        {!shared && <button className="primary" disabled={busy || !dirty} aria-disabled={!dirty} onClick={save}>{t("prov.save")}</button>}
+        {msg && <span className={`msg${msg.bad ? " bad" : ""}`} title={msg.text}>{msg.text}</span>}
+        <span className="grow" />
+        {!isNew && !shared && <button className="danger-text" disabled={busy} onClick={remove}>{t("prov.deleteProvider")}</button>}
+      </>}>
         {meta.error && <p className="field-err" style={{ padding: "0 16px" }}>{meta.error}</p>}
         <div className="conns-body">
           <div className="conns-list">
+            <button className="small conn-new" onClick={async () => { if (await guard()) { setSel(null); setForm(null); setBase("null"); setPicking(true); } }}>
+              + {t("prov.new")}</button>
             {Object.entries(meta.providers).map(([n, p]) => (
-              <button key={n} className={`conn-item${sel === n ? " on" : ""}`} onClick={() => pick(n, p)}>
+              <button key={n} className={`conn-item${sel === n ? " on" : ""}`} aria-current={sel === n}
+                onClick={async () => { if (n !== sel && await guard()) pick(n, p); }}>
                 <b>{p.title || n}</b>
-                <span className="muted small">{n} · {tk(`prov.kind.${p.kind}`)} · {t("prov.nModels", { n: String(p.models.length) })}
-                  {p.key_status === "missing" ? ` · ${t("prov.keyMissingShort")}` : ""}
+                <span className="conn-item-meta">{n} · {tk(`prov.kind.${p.kind}`)} · {t("prov.nModels", { n: String(p.models.length) })}
                   {p.location && p.location !== "local" ? ` · ${p.location}` : ""}</span>
+                <span className={`tag ${p.key_status === "missing" ? "warn" : "ok"}`}>
+                  {p.key_status === "missing" ? t("prov.keyMissingShort") : t("conn.state.ready")}</span>
               </button>
             ))}
             {Object.keys(meta.providers).length === 0 && <p className="muted small">{t("prov.none")}</p>}
-            <div className="new-conn">
-              {KINDS.map((k) => <button key={k} className="small" onClick={() => blank(k)} title={tk(`prov.kindHint.${k}`)}>
-                + {tk(`prov.kind.${k}`)}</button>)}
-            </div>
           </div>
 
-          {form ? (
+          {picking && !form ? (
+            <div className="conns-form">
+              <h3 className="conn-pick-title">{t("prov.pickKind")}</h3>
+              <div className="conn-types">{KINDS.map((k) => (
+                <button key={k} className="conn-type" onClick={() => { setPicking(false); blank(k); }}>
+                  <b>{tk(`prov.kind.${k}`)}</b><span className="muted small">{tk(`prov.kindHint.${k}`)}</span></button>))}</div>
+            </div>
+          ) : form ? (
             <div className="conns-form">
               <p className="muted small">{tk(`prov.kindHint.${form.kind}`)}</p>
+              {!isNew && (
+                <div className="conn-status" role="group" aria-label={t("prov.statusTitle")}>
+                  <div className="conn-status-row">
+                    <span className="conn-status-label">{t("prov.key")}</span>
+                    <span className={`tag ${!USES_KEY[form.kind] || form.key_status === "set" ? "ok" : "warn"}`}>{keyLabel(form)}</span>
+                  </div>
+                  {!shared && USES_KEY[form.kind] && (
+                    <div className="conn-secret-set">
+                      <div className="row">
+                        <input type="password" autoComplete="off" value={keyValue} placeholder={t("prov.keyValue")} aria-label={t("prov.keyValue")}
+                          onChange={(e) => setKeyValue(e.target.value)} />
+                        <button className="small" disabled={busy || !keyValue} onClick={() => saveKey("value")}>{t("prov.keySave")}</button>
+                      </div>
+                      <div className="row">
+                        <input className="mono" value={keyEnv} placeholder={t("prov.keyEnv")} aria-label={t("prov.keyEnv")}
+                          onChange={(e) => setKeyEnv(e.target.value.toUpperCase())} />
+                        <button className="small" disabled={busy || !/^[A-Z_][A-Z0-9_]*$/.test(keyEnv)} onClick={() => saveKey("env")}>{t("prov.keyUseEnv")}</button>
+                      </div>
+                      <span className="field-hint">{t("prov.keyValueHint")}</span>
+                      {form.kind === "foundry" && <span className="muted small">{t("prov.foundryNoKey")}</span>}
+                    </div>)}
+                  <div className="conn-status-row">
+                    <button className="small btn-run" disabled={busy || dirty} title={dirty ? t("prov.saveFirstTest") : undefined}
+                      onClick={test}>▶ {t("prov.test")}</button>
+                    {dirty && <span className="muted small">{t("prov.saveFirstTest")}</span>}
+                    {check && <span className={`conn-test-line ${check.ok === false ? "bad" : "ok"}`}>
+                      {check.ok === true ? "✓ " : check.ok === false ? "✕ " : ""}{check.ok === null ? t("prov.testCloud") : check.message}
+                      {check.models && check.models.length > 0 && <>
+                        {" · "}{t("prov.testModels", { n: String(check.models.length) })}{" "}
+                        <button className="link small" onClick={() => addModels(check.models!)}>{t("prov.addModels")}</button></>}
+                    </span>}
+                  </div>
+                </div>)}
               {shared && <p className="warn-box small">{t("prov.shared", { where: form.location ?? "" })}</p>}
               <fieldset disabled={shared || busy} className="plain-set">
                 <div className="grid2">
@@ -200,38 +243,7 @@ export function Providers({ onClose, focus }: { onClose: () => void; focus?: str
                       <span className="field-hint">{t("prov.pricedHint")}</span></label>)}
                 </div>
               </fieldset>
-              <div className="row">
-                {!shared && <button className="primary" disabled={busy} onClick={save}>{t("prov.save")}</button>}
-                {!isNew && <button disabled={busy} onClick={test}>{t("prov.test")}</button>}
-                <span className="grow" />
-                {!isNew && !shared && <button className="link danger" disabled={busy} onClick={remove}>{t("conn.delete")}</button>}
-              </div>
-              {msg && <p className={msg.bad ? "field-err" : "muted small"} role="status">{msg.text}</p>}
-              {check && (
-                <div className={check.ok === false ? "warn-box small" : "muted small"} role="status">
-                  {check.ok === true ? "✓ " : check.ok === false ? "✗ " : ""}{check.ok === null ? t("prov.testCloud") : check.message}
-                  {check.models && check.models.length > 0 && <>
-                    {" · "}{t("prov.testModels", { n: String(check.models.length) })}{" "}
-                    <button className="link small" onClick={() => addModels(check.models!)}>{t("prov.addModels")}</button></>}
-                </div>)}
 
-              {!isNew && !shared && USES_KEY[form.kind] && (
-                <div className="prov-key">
-                  <h3>{t("prov.key")}</h3>
-                  <p className="small">{keyLabel(form)}</p>
-                  <div className="grid2">
-                    <label className="field"><span className="field-label">{t("prov.keyValue")}</span>
-                      <input type="password" autoComplete="off" value={keyValue} onChange={(e) => setKeyValue(e.target.value)} />
-                      <span className="field-hint">{t("prov.keyValueHint")}</span>
-                      <button className="small" disabled={busy || !keyValue} onClick={() => saveKey("value")}>{t("prov.keySave")}</button></label>
-                    <label className="field"><span className="field-label">{t("prov.keyEnv")}</span>
-                      <input className="mono" value={keyEnv} placeholder="LITELLM_KEY" onChange={(e) => setKeyEnv(e.target.value.toUpperCase())} />
-                      <span className="field-hint">{t("prov.keyEnvHint")}</span>
-                      <button className="small" disabled={busy || !/^[A-Z_][A-Z0-9_]*$/.test(keyEnv)} onClick={() => saveKey("env")}>{t("prov.keyUseEnv")}</button></label>
-                  </div>
-                  {form.kind === "foundry" && <p className="muted small">{t("prov.foundryNoKey")}</p>}
-                </div>)}
-              {!isNew && !USES_KEY[form.kind] && <p className="muted small">{t("prov.keyCloud")}</p>}
               {isNew && USES_KEY[form.kind] && <p className="muted small">{t("prov.keyAfterSave")}</p>}
             </div>
           ) : (
@@ -243,7 +255,6 @@ export function Providers({ onClose, focus }: { onClose: () => void; focus?: str
               </ul></div>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

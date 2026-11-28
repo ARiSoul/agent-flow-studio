@@ -207,20 +207,26 @@ class NewFlow(BaseModel):
     copy_from: str | None = None
     template: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,39}$")
     params: dict[str, str] = Field(default_factory=dict)
+    # the blank flow's first step, in the editor's language (description, prompt)
+    blank: dict[str, str] = Field(default_factory=dict)
 
 
-def _blank(name: str, title: str) -> dict[str, Any]:
+def _blank(name: str, title: str, texts: dict[str, str] | None = None) -> dict[str, Any]:
+    texts = texts or {}
     return {
         # no inputs and no legacy task: a run only needs its id (add typed inputs when needed)
         # graph: the studio runs the steps (resume, run from a step, retry, pause need it)
         "version": 1, "name": name, "title": title, "execution": "graph",
-        "start": "first",
-        "agents": {"first": {"description": "First step of the flow.",
-                             "prompt": "Describe here what this agent does.",
-                             "tools": []}},
-        "gates": {"end": {"kind": "human", "label": "Human review"}},
-        "edges": [{"from": "first", "to": "end"}],  # graph: no condition = it always goes on
-        "layout": {"first": {"x": 0, "y": 0}, "end": {"x": 0, "y": 160}},
+        # one working step with one output: it can run at once (add steps under it)
+        # (the English texts equal default.blankDescription/blankPrompt in editor/src/i18n/en.ts:
+        # the editor warns about a step that still has one of them)
+        "start": "step_1",
+        "agents": {"step_1": {"description": texts.get("description", "")[:300] or "First step of the flow.",
+                              "prompt": texts.get("prompt", "")[:4000]
+                              or "Describe the task here. Save your answer as the output `result`.",
+                              "tools": [], "outputs": {"result": {"type": "text"}}}},
+        "edges": [],
+        "layout": {"step_1": {"x": 0, "y": 0}},
     }
 
 

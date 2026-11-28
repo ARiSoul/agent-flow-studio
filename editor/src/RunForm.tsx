@@ -112,7 +112,8 @@ export function ValueField({ name, t, value, onChange, error, disabled, saved, e
     const savedFiles = saved ? (Array.isArray(saved) ? saved : [saved]) as { name?: string }[] : [];
     control = (
       <>
-        <input id={id} aria-describedby={hintId} type="file" className={bad} disabled={disabled} multiple={!!t.multiple}
+        <label className={`small file-pick${disabled ? " off" : ""}`} htmlFor={id}>{tr(t.multiple ? "run.chooseFiles" : "run.chooseFile")}</label>
+        <input id={id} aria-describedby={hintId} type="file" className={`file-native ${bad}`} disabled={disabled} multiple={!!t.multiple}
           accept={(t.accept ?? []).join(",") || undefined}
           onChange={(e) => {
             const list = e.target.files;

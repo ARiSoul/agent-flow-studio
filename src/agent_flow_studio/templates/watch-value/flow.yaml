@@ -1,0 +1,45 @@
+# Template: watch a value and say when it changes. {{...}} values are filled in on creation.
+version: 1
+name: watch-value
+title: Watch a value
+description: |
+  Reads a value with {{connector}}.{{action}} and compares it with the last run.
+execution: graph
+start: fetch
+agents:
+  fetch:
+    description: Reads the value (a connector action, no model).
+    action:
+      connector: "{{connector}}"
+      name: "{{action}}"
+      outputs:
+        value: {from: "{{field}}"}
+    outputs:
+      value: {type: text}
+gates:
+  changed:
+    kind: decision
+    label: Did it change?
+  first:
+    kind: stop
+    label: First value
+    message: "First value: {fetch.value}"
+  report:
+    kind: stop
+    label: It changed
+    message: "Changed: {previous.fetch.value} → {fetch.value}"
+  same:
+    kind: stop
+    label: No change
+    message: "No change: {fetch.value}"
+edges:
+  - {from: fetch, to: changed}
+  - {from: changed, to: first, if: "not exists(previous.fetch.value)", label: first run}
+  - {from: changed, to: report, if: "fetch.value != previous.fetch.value", label: changed}
+  - {from: changed, to: same, label: same}
+layout:
+  fetch: {x: 0, y: 0}
+  changed: {x: 40, y: 170}
+  first: {x: -320, y: 320}
+  report: {x: 0, y: 320}
+  same: {x: 320, y: 320}

@@ -1607,3 +1607,84 @@ textarea.bad { border-color: var(--bad); }
 .modal-foot button:disabled { opacity: 1; color: var(--muted); background: var(--panel-2); border-color: var(--border); cursor: not-allowed; }
 .conn-item:focus:not(.on), .conn-item:hover:not(.on) { border-color: var(--border); }
 .conn-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tb-toast { pointer-events: none; }  /* a message never blocks a click on what it covers */
+/* a node's problem: a badge on its card (outside the layout), the message in its tooltip */
+.node-issue { position: absolute; top: -9px; left: -9px; z-index: 3; width: 18px; height: 18px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 10px; font-weight: 700; background: var(--panel); border: 1.5px solid; cursor: help; }
+.node-issue.bad { color: var(--bad); border-color: var(--bad); }
+.node-issue.warn { color: var(--human); border-color: var(--human); }
+.tb-toast { position: fixed; top: auto; bottom: 52px; left: 50%; right: auto; transform: translateX(-50%); }  /* bottom centre: never over the tabs */
+/* the run form: the run id folded, our own file button */
+.rp-id-sec > summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+.rp-id-sec[open] > summary { margin-bottom: 6px; }
+.file-native { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.file-pick { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--panel); cursor: pointer; width: fit-content; }
+.file-pick:hover { border-color: var(--accent); }
+.file-pick.off { opacity: .55; cursor: not-allowed; }
+.file-native:focus-visible + .file-pick, .file-pick:focus-within { outline: 2px solid var(--accent); }
+:has(> .file-native:focus-visible) > .file-pick { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* properties panels: section headers, folded sections, the icon picker beside the name */
+h3.insp-section { margin: 16px 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.insp-sec { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 6px; }
+.insp-sec > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; padding: 4px 0;
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.insp-sec-meta { text-transform: none; letter-spacing: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-sec[open] > summary { color: var(--text); }
+.insp-head { display: flex; align-items: flex-start; gap: 8px; }
+.insp-head > .field { flex: 1; min-width: 0; }
+.icon-pop { position: relative; margin-top: 18px; flex: none; }
+.icon-pop > summary { list-style: none; width: 32px; height: 32px; display: grid; place-items: center; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--accent); }
+.icon-pop > summary::-webkit-details-marker { display: none; }
+.icon-pop[open] > summary { border-color: var(--accent); }
+.icon-pop-body { position: absolute; z-index: 10; top: 36px; left: 0; width: 260px; padding: 8px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 6px; }
+.icon-emoji-shown { font-size: 16px; }
+.lib-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.auto-outputs { display: block; margin-top: 4px; }
+/* "Get started" on the canvas of a new flow */
+.build-guide { position: absolute; top: 8px; right: 8px; z-index: 6; width: 260px; padding: 10px 12px; font-size: 12px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
+.build-guide-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.build-guide ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.build-guide-step { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; height: auto; padding: 4px 6px;
+  background: none; border: 1px solid transparent; border-radius: 6px; color: var(--text); }
+.build-guide-step:hover { background: var(--panel-2); }
+.build-guide li.next .build-guide-step { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.build-guide li.done .build-guide-step { color: var(--muted); }
+.build-guide-mark { width: 14px; text-align: center; flex: none; }
+.build-guide li.done .build-guide-mark { color: var(--ok); font-weight: 700; }
+.build-guide-step .tag { margin-left: auto; }
+.build-guide-foot { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
+/* the New flow window: how to start, as cards */
+.modal-box.new-flow { width: min(760px, 100%); }
+.new-flow-body { padding: 12px 16px 16px; overflow: auto; }
+.start-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 14px; }
+.start-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; height: auto;
+  padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.start-card b { font-size: 13px; }
+.start-card span { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.start-card:hover { border-color: var(--accent); }
+.start-card.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.refs-label { margin-right: 4px; align-self: center; }
+/* the run inputs card on the canvas */
+.node.flow-inputs { width: 220px; padding: 8px 0 6px; border-style: dashed; background: var(--panel-2); }
+.node.flow-inputs .node-head { padding: 0 10px 4px; }
+.node.flow-inputs .node-kind { color: var(--muted); font-weight: 700; letter-spacing: .04em; }
+.node.flow-inputs .ports-col.out .port { justify-content: flex-end; }
+.suggest.suggest-first { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.start-card-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+html, body { overflow: hidden; }  /* the app fills the window: only its panels scroll */
+.build-guide-names { font-size: 11px; color: var(--muted); font-weight: 400; }
+.build-guide li.optional .build-guide-mark { color: var(--muted); }
+.build-guide li.optional .build-guide-step { font-style: normal; color: var(--muted); }
+.insp-summary { margin: 6px 0 0; color: var(--muted); }
+.new-flow-note { margin: -4px 0 12px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 6px 6px 0; }
+.schedule-cmd { display: block; margin-top: 4px; padding: 4px 8px; background: var(--panel-2); border-radius: 4px; font-size: 11px; overflow-x: auto; white-space: nowrap; }
+.react-flow__node-inputs { pointer-events: all !important; }  /* its dots are dragged to inputs; a click selects nothing */
+details.schedule > summary { cursor: pointer; }
+details.schedule > summary { list-style: none; color: var(--accent); font-weight: 600; }
+details.schedule > summary::-webkit-details-marker { display: none; }
+details.schedule > summary::before { content: "▸ "; }
+details.schedule[open] > summary::before { content: "▾ "; }

@@ -1,6 +1,14 @@
 import { EnvKindContext } from "./envKind";
+import { en } from "./i18n/en";
+import { es } from "./i18n/es";
+import { pt } from "./i18n/pt";
+
+/** The placeholder prompts of new steps, in every language (a flow made in one language may be
+ * opened in another); the server's blank flow (api/common.py `_blank`) uses the English ones. */
+const PLACEHOLDER_PROMPTS = [en, pt, es].flatMap((m) => [m["default.agentPrompt"], m["default.blankPrompt"]]);
+import { BuildGuide, guideHidden, setGuideHidden } from "./BuildGuide";
 import { localizeServer } from "./i18n/server";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { clampSize, DEFAULT_SIZES, loadSizes, saveSizes, Splitter, type PanelSizes } from "./Splitter";
 import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type Edge, type EdgeChange, type IsValidConnection, type Node, type NodeChange } from "@xyflow/react";
 import { api } from "./api";
@@ -20,9 +28,9 @@ import { Prefs } from "./appParts/Prefs";
 import { Palette } from "./appParts/Palette";
 import { useI18n } from "./i18n";
 import { useTheme } from "./theme";
-import { clone, ensureLayout, NODE_STYLES, nodeNames, nodeSize, type NodeStyle, newAgent, newGate, removeNode, setSavedSize, tidy, uniqueKey, uniqueName } from "./model";
-import { nodeTypes } from "./nodes";
-import type { Catalog, Doc, FlowSummary, FlowTemplate, LibraryAgent, Selection, Validation } from "./types";
+import { clone, ensureLayout, inputsBox, NODE_STYLES, nodeNames, nodeSize, type NodeStyle, newAgent, newGate, removeNode, setSavedSize, tidy, uniqueKey, uniqueName } from "./model";
+import { INPUTS_NODE, nodeTypes } from "./nodes";
+import type { Catalog, Doc, FlowRaw, FlowSummary, FlowTemplate, LibraryAgent, Selection, Validation } from "./types";
 import { useCanvasGraph } from "./appParts/graph";
 import { useNodeActions } from "./appParts/nodeActions";
 import { useLibraryActions } from "./appParts/libraryActions";
@@ -112,14 +120,15 @@ function Editor() {
   const closeMenu = useCallback(() => setMenu(null), []);
   const clip = useRef<Clip | null>(null);
   const kbMenu = useRef(0);
-  const runFlowRef = useRef<() => void>(() => undefined);  // time of the last keyboard-opened menu (ignore the browser's own event)
+  const runFlowRef = useRef<() => void>(() => undefined);
+  const [guideOff, setGuideOff] = useState(0);  // bumps when the guide is hidden or shown again  // time of the last keyboard-opened menu (ignore the browser's own event)
 
   const dirty = doc !== null && JSON.stringify(doc) !== saved;
   useEffect(() => {
     document.title = `${dirty ? "• " : ""}${current ? `${current} — ` : ""}Agent Flow Studio`;
   }, [dirty, current]);
   const flash = useCallback((text: string, bad = false) => {
-    setMsg({ text, bad }); setTimeout(() => setMsg(null), bad ? 8000 : 6000);
+    setMsg({ text, bad }); setTimeout(() => setMsg(null), bad ? 8000 : 4000);
   }, []);
   const wsActs = useWorkspaceActions(catalog?.workspace, flash);
   /** Another environment: the variables and approvals change, the flows stay. */
@@ -188,6 +197,8 @@ function Editor() {
         // all of it at a readable zoom (0.8–1); a flow too big for that shows its start at the top
         const el = document.querySelector(".canvas"), names = nodeNames(d.spec);
         const boxes = names.map((n) => { const p = d.spec.layout?.[n] ?? { x: 0, y: 0 }; const z = nodeSize(d.spec, n, nodeStyle); return { x: p.x, y: p.y, w: z.w, h: z.h }; });
+        const ib = inputsBox(d.spec);  // the run inputs card above the start counts too
+        if (ib) boxes.push(ib);
         if (!el || !boxes.length) { rf.fitView(FIT); return; }
         const x0 = Math.min(...boxes.map((b) => b.x)), x1 = Math.max(...boxes.map((b) => b.x + b.w));
         const y0 = Math.min(...boxes.map((b) => b.y)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
@@ -198,7 +209,7 @@ function Editor() {
         const zoom = fitW < FIT.minZoom && fitW >= WIDE_MIN ? fitW : Math.max(FIT.minZoom, Math.min(FIT.maxZoom, fitW, fitH));
         const start = d.spec.layout?.[d.spec.start];
         const x = W / 2 - ((x0 + x1) / 2) * zoom;  // centred across (it fits at 0.8 unless it is very wide)
-        const y = fitH >= zoom || !start ? 56 + (H - 56) / 2 - ((y0 + y1) / 2) * zoom : 56 - start.y * zoom;
+        const y = fitH >= zoom || !start ? 56 + (H - 56) / 2 - ((y0 + y1) / 2) * zoom : 56 - (ib ? ib.y : start.y) * zoom;
         rf.setViewport({ x, y, zoom });
       }, 50);
     }).catch((e) => flash(String(e), true));
@@ -234,14 +245,14 @@ function Editor() {
     setSel(null);
   }, [doc, update, t]);
 
-  const save = useCallback(async () => {
-    if (!doc || !current) return;
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!doc || !current) return false;
     try {
       let r = await api.save(current, tidy(doc));
       if (r.private_terms?.length) {
         // a public flow (git publishes it) never names private words: keep it on this machine instead?
         if (!(await dialog.confirm({ title: t("loc.privateTitle"), ok: t("loc.privateOk"),
-          message: t("loc.privateMessage", { terms: r.private_terms.join(", ") }) }))) return;
+          message: t("loc.privateMessage", { terms: r.private_terms.join(", ") }) }))) return false;
         await api.moveFlow(current, "local");
         await refreshFlows();
         r = await api.save(current, tidy(doc));
@@ -254,7 +265,7 @@ function Editor() {
         if (await dialog.confirm({ title: tn("app.saveWithProblemsTitle", r.errors.length),
           message: `${t("app.saveWithProblems")}\n\n${first}${more}`, ok: t("app.saveAnyway") })) {
           r = await api.save(current, tidy(doc), true);
-        } else { setVal(r); return; }
+        } else { setVal(r); return false; }
       }
       setVal(r);
       if (r.saved) {
@@ -262,9 +273,18 @@ function Editor() {
         flash(r.with_problems ? t("app.savedWithProblems", { name: current }) : t("app.savedTo", { name: current }),
           !!r.with_problems);
         refreshFlows();
+        return !r.with_problems;  // saved with problems: a run would fail, so the caller stops
       } else { setTab("problems"); togglePanel("bottom", true); flash(r.blocked_by_secret ? t("app.notSavedSecret") : t("app.notSaved"), true); }
     } catch (e) { flash(String(e), true); }
+    return false;
   }, [doc, current, refreshFlows, t]);
+
+  // other parts open the Connectors window with an event (the New flow window, say)
+  useEffect(() => {
+    const open = () => setShowConns(true);
+    window.addEventListener("afs:open-connectors", open);
+    return () => window.removeEventListener("afs:open-connectors", open);
+  }, []);
 
   // ---- shortcuts
   useEffect(() => {
@@ -299,7 +319,16 @@ function Editor() {
   });
 
   // what the parts in appParts/ use (see EditorCtx); later actions join it as they are made
-  const ctx = { catalog, clip, copyAgent, current, dialog, dims, dirty, doc, flash, flows, kbMenu, library, nodeStyle, refreshFlows, remove, rf, sel, setCurrent, setDoc, setLibrary, setMenu, setRight, setRunReq, setSel, setView, showData, t, templates, trace, update, val };
+  // the server's check plus one of the editor's own: a step still holding the placeholder prompt
+  const shownVal = useMemo<Validation | null>(() => {
+    if (!val || !doc) return val;
+    const placeholders = PLACEHOLDER_PROMPTS;
+    const extra = Object.entries(doc.spec.agents).filter(([, a]) => !a.action && !a.subflow && !a.prompt_file
+      && (!a.prompt?.trim() || placeholders.includes(a.prompt.trim())))
+      .map(([n]) => ({ loc: `agents.${n}.prompt`, msg: t("warn.placeholderPrompt", { agent: n }), nodes: [n] }));
+    return extra.length ? { ...val, warnings: [...(val.warnings ?? []), ...extra] } : val;
+  }, [val, doc, t]);
+  const ctx = { catalog, clip, copyAgent, current, dialog, dims, dirty, doc, flash, flows, kbMenu, library, nodeStyle, refreshFlows, remove, rf, sel, setCurrent, setDoc, setLibrary, setMenu, setRight, setRunReq, setSel, setView, showData, t, templates, trace, update, val: shownVal };
   const { nodes, edges } = useCanvasGraph(ctx);
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const moves = changes.filter((c) => c.type === "position" && c.position);
@@ -363,7 +392,8 @@ function Editor() {
   const onConnect = useCallback((c: Connection) => {
     if (!doc || !c.source || !c.target || c.source === c.target) return;
     if (c.sourceHandle?.startsWith("out:")) {
-      const out = c.sourceHandle.slice(4), target = c.target, ref = `${c.source}.${out}`;
+      const out = c.sourceHandle.slice(4), target = c.target;
+      const ref = c.source === INPUTS_NODE ? `input.${out}` : `${c.source}.${out}`;  // the run inputs card
       if (!(target in doc.spec.agents)) return flash(t("app.dataToGate"), true);
       const ins = doc.spec.agents[target].inputs ?? {};
       const th = c.targetHandle?.startsWith("in:") && c.targetHandle !== "in:+" ? c.targetHandle.slice(3) : null;
@@ -384,10 +414,37 @@ function Editor() {
   }, [doc, update, t, showData]);
 
   // ---- palette
+  /** Where a node added with a click goes: under the selected node (else under the lowest one),
+   * moved down until it covers no other node; the view follows it. `anchor`: the node above. */
+  const freeSpot = (spec: FlowRaw, after: string | null): { x: number; y: number; anchor?: string } => {
+    const names = nodeNames(spec).filter((n) => spec.layout?.[n]);
+    const box = (n: string) => ({ ...spec.layout![n], ...nodeSize(spec, n, nodeStyle) });
+    const ib = inputsBox(spec);
+    if (!names.length) return rf.screenToFlowPosition({ x: window.innerWidth / 2 - 120, y: window.innerHeight / 2 - 50 });
+    const anchor = after && spec.layout?.[after] ? after
+      : names.reduce((a, b) => (box(b).y + box(b).h > box(a).y + box(a).h ? b : a));
+    const a = box(anchor);
+    const w = nodeSize({ ...spec, agents: { ...spec.agents, "@new": { description: "", prompt: "" } } }, "@new", nodeStyle).w;
+    const p = { x: Math.round(a.x + (a.w - w) / 2), y: Math.round(a.y + a.h + 60) };
+    const hits = () => [...names.map(box), ...(ib ? [ib] : [])].some((b) => {
+      return p.x < b.x + b.w + 20 && b.x < p.x + w + 20 && p.y < b.y + b.h + 20 && b.y < p.y + 160;
+    });
+    for (let i = 0; i < 50 && hits(); i++) p.y += 80;
+    setTimeout(() => rf.setCenter(p.x + w / 2, p.y + 60, { zoom: rf.getZoom(), duration: 250 }), 30);
+    return { ...p, anchor };
+  };
   const addNode = (kind: PaletteKind, at?: { x: number; y: number }) => {
     if (!doc) return;
     const id = uniqueName(doc.spec, PALETTE.find((p) => p.kind === kind)!.base);
-    const p = at ?? rf.screenToFlowPosition({ x: window.innerWidth / 2 - 120, y: window.innerHeight / 2 - 50 });
+    const p = at ?? freeSpot(doc.spec, sel?.kind === "node" ? sel.id : null);
+    // a click adds the node after the step above it: linked, so it never starts unreachable
+    const anchor = at ? undefined : (p as { anchor?: string }).anchor;
+    const human = anchor && doc.spec.gates?.[anchor]?.kind === "human";
+    const from = anchor && (doc.spec.agents[anchor] || human) ? anchor : null;
+    // the anchor's plain links (no condition): the new step takes them over (it goes in between)
+    const step = kind === "agent" || kind === "action" || kind === "subflow";
+    const plainNext = from && !human && step ? (doc.spec.edges ?? []).filter((e) => e.from === from && !e.if?.trim() && !e.when?.trim()) : [];
+    const graph = doc.spec.execution === "graph";
     update((d) => {
       if (kind === "agent") d.spec.agents[id] = newAgent(t("default.agentDescription"), t("default.agentPrompt"));
       // an action node: a connector action run by the studio (no prompt, no model)
@@ -401,6 +458,11 @@ function Editor() {
       }
       else d.spec.gates = { ...d.spec.gates, [id]: newGate(kind, t(`node.${kind}`)) };
       d.spec.layout = { ...d.spec.layout, [id]: { x: Math.round(p.x), y: Math.round(p.y) } };
+      if (from) {
+        const moved = new Set(plainNext.map((e) => e.to));
+        d.spec.edges = [...(d.spec.edges ?? []).map((e) => (e.from === from && moved.has(e.to) && !e.if?.trim() && !e.when?.trim() ? { ...e, from: id } : e)),
+          human && graph ? { from, to: id, if: `${from}.decision == "approve"`, label: t("node.approved") } : { from, to: id }];
+      }
     });
     setSel({ kind: "node", id });
   };
@@ -416,11 +478,11 @@ function Editor() {
   const { showProps, requestRun, copyNode, pasteNode, duplicateNode, modelGrid, renameDialog, addPort } = useNodeActions(ctx);
   const { insertLibrary, updateFromLibrary, detachFromLibrary, saveToLibrary, libState } = useLibraryActions({ ...ctx, showProps });
   const { menuAt, nodeMenu, edgeMenu, paneMenu, arrange, fromKeyboard, onCanvasKey } = useCanvasMenus({ ...ctx, addNode, addPort, copyNode, detachFromLibrary, duplicateNode, libState, modelGrid, pasteNode, renameDialog, requestRun, saveToLibrary, showProps, updateFromLibrary });
-  const { confirmDiscard, switchFlow, createFlow, deleteFlow, moveFlow } = useFlowFiles(ctx);
+  const { confirmDiscard, switchFlow, createFlow, deleteFlow, moveFlow, newFlowWindow, assistGoal, clearGoal } = useFlowFiles(ctx);
   if (!catalog) return <div className="loading">{t("app.loading")}</div>;
   const currentFlow = flows.find((f) => f.name === current);
-  const errors = val?.errors ?? [];
-  const warnings = val?.warnings ?? [];
+  const errors = shownVal?.errors ?? [];
+  const warnings = shownVal?.warnings ?? [];
   // windows over the page: in the flow editor and in the Board alike
   const windows = <>
     {showLibrary && <LibraryManager library={library} locations={catalog.locations ?? ["local"]}
@@ -456,6 +518,7 @@ function Editor() {
   const flowMenu = (x: number, y: number) => setMenu({ x, y, title: current ?? "", items: [
     ...(currentFlow ? [{ label: t("loc.menuItem", { place: currentFlow.public ? t("loc.public") : locLabel(t, currentFlow.location ?? "local") }), onSelect: moveFlow },
       { kind: "sep" as const }] : []),
+    ...(current && guideHidden(current) ? [{ label: t("guide.showAgain"), onSelect: () => { setGuideHidden(current, false); setGuideOff((n) => n + 1); } }] : []),
     { label: t("app.duplicate"), onSelect: () => current && createFlow(current) },
     { label: t("copy.button"), title: t("copy.flowTitle"), onSelect: () => copyFlow("copy") },
     { label: t("copy.moveButton"), title: t("copy.moveFlowTitle"), onSelect: () => copyFlow("move") },
@@ -559,6 +622,7 @@ function Editor() {
           setCurrent(name); setView("flow"); setTab("problems"); togglePanel("bottom", true);
         }} />
       {windows}
+      {newFlowWindow}
     </div>
     </EnvKindContext.Provider>
   );
@@ -582,7 +646,7 @@ function Editor() {
             isValidConnection={isValidConnection}
             onNodeContextMenu={(e, n) => {
               e.preventDefault();
-              if (fromKeyboard() || n.id === CONTEXT_NODE) return;
+              if (fromKeyboard() || n.id === CONTEXT_NODE || n.id === INPUTS_NODE) return;
               const p = menuAt(e, e.currentTarget as Element); nodeMenu(n.id, p.x, p.y);
             }}
             onEdgeContextMenu={(e, ed) => {
@@ -604,6 +668,28 @@ function Editor() {
             <MiniMap pannable zoomable style={{ width: 160, height: 110 }} />
           </ReactFlow>
         )}
+        {doc && current && !guideHidden(current) && guideOff >= 0 && (
+          <BuildGuide flow={current} doc={doc} val={val} dirty={dirty} runKey={`${runState}:${guideOff}`}
+            onSelect={(n) => { setSel({ kind: "node", id: n }); setRight("props"); }}
+            onField={(n, field) => {  // the node's properties, at the field the step is about
+              setSel({ kind: "node", id: n }); setRight("props"); togglePanel("insp", true);
+              setTimeout(() => {
+                const body = document.querySelector<HTMLElement>("aside.right .right-body:not([hidden])");
+                const at = field === "action" ? body?.querySelector<HTMLElement>("select")
+                  : body?.querySelector<HTMLElement>(`[data-guide="${field}"]`);
+                at?.scrollIntoView({ block: "nearest" });
+                document.scrollingElement?.scrollTo(0, 0);  // only the panel scrolls, never the page
+                (at?.matches("select") ? at : at?.querySelector<HTMLElement>("textarea")
+                  ?? at?.querySelector<HTMLElement>("input, select, button"))?.focus();
+              }, 80);
+            }}
+            onSave={() => { save(); }} onRun={() => runFlowRef.current()}
+            onPassData={(agent, ref) => {  // an input of the next step, from the step before it
+              const out = ref.slice(ref.indexOf(".") + 1);
+              update((d) => { const a = d.spec.agents[agent]; a.inputs = { ...a.inputs, [out]: { from: ref } }; });
+              setSel({ kind: "node", id: agent }); setRight("props");
+            }}
+            onHide={() => { setGuideHidden(current, true); setGuideOff((n) => n + 1); }} />)}
         {doc && <div className="canvas-tools" role="toolbar" aria-label={t("app.canvasTools")}>
           <button onClick={arrange}>{t("app.arrange")}</button>
           <button className={showData ? "on" : ""} aria-pressed={showData} onClick={toggleData}
@@ -635,6 +721,7 @@ function Editor() {
         </div>}
         {doc && current && <div className="right-body" hidden={right !== "chat"}>
           <Chat key={current} flow={current} lang={lang} doc={doc} onBusy={setAssistBusy}
+            first={assistGoal?.flow === current ? assistGoal : null} onFirstSent={clearGoal}
             onLibrary={() => api.library().then(setLibrary).catch((e) => flash(String(e), true))} apply={(d) => {
             const n = ensureLayout(d, nodeStyle);
             update((x) => { x.spec = n.spec; x.prompts = n.prompts; });
@@ -643,11 +730,14 @@ function Editor() {
         {doc && current && <div className="right-body" hidden={right !== "run"}>
           <RunPanel key={current} flow={current} doc={doc} dirty={dirty} mock={catalog.mock} onTrace={setTrace} request={runReq}
             focus={sel?.kind === "node" ? sel.id : null} onFocusNode={(id) => setSel({ kind: "node", id })} onAttention={setRunNeeds}
-            onRunState={setRunState}
+            onRunState={setRunState} onSave={save} problems={errors.length}
+            onProblems={() => { setTab("problems"); togglePanel("bottom", true); }}
             onRetrySetting={() => {  // the retry card's link: Properties of the flow, at its Retry field
               setSel(null); setRight("props");
               setTimeout(() => {
                 const el = document.getElementById("flow-retry");
+                const fold = el?.closest("details");  // its folded section opens first
+                if (fold && !fold.open) fold.open = true;
                 el?.scrollIntoView({ block: "center" });
                 el?.querySelector<HTMLElement>("input")?.focus();
               }, 60);
@@ -666,7 +756,7 @@ function Editor() {
             {errors.length > 0 && <span className="cnt bad" aria-label={tn("app.problems", errors.length)}>✕ {errors.length}</span>}
             {warnings.length > 0 && <span className="cnt warn" aria-label={tn("app.warnings", warnings.length)}>⚠ {warnings.length}</span>}</button>
           {doc?.spec.execution !== "graph" && <button className={tab === "flow" && !hidden.bottom ? "on" : ""} onClick={() => { setTab("flow"); togglePanel("bottom", true); }}>{t("bottom.flow")}</button>}
-          {val?.allowed_tools && <span className="muted small" title={t("bottom.allowedToolsTitle")}>{t("bottom.allowedTools", { n: val.allowed_tools.length })}</span>}
+          {val?.allowed_tools && <span className="muted small" title={t("bottom.allowedToolsTitle")}>{tn("bottom.allowedTools", val.allowed_tools.length)}</span>}
           <span className="grow" />
           <button className="icon-btn bottom-toggle" aria-expanded={!hidden.bottom} aria-keyshortcuts="Control+J"
             aria-label={hidden.bottom ? t("bottom.open") : t("bottom.close")} title={`${hidden.bottom ? t("bottom.open") : t("bottom.close")} (Ctrl+J)`}
@@ -698,6 +788,7 @@ function Editor() {
         <Splitter edge="top" size={sizes.bottom ?? DEFAULT_SIZES.bottom} onSize={resize("bottom")} label={t("app.resizePanel")} />
       </div>
       {windows}
+      {newFlowWindow}
 
     </div>
     </EnvKindContext.Provider>

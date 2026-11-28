@@ -7,7 +7,7 @@ import { AgentInputsEditor, IOListEditor } from "../IOEditors";
 import { artifactOwners, renameNode, SLUG, nodeNames } from "../model";
 import { useI18n } from "../i18n";
 import type { AgentRaw, ArtifactRaw, Catalog, Doc, FlowRaw } from "../types";
-import { AUTONOMY, ModelNote, PromptEditor, type Props, csv } from "./shared";
+import { AUTONOMY, ModelNote, PromptEditor, Sec, type Props, csv } from "./shared";
 
 function ToolPicker({ agent, spec, catalog, set }: {
   agent: AgentRaw; spec: FlowRaw; catalog: Catalog; set: (tools: string[]) => void;
@@ -83,7 +83,7 @@ function WritesEditor({ writes, catalog, set }: { writes: ArtifactRaw[]; catalog
 }
 
 export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus, library, val, flows, openProviders }: { id: string; focus?: string } & Omit<Props, "sel" | "remove">) {
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   const spec = doc.spec;
   const a = spec.agents[id];
   const setA = (fn: (a: AgentRaw) => void) => update((d) => fn(d.spec.agents[id]));
@@ -100,175 +100,203 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
     if (direct(n)) parts.push(t(access === "write" ? "insp.connGivesWrite" : "insp.connGivesGet"));
     return parts.length ? parts.join(" · ") : t("insp.connGivesNothing");
   };
+  const plain = !a.action && !a.subflow;  // a model agent (not an action or subflow node)
+  // the model it runs on, in the words of its card ("default"), and where it comes from
+  const modelText = a.model && a.model !== "inherit" ? a.model
+    : `${doc.spec.model || catalog.default_model || t("insp.modelDefaultShort")} (${t("insp.modelFromFlow")})`;
+  /** The summary line's links: open (if folded) and show a part of the panel. */
+  const openSec = (e: { currentTarget: HTMLElement }, name: string) => {
+    const body = e.currentTarget.closest(".right-body");
+    const at = body?.querySelector<HTMLElement>(`[data-sec="${name}"]`);
+    const fold = at?.closest("details") ?? (at instanceof HTMLDetailsElement ? at : null);
+    if (fold && !fold.open) fold.open = true;
+    at?.scrollIntoView({ block: "nearest" });
+    document.scrollingElement?.scrollTo(0, 0);
+  };
+  const connList = (write: boolean) => {
+    const pool = write ? Object.entries(catalog.connections).filter(([, i]) => i.access === "write").map(([n]) => n)
+      : Object.keys(catalog.connections);
+    const mine = (write ? a.write_connections : a.connections) ?? [];
+    return (
+      <div className="tools">
+        {pool.length === 0 && <span className="muted small">{t(write ? "insp.noWriteConnectors" : "insp.noConnectors")}</span>}
+        {[...new Set([...pool, ...mine])].map((c) => {
+          const info = catalog.connections[c];
+          const okHere = write ? info?.access === "write" : !!info;
+          return (
+            <label key={c} className={`check${okHere ? "" : " bad"}`}>
+              <input type="checkbox" checked={mine.includes(c)} onChange={(e) => setA((x) => {
+                const s = new Set((write ? x.write_connections : x.connections) ?? []);
+                if (e.target.checked) s.add(c); else s.delete(c);
+                if (write) { if (s.size) x.write_connections = [...s]; else delete x.write_connections; }
+                else if (s.size) x.connections = [...s]; else delete x.connections;
+                // the direct-request tool only for connectors used with direct requests (not websites
+                // or "only these actions": those come with run_action)
+                const tool = write ? "connections.http_write" : "connections.http_get";
+                const tools = new Set(x.tools ?? []);
+                if ([...s].some((n) => direct(n))) tools.add(tool); else tools.delete(tool);
+                x.tools = [...(x.tools ?? []).filter((t) => tools.has(t)), ...[...tools].filter((t) => !(x.tools ?? []).includes(t))];
+              })} />
+              <span>{c}</span>
+              {info && <span className={`tag${info.access === "write" ? " warn" : ""}`}>{t(info.access === "write" ? "conn.tagWrite" : "conn.tagRead")}</span>}
+              <span className="muted small">{info ? `${info.type} · ${info.environment}` : t(write ? "insp.notConfigured" : "insp.notConfiguredHere")}</span>
+              {info && mine.includes(c) && <span className="conn-gives muted small">{gives(c, write ? "write" : "read")}</span>}
+            </label>);
+        })}
+      </div>);
+  };
   return (
     <>
+      <div className="insp-head">
+        {/* the icon: a button with a small picker (the grid no longer fills the panel) */}
+        <details className="icon-pop">
+          <summary aria-label={t("insp.icon")} title={t("insp.icon")}>
+            {a.icon && !ICON_IDS.includes(a.icon) ? <span className="icon-emoji-shown">{a.icon}</span> : <Icon id={a.icon || "robot"} size={18} />}
+          </summary>
+          <div className="icon-pop-body">
+            <div className="icon-grid" role="radiogroup" aria-label={t("insp.icon")}>
+              {ICON_IDS.map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={(a.icon || "robot") === k} title={k}
+                  className={`icon-pick${(a.icon || "robot") === k ? " on" : ""}`}
+                  onClick={(e) => { setA((x) => { x.icon = k === "robot" ? undefined : k; }); (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; }}>
+                  <Icon id={k} size={18} />
+                </button>))}
+            </div>
+            <input className="icon-emoji" maxLength={8} placeholder={t("insp.iconEmoji")} aria-label={t("insp.iconEmoji")}
+              value={a.icon && !ICON_IDS.includes(a.icon) ? a.icon : ""}
+              onChange={(e) => setA((x) => { x.icon = e.target.value.trim() || undefined; })} />
+          </div>
+        </details>
+        <Field label={t("insp.name")} hint={t("insp.nameHint")}>
+          <CommitInput value={id} pattern={SLUG} onCommit={(v) => {
+            if (nodeNames(spec).includes(v)) return t("insp.nameTaken");
+            update((d) => renameNode(d.spec, id, v));
+            select({ kind: "node", id: v });
+            return null;
+          }} />
+        </Field>
+      </div>
       {testAgent && (
         <div className="row test-row">
-          <button className="small" onClick={() => testAgent(id)} title={t("insp.testAgentTitle")}>{t("insp.testAgent")}</button>
-          <button className="small" onClick={() => testAgent(`until:${id}`)} title={t("insp.runUntilTitle")}>{t("insp.runUntil")}</button>
+          <button className="small btn-run" onClick={() => testAgent(id)} title={t("insp.testAgentTitle")}>{t("insp.testAgent")}</button>
+          <button className="small btn-run" onClick={() => testAgent(`until:${id}`)} title={t("insp.runUntilTitle")}>{t("insp.runUntil")}</button>
         </div>)}
       {library && (
-        <div className="lib-box">
+        <div className="lib-line small">
           {a.origin
             ? <span>{t("lib.from", { lib: val?.origins?.[id]?.title ?? a.origin.agent })} · <b>{library.state(id)}</b></span>
             : <span className="muted">{t("lib.notFrom")}</span>}
-          <div className="row">
-            {a.origin && <button className="small" disabled={!library.has(a.origin.agent)}
-              onClick={() => library.update(id)}>{t("lib.update")}</button>}
-            {a.origin && <button className="small" onClick={() => library.detach(id)}>{t("lib.detach")}</button>}
-            <button className="small" onClick={() => library.save(id)}>{t("lib.save")}</button>
-          </div>
+          {a.origin && <button className="link small" disabled={!library.has(a.origin.agent)} onClick={() => library.update(id)}>{t("lib.update")}</button>}
+          {a.origin && <button className="link small" onClick={() => library.detach(id)}>{t("lib.detach")}</button>}
+          <button className="link small" onClick={() => library.save(id)}>{t("lib.save")}</button>
         </div>)}
-      <Field label={t("insp.name")} hint={t("insp.nameHint")}>
-        <CommitInput value={id} pattern={SLUG} onCommit={(v) => {
-          if (nodeNames(spec).includes(v)) return t("insp.nameTaken");
-          update((d) => renameNode(d.spec, id, v));
-          select({ kind: "node", id: v });
-          return null;
-        }} />
-      </Field>
-      <label className="check">
-        <input type="checkbox" checked={spec.start === id} disabled={spec.start === id}
-          onChange={() => update((d) => { d.spec.start = id; })} />
-        {t("insp.isStart")}
-      </label>
-      {/* a div, not Field's <label>: a click on the text must not press the first icon */}
-      <div className="field">
-        <span className="field-label">{t("insp.icon")}</span>
-        <div className="icon-grid" role="radiogroup" aria-label={t("insp.icon")}>
-          {ICON_IDS.map((k) => (
-            <button key={k} type="button" role="radio" aria-checked={(a.icon || "robot") === k} title={k}
-              className={`icon-pick${(a.icon || "robot") === k ? " on" : ""}`}
-              onClick={() => setA((x) => { x.icon = k === "robot" ? undefined : k; })}>
-              <Icon id={k} size={18} />
-            </button>))}
-          <input className="icon-emoji" maxLength={8} placeholder={t("insp.iconEmoji")} aria-label={t("insp.iconEmoji")}
-            value={a.icon && !ICON_IDS.includes(a.icon) ? a.icon : ""}
-            onChange={(e) => setA((x) => { x.icon = e.target.value.trim() || undefined; })} />
-        </div>
-        <span className="field-hint">{t("insp.iconHint")}</span>
-      </div>
+
+      {plain && (
+        <p className="insp-summary small">
+          <button className="link small" onClick={(e) => openSec(e, "model")}>{t("insp.sumModel", { model: modelText })}</button>
+          {" · "}<button className="link small" onClick={(e) => openSec(e, "connectors")}>{tn("insp.sumTools", (a.tools ?? []).length)}</button>
+          {" · "}<button className="link small" onClick={(e) => openSec(e, "connectors")}>{tn("insp.sumConnectors", (a.connections ?? []).length + (a.write_connections ?? []).length)}</button>
+        </p>)}
+      <h3 className="insp-section">{t("insp.secWhat")}</h3>
       <Field label={t("insp.description")} hint={t(doc.spec.execution === "graph" ? "insp.descriptionHintGraph" : "insp.descriptionHint")}>
-        <textarea rows={3} value={a.description} onChange={(e) => setA((x) => { x.description = e.target.value; })} />
+        <textarea rows={2} value={a.description} onChange={(e) => setA((x) => { x.description = e.target.value; })} />
       </Field>
       {a.action
         ? <ActionNodeEditor a={a} catalog={catalog} setA={setA} />
         : a.subflow
         ? <SubflowEditor id={id} a={a} flows={(flows ?? []).filter((f) => f !== doc.spec.name)} setA={setA} />
-        : <Field label={t("insp.prompt")}>
+        : <div data-guide="prompt"><Field label={t("insp.prompt")}>
           <PromptEditor owner={a} defaultPath={`prompts/${id}.md`} doc={doc} update={update}
             pick={(d) => d.spec.agents[id]} catalog={catalog} />
-        </Field>}
-      <h3>{t("io.inputs")}</h3>
+          {Object.keys(a.outputs ?? {}).length > 0 && (
+            <span className="field-hint auto-outputs">{t("agent.autoOutputs", { outputs: Object.entries(a.outputs ?? {})
+              .map(([n, o]) => `${n} (${o.type ?? "text"})`).join(", ") })}</span>)}
+        </Field></div>}
+
+      <h3 className="insp-section">{t("insp.secData")}</h3>
+      <span className="field-label">{t("io.inputs")}</span>
       <p className="muted small">{t("io.agentInputsHint")}</p>
       <AgentInputsEditor id={id} doc={doc} update={update} focus={focus} />
-      <h3>{t("io.outputs")}</h3>
-      <p className="muted small">{t("io.agentOutputsHint")}</p>
-      <IOListEditor root={id} doc={doc} catalog={catalog} update={update} />
-      {spec.execution === "graph" && (
-        <div className="grid2">
-          <Field label={t("io.join")} hint={t("io.joinHint")}>
-            <select value={a.join ?? "all"} onChange={(e) => setA((x) => { x.join = e.target.value as "all" | "any"; })}>
-              <option value="all">{t("io.joinAll")}</option>
-              <option value="any">{t("io.joinAny")}</option>
+      <div data-guide="outputs">
+        <span className="field-label">{t("io.outputs")}</span>
+        <p className="muted small">{t("io.agentOutputsHint")}</p>
+        <IOListEditor root={id} doc={doc} catalog={catalog} update={update} />
+      </div>
+
+      {plain && <>
+        <h3 className="insp-section" data-sec="connectors">{t("insp.secConnectors")}</h3>
+        <Field label={t("insp.connectors")} hint={t("insp.connectorsHint")}>{connList(false)}</Field>
+        <Field label={t("insp.writeConnectors")} hint={t("insp.writeConnectorsHint")}>{connList(true)}</Field>
+        <Field label={t("insp.tools")} hint={t("insp.toolsHint")}>
+          <ToolPicker agent={a} spec={spec} catalog={catalog} set={(t) => setA((x) => { x.tools = t; })} />
+        </Field>
+
+        <Sec id="model" title={t("insp.secModel")} meta={modelText} anchor="model">
+          <div className="grid2">
+            <Field label={t("insp.model")}>
+              <input list="models" value={a.model ?? ""} placeholder={t("insp.modelFromFlow")}
+                onChange={(e) => setA((x) => { x.model = e.target.value || undefined; })} />
+              <ModelNote model={a.model && a.model !== "inherit" ? a.model : doc.spec.model} catalog={catalog} open={openProviders} />
+            </Field>
+            <Field label={t("insp.agentMaxTurns")} hint={t("insp.agentMaxTurnsHint")}>
+              <input type="number" min={1} max={200} value={a.max_turns ?? ""} placeholder="40"
+                className={(a.max_turns ?? 3) < 3 ? "bad" : undefined}
+                onChange={(e) => setA((x) => { x.max_turns = e.target.value ? Number(e.target.value) : undefined; })} />
+              {(a.max_turns ?? 3) < 3 && <span className="field-err">{t("insp.agentMaxTurnsLow")}</span>}
+            </Field>
+          </div>
+        </Sec>
+      </>}
+
+      <Sec id="advanced" title={t("insp.secAdvanced")}>
+        <label className="check">
+          <input type="checkbox" checked={spec.start === id} disabled={spec.start === id}
+            onChange={() => update((d) => { d.spec.start = id; })} />
+          {t("insp.isStart")}
+        </label>
+        {spec.execution === "graph" && (
+          <div className="grid2">
+            <Field label={t("io.join")} hint={t("io.joinHint")}>
+              <select value={a.join ?? "all"} onChange={(e) => setA((x) => { x.join = e.target.value as "all" | "any"; })}>
+                <option value="all">{t("io.joinAll")}</option>
+                <option value="any">{t("io.joinAny")}</option>
+              </select>
+            </Field>
+            <Field label={t("io.maxRuns")} hint={t("io.maxRunsHint")}>
+              <NumberInput value={a.max_runs ?? 3} min={1} max={20} step={1}
+                onChange={(v) => setA((x) => { if (v === null) delete x.max_runs; else x.max_runs = v; })} />
+            </Field>
+          </div>)}
+        {plain && <>
+          <Field label={t("insp.agentAutonomy")} hint={t("insp.agentAutonomyHint")}>
+            <select value={a.autonomy ?? ""} onChange={(e) => setA((x) => { x.autonomy = (e.target.value || undefined) as AgentRaw["autonomy"]; })}>
+              <option value="">{t("insp.flowAutonomyOption", { value: t(`autonomy.${spec.autonomy ?? "approve"}`) })}</option>
+              {AUTONOMY.map((k) => <option key={k} value={k}>{t(`autonomy.${k}`)}</option>)}
             </select>
           </Field>
-          <Field label={t("io.maxRuns")} hint={t("io.maxRunsHint")}>
-            <NumberInput value={a.max_runs ?? 3} min={1} max={20} step={1}
-              onChange={(v) => setA((x) => { if (v === null) delete x.max_runs; else x.max_runs = v; })} />
+          <Field label={t("insp.reads")}>
+            <div className="tools">
+              {readable.length === 0 && <span className="muted small">{t("insp.noOtherWriters")}</span>}
+              {[...readable, ...extraReads].map((r) => (
+                <label key={r} className={`check${extraReads.includes(r) ? " bad" : ""}`}>
+                  <input type="checkbox" checked={(a.reads ?? []).includes(r)} onChange={(e) => setA((x) => {
+                    const s = new Set(x.reads ?? []);
+                    if (e.target.checked) s.add(r); else s.delete(r);
+                    x.reads = [...readable, ...extraReads].filter((n) => s.has(n));
+                  })} />
+                  <span>{r}</span><span className="muted small">{owners.get(r) ?? t("insp.nobodyWrites")}</span>
+                </label>
+              ))}
+            </div>
           </Field>
-        </div>)}
-      {!a.action && !a.subflow && <>{/* a model agent: model, tools, connectors, artifacts (not for an action or subflow node) */}
-      <div className="grid2">
-        <Field label={t("insp.model")}>
-          <input list="models" value={a.model ?? ""} placeholder={t("insp.modelFromFlow")}
-            onChange={(e) => setA((x) => { x.model = e.target.value || undefined; })} />
-          <ModelNote model={a.model && a.model !== "inherit" ? a.model : doc.spec.model} catalog={catalog} open={openProviders} />
-        </Field>
-        <Field label={t("insp.agentMaxTurns")} hint={t("insp.agentMaxTurnsHint")}>
-          <input type="number" min={1} max={200} value={a.max_turns ?? ""} placeholder="40"
-            className={(a.max_turns ?? 3) < 3 ? "bad" : undefined}
-            onChange={(e) => setA((x) => { x.max_turns = e.target.value ? Number(e.target.value) : undefined; })} />
-          {(a.max_turns ?? 3) < 3 && <span className="field-err">{t("insp.agentMaxTurnsLow")}</span>}
-        </Field>
-      </div>
-      <Field label={t("insp.tools")} hint={t("insp.toolsHint")}>
-        <ToolPicker agent={a} spec={spec} catalog={catalog} set={(t) => setA((x) => { x.tools = t; })} />
-      </Field>
-      <Field label={t("insp.connectors")} hint={t("insp.connectorsHint")}>
-        <div className="tools">
-          {Object.keys(catalog.connections).length === 0 && <span className="muted small">{t("insp.noConnectors")}</span>}
-          {[...new Set([...Object.keys(catalog.connections), ...(a.connections ?? [])])].map((c) => {
-            const info = catalog.connections[c];
-            return (
-              <label key={c} className={`check${info ? "" : " bad"}`}>
-                <input type="checkbox" checked={(a.connections ?? []).includes(c)} onChange={(e) => setA((x) => {
-                  const s = new Set(x.connections ?? []);
-                  if (e.target.checked) s.add(c); else s.delete(c);
-                  if (s.size) x.connections = [...s]; else delete x.connections;
-                  // http_get only for connectors used with direct requests (not websites or
-                  // "only these actions": those come with run_action)
-                  const tools = new Set(x.tools ?? []);
-                  if ([...s].some((n) => direct(n))) tools.add("connections.http_get"); else tools.delete("connections.http_get");
-                  x.tools = [...(x.tools ?? []).filter((t) => tools.has(t)), ...[...tools].filter((t) => !(x.tools ?? []).includes(t))];
-                })} />
-                <span>{c}</span><span className="muted small">{info ? `${info.type} · ${info.environment}` : t("insp.notConfiguredHere")}</span>
-                {info && (a.connections ?? []).includes(c) && <span className="conn-gives muted small">{gives(c, "read")}</span>}
-              </label>);
-          })}
-        </div>
-      </Field>
-      <Field label={t("insp.writeConnectors")} hint={t("insp.writeConnectorsHint")}>
-        <div className="tools">
-          {Object.entries(catalog.connections).filter(([, i]) => i.access === "write").length === 0 &&
-            <span className="muted small">{t("insp.noWriteConnectors")}</span>}
-          {[...new Set([...Object.entries(catalog.connections).filter(([, i]) => i.access === "write").map(([n]) => n),
-            ...(a.write_connections ?? [])])].map((c) => {
-            const info = catalog.connections[c];
-            return (
-              <label key={c} className={`check${info?.access === "write" ? "" : " bad"}`}>
-                <input type="checkbox" checked={(a.write_connections ?? []).includes(c)} onChange={(e) => setA((x) => {
-                  const s = new Set(x.write_connections ?? []);
-                  if (e.target.checked) s.add(c); else s.delete(c);
-                  if (s.size) x.write_connections = [...s]; else delete x.write_connections;
-                  const tools = new Set(x.tools ?? []);
-                  if ([...s].some((n) => direct(n))) tools.add("connections.http_write"); else tools.delete("connections.http_write");
-                  x.tools = [...(x.tools ?? []).filter((t) => tools.has(t)), ...[...tools].filter((t) => !(x.tools ?? []).includes(t))];
-                })} />
-                <span>{c}</span><span className="muted small">{info ? `${info.type} · ${info.environment}` : t("insp.notConfigured")}</span>
-                {info && (a.write_connections ?? []).includes(c) && <span className="conn-gives muted small">{gives(c, "write")}</span>}
-              </label>);
-          })}
-        </div>
-      </Field>
-      <Field label={t("insp.agentAutonomy")} hint={t("insp.agentAutonomyHint")}>
-        <select value={a.autonomy ?? ""} onChange={(e) => setA((x) => { x.autonomy = (e.target.value || undefined) as AgentRaw["autonomy"]; })}>
-          <option value="">{t("insp.flowAutonomyOption", { value: t(`autonomy.${spec.autonomy ?? "approve"}`) })}</option>
-          {AUTONOMY.map((k) => <option key={k} value={k}>{t(`autonomy.${k}`)}</option>)}
-        </select>
-      </Field>
-      <Field label={t("insp.reads")}>
-        <div className="tools">
-          {readable.length === 0 && <span className="muted small">{t("insp.noOtherWriters")}</span>}
-          {[...readable, ...extraReads].map((r) => (
-            <label key={r} className={`check${extraReads.includes(r) ? " bad" : ""}`}>
-              <input type="checkbox" checked={(a.reads ?? []).includes(r)} onChange={(e) => setA((x) => {
-                const s = new Set(x.reads ?? []);
-                if (e.target.checked) s.add(r); else s.delete(r);
-                x.reads = [...readable, ...extraReads].filter((n) => s.has(n));
-              })} />
-              <span>{r}</span><span className="muted small">{owners.get(r) ?? t("insp.nobodyWrites")}</span>
-            </label>
-          ))}
-        </div>
-      </Field>
-      <Field label={t("insp.writes")} hint={t("insp.writesHint")}>
-        <WritesEditor writes={a.writes ?? []} catalog={catalog} set={(w) => setA((x) => { x.writes = w; })} />
-      </Field>
-      <Field label={t("insp.skills")} hint={t("insp.skillsHint")}>
-        <input value={(a.skills ?? []).join(", ")} onChange={(e) => setA((x) => { x.skills = csv(e.target.value); })} />
-      </Field>
-      </>}
+          <Field label={t("insp.writes")} hint={t("insp.writesHint")}>
+            <WritesEditor writes={a.writes ?? []} catalog={catalog} set={(w) => setA((x) => { x.writes = w; })} />
+          </Field>
+          <Field label={t("insp.skills")} hint={t("insp.skillsHint")}>
+            <input value={(a.skills ?? []).join(", ")} onChange={(e) => setA((x) => { x.skills = csv(e.target.value); })} />
+          </Field>
+        </>}
+      </Sec>
     </>
   );
 }

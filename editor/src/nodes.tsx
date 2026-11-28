@@ -1,14 +1,15 @@
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflow/react";
 import { useI18n } from "./i18n";
+import { localizeServer } from "./i18n/server";
 import { AgentIcon, Icon } from "./icons";
 import { agentMinHeight, type NodeStyle } from "./model";
 import type { NodeRun } from "./RunPanel";
-import type { AgentRaw, GateRaw, IOKind, OriginState } from "./types";
+import type { AgentRaw, FlowError, GateRaw, IOKind, OriginState } from "./types";
 
 /** One typed port: an input (left, handle `in:<name>`) or an output (right, handle `out:<name>`). */
 export type Port = { name: string; type: IOKind; multiple: boolean; from?: string | null; linked?: boolean };
 export type AgentNodeData = {
-  name: string; agent: AgentRaw; start: boolean; error: boolean; run?: NodeRun;
+  name: string; agent: AgentRaw; start: boolean; error: boolean; issue?: NodeIssue; run?: NodeRun;
   ins: Port[]; outs: Port[]; style?: NodeStyle; lib?: OriginState;
   model?: AgentModel | null;  // null: the node runs no model (action, subflow)
 };
@@ -40,7 +41,18 @@ function LibBadge({ agent, lib }: { agent: AgentRaw; lib?: OriginState }) {
     </span>
   );
 }
-export type GateNodeData = { name: string; gate: GateRaw; error: boolean; run?: NodeRun; style?: NodeStyle };
+export type GateNodeData = { name: string; gate: GateRaw; error: boolean; issue?: NodeIssue; run?: NodeRun; style?: NodeStyle };
+/** A node's first problem (validation error or warning), drawn as a badge on its card. */
+export type NodeIssue = FlowError & { level: "bad" | "warn" };
+
+/** The badge of a node's problem: outside the card's layout (its size never changes); the text
+ * is in the UI language, also for screen readers. */
+function Issue({ issue }: { issue?: NodeIssue }) {
+  const { lang } = useI18n();
+  if (!issue) return null;
+  const text = localizeServer(issue, issue.msg, lang);
+  return <span className={`node-issue ${issue.level}`} role="img" aria-label={text} title={text}>{issue.level === "bad" ? "✕" : "⚠"}</span>;
+}
 export type AgentNodeT = Node<AgentNodeData, "agent">;
 export type GateNodeT = Node<GateNodeData, "gate">;
 
@@ -157,6 +169,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
   if (style === "avatar") {
     return (
       <div className={cls} title={a.description} aria-label={label}>
+        {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={70} minHeight={agentMinHeight(rows, style)} />
         <div className="avatar">
           <Handle type="target" id="c" position={Position.Top} />
@@ -180,6 +193,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
   if (style === "compact") {
     return (
       <div className={cls} title={a.description} aria-label={label}>
+        {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={140} minHeight={agentMinHeight(rows, style)} />
         <Handle type="target" id="c" position={Position.Top} />
         <div className="node-head">
@@ -201,6 +215,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
   }
   return (
     <div className={cls} aria-label={label}>
+        {data.issue && <Issue issue={data.issue} />}
       {/* never smaller than its ports need: a hidden port would leave its data links loose */}
       <Resizer selected={!!selected} style={style} minHeight={agentMinHeight(rows, style)} />
       <Handle type="target" id="c" position={Position.Top} />
@@ -247,6 +262,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
     const cls = `node gate decision style-${style}${selected ? " sel" : ""}${data.error ? " err" : ""}${data.run ? ` run-${data.run}` : ""}`;
     return (
       <div className={cls} title={g.label}>
+        {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={120} minHeight={70} />
         <Handle type="target" id="c" position={Position.Top} />
         <svg className="diamond" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -267,6 +283,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
   if (style === "avatar") {
     return (
       <div className={cls} title={g.label}>
+        {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={70} minHeight={80} />
         <div className="avatar">
           <Handle type="target" id="c" position={Position.Top} />
@@ -280,6 +297,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
   }
   return (
     <div className={cls} title={style === "compact" ? g.label : undefined}>
+        {data.issue && <Issue issue={data.issue} />}
       <Resizer selected={!!selected} style={style} />
       <Handle type="target" id="c" position={Position.Top} />
       <div className="node-head">
@@ -312,4 +330,23 @@ export function ContextNode({ data }: NodeProps<Node<{ run?: string; label: stri
   );
 }
 
-export const nodeTypes = { agent: AgentNode, gate: GateNode, context: ContextNode };
+/** The flow's run inputs as one card above the start: each input has an output dot, so the data
+ * links from the inputs show on the canvas (and can be dragged to an agent's input). */
+export function InputsNode({ data }: NodeProps<Node<{ label: string; hint: string; inputs: Port[] }>>) {
+  return (
+    <div className="node flow-inputs" title={data.hint}>
+      <div className="node-head"><span className="node-kind">⇣ {data.label}</span></div>
+      <div className="ports-col out">
+        {data.inputs.map((p) => (
+          <div key={p.name} className="port">
+            <span className="port-name">{p.name}</span>
+            <span className={`port-tag t-${p.type}`}>{typeTag(p.type, p.multiple)}</span>
+            <Handle type="source" position={Position.Right} id={`out:${p.name}`} className={`h-data t-${p.type}`} />
+          </div>))}
+      </div>
+    </div>
+  );
+}
+
+export const INPUTS_NODE = "@inputs";
+export const nodeTypes = { agent: AgentNode, gate: GateNode, context: ContextNode, inputs: InputsNode };

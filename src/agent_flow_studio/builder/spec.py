@@ -404,9 +404,10 @@ class FlowSpec(_Strict):
                        for c in a.connections if not _SLUG_RE.fullmatch(c)]
         if not errors and self.start in self.agents:
             unreachable = set(self.agents) - self.reachable()
-            if unreachable:
-                errors.append(msg("spec.unreachable", "agents not reachable from {start}: {agents}",
-                                  start=repr(self.start), agents=sorted(unreachable)))
+            # one message per step, naming only that step (the canvas marks it)
+            errors += [msg("spec.unreachable", "{agent} is not reachable: nothing runs it. Drag a "
+                           "link to it from the bottom dot of an earlier step.", agent=repr(a))
+                       for a in sorted(unreachable)]
         if errors:
             raise MsgError(*errors)
         return self
