@@ -7,7 +7,7 @@ import { useI18n } from "./i18n";
 import { Markdown } from "./Markdown";
 import { line, outcomeText } from "./RunLog";
 import { Clamp, clock, fullTime, MoreMenu, oneLine, useCopy } from "./RunParts";
-import { count, duration, groups, shortModel, toolOutcome, usd, type Ev, type Step, type StepState } from "./runSteps";
+import { count, duration, groups, shortModel, toolOutcome, usd, type Ev, type Step, type StepState, charsToTokens, promptTokens } from "./runSteps";
 import type { FlowRaw } from "./types";
 
 const ICON: Record<StepState, string> = { pending: "○", running: "●", retrying: "⟳", paused: "⏸", done: "✓", failed: "✗", waiting: "⏸", skipped: "–", interrupted: "■" };
@@ -107,8 +107,13 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
               {s.start && <span title={fullTime(s.start, lang)}>{clock(s.start, lang)}{s.end ? `–${clock(s.end, lang)}` : ""}</span>}
               {s.turns > 0 && <span>{i18n.tn("rp.turns", s.turns)}</span>}
               {(s.tokens.in || s.tokens.out) ? <span title={t("rp.tokensTitle")}>{t("rp.tokens", { in: count(s.tokens.in), out: count(s.tokens.out) })}
-                {s.tokens.cache_read ? ` · ${t("rp.cache", { n: count(s.tokens.cache_read) })}` : ""}</span> : null}
-              {m && <span className="mono" title={m}>{shortModel(m)}</span>}
+                {s.tokens.cache_read ? ` · ${t("rp.cache", { n: count(s.tokens.cache_read) })}` : ""}
+                {s.tokens.cache_write ? ` · ${t("rp.cacheWrite", { n: count(s.tokens.cache_write) })}` : ""}</span> : null}
+              {promptTokens(s.prompt) && <span title={t("rp.promptTitle")}>{t("rp.prompt", { n: count(promptTokens(s.prompt)!.all) })}
+                {promptTokens(s.prompt)!.context ? `, ${t("rp.promptContext", { n: count(promptTokens(s.prompt)!.context) })}` : ""}
+                {promptTokens(s.prompt)!.full ? ` (${t("rp.promptFull", { n: count(promptTokens(s.prompt)!.full!), now: count(promptTokens(s.prompt)!.context) })})` : ""}</span>}
+              {s.reads && <span title={t("rp.readsTitle")}>{i18n.tn("rp.readsN", s.reads.calls, { n: count(charsToTokens(s.reads.chars)) })}</span>}
+              {m && <span title={m}>{t("rp.model")} <span className="mono">{shortModel(m)}</span></span>}
               {s.state === "running" && s.live && <span title={t("rp.liveTitle")}>{t("rp.live", { out: count(s.live.out), ctx: count(s.live.context) })}
                 {est ? ` · ${t("rp.liveCost", { cost: usd(s.live.est) })}` : ""}</span>}
               {s.state === "running" && s.last && <span className={now / 1000 - s.last > 120 ? "warn-text" : ""}>{t("rp.lastActivity", { t: duration(now / 1000 - s.last) })}</span>}

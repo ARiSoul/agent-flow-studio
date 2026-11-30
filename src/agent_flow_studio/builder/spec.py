@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -77,6 +77,9 @@ class AgentInput(_Strict):
                                "previous.<agent>.<output>, not {value}", value=repr(v)))
         return v
 
+
+# What an agent gets of the workspace context (see FlowSpec.context)
+ContextMode = Literal["none", "index", "full"]
 
 # Write autonomy: approve = every write asks for approval; approve_prod = only in production;
 # auto = no stops (everything stays in the audit).
@@ -158,6 +161,10 @@ class AgentSpec(_Strict):
     origin: AgentOrigin | None = None  # copied from the agent library (editor only)
     action: ActionCall | None = None  # an action node (graph mode): no prompt, no model
     subflow: SubflowCall | None = None  # a subflow node (graph mode): another flow as one step
+    # the workspace context this agent gets: None = the flow's; `context_roots` None = the roots
+    # its workspace tools work on
+    context: ContextMode | None = None
+    context_roots: list[str] | None = None
 
     @property
     def runs_itself(self) -> bool:
@@ -321,12 +328,25 @@ class FlowSpec(_Strict):
     mcp_servers: dict[str, ExternalMcp] = Field(default_factory=dict)
     autonomy: Autonomy = "approve"
     workspace: WorkspaceSpec | None = None
-    # studio workspaces: the agents read the workspace context; after a finished run, update it
-    # always (a system step), suggest it (a button in the Run panel) or never
-    use_context: bool = True
+    # studio workspaces: what the agents get of the workspace context — `index` (a short index in
+    # the prompt, the parts read on demand with the context tools), `full` (the text in the
+    # prompt) or `none`; after a finished run, update it always (a system step), suggest it (a
+    # button in the Run panel) or never
+    context: ContextMode = "index"
     context_update: Literal["suggest", "always", "never"] = "suggest"
     layout: dict[str, Position] = Field(default_factory=dict)  # positions in the editor
 
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_use_context(cls, data: Any) -> Any:
+        """Flows saved before `context`: use_context false = none, true = the default (index)."""
+        if isinstance(data, dict) and "use_context" in data:
+            data = dict(data)
+            old = data.pop("use_context")
+            if old is False and "context" not in data:
+                data["context"] = "none"
+        return data
     @field_validator("name")
     @classmethod
     def _slug(cls, v: str) -> str:

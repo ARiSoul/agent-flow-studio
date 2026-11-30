@@ -270,7 +270,16 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   indented in the log and its mapped outputs (or its stop `message`) become the node's outputs.
 - **Workspace context**: `context.md` in the workspace folder says what each root is (stack,
   layout, commands, conventions, key files) plus your own notes; every agent of the workspace's
-  flows gets it in its prompt (`use_context`), so flows do not explore the same repository again.
+  flows knows it, so flows do not explore the same repository again. **Workspace context** in
+  Flow properties → Advanced (`context`) says how much goes in the prompt: **Index — parts read
+  on demand** (the default: one line per section with its size and headings; the agent reads a
+  part with the `context.read` / `context.search` tools, which it gets by itself), **Full text**
+  (the whole text in every session) or **None**. An agent can choose its own (Advanced, shown in a
+  workspace other than the studio; `context_roots` limits it to some roots, by default the flow's
+  root). An agent only reads the sections of its roots. The context goes first in the prompt, so
+  the model API's prompt cache reuses it. In the Run panel each step says its prompt at the start
+  in tokens, how much of it is the context (and what the full text would be), how many parts it
+  read on demand and how much it cached.
   The **context keeper** (a system agent with read-only tools on one root) writes it: **Explore**
   per root on the board (offered when you add a root; **Browse…** picks the folder), **Update
   workspace context** (what changed since the last commit, plus what a run did), and after each

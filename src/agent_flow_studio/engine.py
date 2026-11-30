@@ -67,6 +67,7 @@ from .connections import actions as conn_actions
 from .connections.client import ConnectorError
 from .connections.web import pick
 from .hooks import DELEGATION_TOOLS, make_guard, make_hooks
+from .tools import context as context_tool
 from .tools import io as io_tool
 from .trace import error_text, tool_detail
 
@@ -691,8 +692,10 @@ class GraphEngine:
     async def _agent(self, name: str) -> _Result:
         a = self.spec.agents[name]
         after_pause = name in self.resuming
+        sizes = getattr(self.compiled, "sizes", {}).get(name)
         self.emit({"type": "delegate", "agent": name, "task": a.description[:120],
-                   **({"after_pause": True} if after_pause else {})})
+                   **({"after_pause": True} if after_pause else {}),
+                   **({"prompt": sizes} if sizes else {})})  # the fixed prompt, chars per part
         if a.action is not None:
             return await self._action_node(name)
         if a.subflow is not None:
@@ -732,6 +735,8 @@ class GraphEngine:
     async def _agent_once(self, name: str) -> _Result:
         a = self.spec.agents[name]
         self.wrote.discard(name)
+        if name not in self.resuming:
+            context_tool.taken(self.run_id, name)  # a new attempt counts its own reads
         resume_sid = self.resuming.pop(name, None)
         try:
             values, missing = io_tool.resolve_inputs(self.spec, self.run_id, name)
@@ -763,8 +768,10 @@ class GraphEngine:
             if a.outputs:
                 self.emit({"type": "outputs", "agent": name,
                            "names": sorted(io_tool.outputs(self.run_id, name))})
+            read = context_tool.taken(self.run_id, name)
             self.emit({"type": "agent_done", "agent": name, "error": False,
-                       "fp": self.compiled.fingerprint(name)})
+                       "fp": self.compiled.fingerprint(name),
+                       **({"context_reads": read} if read["calls"] else {})})
             evals = [] if self.mode == "agent" else await self._evaluate(name)
         except asyncio.CancelledError:
             raise

@@ -95,7 +95,7 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
                        "description": t.description, "writes_local_only": t.writes_local_only,
                        "kind": t.kind}
                       for t in BUILTIN_TOOLS.values()],
-            "servers": sorted(BUILTIN_SERVERS),
+            "servers": sorted(s for s in BUILTIN_SERVERS if s != "context"),  # given by the setting
             "contracts": {k: v.json_schema() for k, v in CONTRACTS.items()},
             "models": MODELS + [f"{pv['name']}/{m}" for pv in provider_summary()
                                 if not pv.get("error") for m in pv["models"]],

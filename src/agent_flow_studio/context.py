@@ -182,19 +182,22 @@ def follow_renames(ws: workspaces.Workspace, before: dict[str, str]) -> dict[str
     return renames
 
 
-def context_text(ws: workspaces.Workspace, limit: int = MAX_PROMPT) -> str:
-    """The context as the agents get it (current roots and the notes), cut at `limit`."""
+def context_text(ws: workspaces.Workspace, limit: int = MAX_PROMPT,
+                 only: list[str] | None = None) -> str:
+    """The context as the agents get it in "full" mode (the notes and the roots in `only`, all
+    when None), cut at `limit`."""
     if ws.studio or ws.spec is None:
         return ""
     secs = sections(ws)
     roots = ws.resolve(None)[1]
+    keep = [r for r in ws.spec.roots if only is None or r in only]
     parts = []
     if secs.get(NOTES):
         parts.append(f"### Notes\n{secs[NOTES]}")
-    for r in ws.spec.roots:
+    for r in keep:
         if secs.get(r):
             parts.append(f"### Root `{r}` — {roots.get(r, '')}\n{secs[r]}")
-    for r in ws.spec.roots:  # last, so that a cut drops them first
+    for r in keep:  # last, so that a cut drops them first
         if secs.get(history_of(r)):
             parts.append(f"### Root `{r}` — history (from past sessions; check the code before "
                          f"relying on it)\n{secs[history_of(r)]}")
@@ -203,6 +206,102 @@ def context_text(ws: workspaces.Workspace, limit: int = MAX_PROMPT) -> str:
         text = (text[:limit].rsplit("\n", 1)[0]
                 + f"\n\n(cut here: the whole context is in {_folder(ws) / CONTEXT_FILE})")
     return text
+
+
+MAX_INDEX = 1_500  # the index each agent gets in "index" mode (characters)
+_TOPIC = re.compile(r"^#{2,4}\s+(.+?)\s*$", re.MULTILINE)
+
+
+def topics(body: str, limit: int = 12) -> list[str]:
+    """The headings of a section (its parts an agent can ask for); when it has none, its first
+    sentence, so the index still says what is there."""
+    found = [t.strip() for t in _TOPIC.findall(body)]
+    if found:
+        return found[:limit]
+    first = re.split(r"(?<=[.!?])\s", body.strip(), maxsplit=1)[0] if body.strip() else ""
+    return [first[:120]] if first else []
+
+
+def index_text(ws: workspaces.Workspace, only: list[str] | None = None,
+               limit: int = MAX_INDEX) -> str:
+    """What is in the context, without the text: per section its size and its parts. An agent
+    reads a part on demand (`context.read`) or finds words in it (`context.search`)."""
+    if ws.studio or ws.spec is None:
+        return ""
+    secs = sections(ws)
+    roots = ws.resolve(None)[1]
+    lines = []
+
+    def line(name: str, label: str) -> None:
+        body = secs.get(name) or ""
+        if not body:
+            return
+        parts = "; ".join(topics(body))
+        lines.append(f"- `{name}` ({label}, {len(body)} chars): {parts}")
+    line(NOTES, "notes for the whole workspace")
+    for r in ws.spec.roots:
+        if only is None or r in only:
+            line(r, f"root at {roots.get(r, '')}")
+            line(history_of(r), "lessons from past sessions")
+    text = "\n".join(lines)
+    if len(text) > limit and lines:  # every section keeps its line; its list of parts is cut
+        room = max(40, limit // len(lines))
+        lines = [x if len(x) <= room else x[:room].rsplit(";", 1)[0] + "; …" for x in lines]
+        text = "\n".join(lines)
+    return text
+
+
+def read_part(ws: workspaces.Workspace, name: str, heading: str | None = None, offset: int = 0,
+              size: int = 6_000) -> dict[str, Any]:
+    """A section (or the part under one of its headings), at most `size` characters from
+    `offset`: {text, more, next_offset}. ValueError when there is no such section or heading."""
+    body = sections(ws).get(name)
+    if body is None:
+        raise ValueError(f"no context section {name!r}")
+    if heading:
+        want = heading.strip().lstrip("#").strip().lower()
+        hits = list(_TOPIC.finditer(body))
+        for i, m in enumerate(hits):
+            if m.group(1).strip().lower() == want:
+                end = hits[i + 1].start() if i + 1 < len(hits) else len(body)
+                body = body[m.start():end].strip()
+                break
+        else:
+            raise ValueError(f"no heading {heading!r} in {name}; headings: "
+                             + "; ".join(t for t in topics(body)) )
+    offset = max(0, int(offset))
+    piece = body[offset:offset + size]
+    nxt = offset + len(piece)
+    return {"section": name, "text": piece, "more": nxt < len(body),
+            "next_offset": nxt if nxt < len(body) else None}
+
+
+def search_parts(ws: workspaces.Workspace, words: list[str], allowed: list[str],
+                 hits: int = 8, total: int = 3_000) -> list[dict[str, Any]]:
+    """Lines that have the words (all of them first, then most), in the allowed sections: the
+    section, the heading above the line, the line number and a short snippet."""
+    secs = sections(ws)
+    want = [w.lower() for w in words if w.strip()]
+    found: list[tuple[int, dict[str, Any]]] = []
+    for name in allowed:
+        heading = ""
+        for n, raw in enumerate((secs.get(name) or "").splitlines(), 1):
+            m = _TOPIC.match(raw)
+            if m:
+                heading = m.group(1).strip()
+            low = raw.lower()
+            score = sum(w in low for w in want)
+            if score:
+                found.append((score, {"section": name, "heading": heading, "line": n,
+                                      "snippet": raw.strip()[:200]}))
+    found.sort(key=lambda x: -x[0])
+    out, used = [], 0
+    for _, h in found[:hits]:
+        if used + len(h["snippet"]) > total:
+            break
+        used += len(h["snippet"])
+        out.append(h)
+    return out
 
 
 # --- git state of the roots --------------------------------------------------------------------
@@ -262,7 +361,7 @@ def keeper_flow(root: str) -> dict[str, Any]:
         "description": "Explores a root of the workspace, or updates what the context says "
                        "about it.",
         "execution": "graph", "task": f"Keep the context of the workspace root `{root}`.",
-        "start": KEEPER_AGENT, "workspace": {"root": root}, "use_context": False,
+        "start": KEEPER_AGENT, "workspace": {"root": root}, "context": "none",
         "context_update": "never",
         "inputs": {"mode": {"type": "choice", "options": ["explore", "update"]},
                    "root": {"type": "text"},
@@ -295,7 +394,7 @@ def reader_flow() -> dict[str, Any]:
         "version": 1, "name": KEEPER_FLOW, "title": "Workspace context",
         "description": "Reads a past session about a root of the workspace.",
         "execution": "graph", "task": "Read a past session and keep what matters.",
-        "start": READER_AGENT, "use_context": False, "context_update": "never",
+        "start": READER_AGENT, "context": "none", "context_update": "never",
         "inputs": {"root": {"type": "text"},
                    "kind": {"type": "choice", "options": ["session", "memory"]},
                    "source": {"type": "markdown"}},
@@ -318,7 +417,7 @@ def historian_flow(root: str) -> dict[str, Any]:
         "version": 1, "name": KEEPER_FLOW, "title": "Workspace context",
         "description": "Writes what past sessions taught about a root of the workspace.",
         "execution": "graph", "task": f"Keep the history of the workspace root `{root}`.",
-        "start": HISTORIAN_AGENT, "workspace": {"root": root}, "use_context": False,
+        "start": HISTORIAN_AGENT, "workspace": {"root": root}, "context": "none",
         "context_update": "never",
         "inputs": {"root": {"type": "text"}, "notes": {"type": "markdown"},
                    "current": opt("markdown", "The history section now"),

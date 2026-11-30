@@ -4,6 +4,7 @@
 export const serverEs: Record<string, string> = {
   "library.yaml_invalid": "definición: YAML no válido: {reason}",
   "library.not_mapping": "definición: un mapa (description, tools, inputs…)",
+  "compile.context_root_unknown": "agente {agent}: context_roots: {root} no es una raíz de este workspace ({roots})",
   "compile.action_params": "agente {agent}: parámetros de {action}: desconocidos {extra}; faltan {lacking}",
   "compile.action_unknown": "agente {agent}: el conector {connector} no tiene la acción {action}",
   "compile.action_write": "agente {agent}: {action} es una acción de escritura; un nodo de acción solo ejecuta acciones de lectura (las escrituras pasan por un agente y su autonomía)",

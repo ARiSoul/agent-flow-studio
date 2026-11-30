@@ -4,7 +4,25 @@ Hand-over file between machines/accounts. **When you start:** read this. **When 
 update "Current state" and "Next steps", add a line to the "Log" (date, machine/account in generic
 terms — no emails —, what was done) and commit + push.
 
-## Where we stopped (2026-11-28, evening, home machine / account B)
+## Where we stopped (2026-11-30, home machine / account B)
+- **Token use of the workspace context, step 1 of 2** (asked by the user: the context and the
+  history must not go whole in every prompt). Done and reviewed to 10/10 by DevOps, designer and
+  end user (3 rounds), **not committed yet**:
+  - `context` per flow and per agent: `index` (the new **default**: one line per section with its
+    size and headings) · `full` · `none`; `context_roots` per agent. **Behaviour change:** existing
+    workspace flows go from the full text to the index.
+  - On-demand tools `context.read` / `context.search` (MCP `context`), only the agent's roots,
+    masked, counted.
+  - The context goes first in the prompt (prompt cache).
+  - The Run panel's step facts: prompt at the start in tokens, the context part, what the full
+    text would be, parts read on demand, tokens cached.
+- **Next (step 1):** compare one real workspace flow in `index` and `full` mode (cost and quality):
+  extra read turns may cost more than they save on a small context.
+- **Step 2 (later):** the history as short lessons with a pointer to the source Claude Code session
+  (an excerpt read on demand instead of the text); a workspace skills folder (read on demand);
+  delete the temporary digests in `runs/@<ws>/.context/` after a draft is saved.
+
+## Where we stopped earlier (2026-11-28, evening, home machine / account B)
 - **Scheduler, stage 1 of 3** (decided with the user: 3 stages, each reviewed by the three
   reviewers and committed). A flow runs by itself at set times **while the studio is open**:
   daily, on chosen weekdays, or every N minutes/hours (at least 5 min). Schedules live on this
@@ -720,3 +738,7 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-11-28 · home machine (account B) · Scheduler stage 3: runs with the studio closed (Windows
   Task Scheduler, checked on the real one), pre-approved connector message, toast click and
   language; reviewed by DevOps, designer and end user.
+- 2026-11-30 · home machine (account B) · Workspace context on demand (step 1): `context`
+  none/index/full per flow and agent (index by default), `context.read`/`search` tools scoped to
+  the agent's roots, context first in the prompt, prompt/context/reads/cache per step in the Run
+  panel; reviewed to 10/10 by the three reviewers.

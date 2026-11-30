@@ -194,12 +194,15 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
       </Sec>
       <Sec id="flow.advanced" anchor="advanced" title={t("insp.secAdvanced")}>
       {catalog.workspace && catalog.workspace.name !== "studio" && <>
-        <h3>{t("ctx.flowTitle")}</h3>
-        <label className="check">
-          <input type="checkbox" checked={s.use_context !== false}
-            onChange={(e) => set((x) => { if (e.target.checked) delete x.use_context; else x.use_context = false; })} />
-          {t("ctx.useContext")}
-        </label>
+        <Field label={t("ctx.mode")} hint={`${t(`ctx.modeHint.${s.context ?? "index"}`)}${(s.context ?? "index") === "index" ? ` ${t("ctx.modeIndexTool")}` : ""}`}>
+          <select value={s.context ?? "index"} onChange={(e) => set((x) => {
+            const v = e.target.value as "none" | "index" | "full";
+            delete x.use_context;
+            if (v === "index") delete x.context; else x.context = v;
+          })}>
+            {(["index", "full", "none"] as const).map((k) => <option key={k} value={k}>{t(`ctx.modeOpt.${k}`)}</option>)}
+          </select>
+        </Field>
         <Field label={t("ctx.afterRun")} hint={t("ctx.afterRunHint")}>
           <select value={s.context_update ?? "suggest"} onChange={(e) => set((x) => {
             const v = e.target.value as "suggest" | "always" | "never";

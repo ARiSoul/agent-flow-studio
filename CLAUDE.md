@@ -224,7 +224,17 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   flow registered per run id in `io`/`artifacts`, shared approver, events tagged `sub`).
 - `context.py`: the workspace context (`context.md` with one marked section per root + `notes`,
   `context.json` with the commit per root) in the workspace folder; `compile._context_section`
-  adds it to every agent prompt of a workspace flow (`FlowSpec.use_context`). The context keeper
+  adds it to every agent prompt of a workspace flow. **How much** is `FlowSpec.context` /
+  `AgentSpec.context` (`none` · `index` default · `full`; old `use_context: false` = `none`) and
+  `AgentSpec.context_roots` (default the flow's `workspace.root`, else all; `compile.context_scope`,
+  unknown root = `compile.context_root_unknown`). `index` = `context.index_text` (one line per
+  section: size, `###` headings; ≤ `MAX_INDEX`) plus the MCP `context` tools
+  (`tools/context.py`: `read` by section/heading/offset, `search`; only the agent's sections, the
+  hook checks `agent` like `io`, masked, counted per run → `agent_done.context_reads`; configured
+  by `CompiledGraph.activate` with the workspace it was compiled in, released in `done`; not in the
+  editor's Tools picker). `compile.prompt_parts` puts the context first (prompt cache), then the
+  body, io, artifacts, connections, write, rules; `prompt_sizes` → the `delegate` event's
+  `prompt` (chars per part, `context_full` in index mode), shown by `RunStepsView`. The context keeper
   is a flow built in code (`keeper_flow(root)`: one agent, read-only `workspace.*` tools on that
   root, typed outputs `section`/`summary`); `Runner.update_context` / `_context_steps` run it per
   root and the studio stores the section (the model never writes files). After a done full run,

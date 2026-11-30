@@ -248,7 +248,8 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
         </Sec>
       </>}
 
-      <Sec id="advanced" title={t("insp.secAdvanced")}>
+      <Sec id="advanced" title={t("insp.secAdvanced")}
+        meta={a.context ? t("ctx.advancedMeta", { mode: t(`ctx.modeShort.${a.context}`) }) : undefined}>
         <label className="check">
           <input type="checkbox" checked={spec.start === id} disabled={spec.start === id}
             onChange={() => update((d) => { d.spec.start = id; })} />
@@ -274,6 +275,12 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
               {AUTONOMY.map((k) => <option key={k} value={k}>{t(`autonomy.${k}`)}</option>)}
             </select>
           </Field>
+          {catalog.workspace && catalog.workspace.name !== "studio" && <Field label={t("ctx.agentMode")} hint={t(`ctx.modeHint.${a.context ?? spec.context ?? "index"}`)}>
+            <select value={a.context ?? ""} onChange={(e) => setA((x) => { x.context = (e.target.value || undefined) as AgentRaw["context"]; })}>
+              <option value="">{t("ctx.agentInherit", { mode: t(`ctx.modeOpt.${spec.context ?? "index"}`) })}</option>
+              {(["index", "full", "none"] as const).map((k) => <option key={k} value={k}>{t(`ctx.modeOpt.${k}`)}</option>)}
+            </select>
+          </Field>}
           <Field label={t("insp.reads")}>
             <div className="tools">
               {readable.length === 0 && <span className="muted small">{t("insp.noOtherWriters")}</span>}

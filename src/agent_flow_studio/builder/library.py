@@ -33,7 +33,8 @@ from .spec import SLUG, AgentSpec
 CORE_DIR = Path(__file__).resolve().parent.parent / "agents"
 AGENT_ID = re.compile(SLUG)
 MAX_PROMPT = 100_000
-FLOW_ONLY = ("origin", "join", "max_runs", "prompt", "prompt_file")  # not part of the library
+FLOW_ONLY = ("origin", "join", "max_runs", "prompt", "prompt_file",
+             "context_roots")  # not part of the library (roots belong to a workspace)
 _TITLE = re.compile(r"^[^\x00-\x1f]{1,80}$")
 
 
@@ -96,6 +97,8 @@ def fingerprint(agent: AgentSpec, prompt: str) -> str:
     data = agent.model_dump(mode="json", by_alias=True, exclude={*FLOW_ONLY, "icon"})
     for i in data.get("inputs", {}).values():
         i.pop("from", None)
+    if data.get("context") is None:  # newer fields at their default: the same agent as before
+        data.pop("context", None)
     data["prompt"] = _norm_prompt(prompt)
     blob = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]

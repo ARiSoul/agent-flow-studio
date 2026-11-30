@@ -256,7 +256,7 @@ export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, 
 
       {ctxSuggest && (
         <Card tone="paused" icon="✦" title={t("run.ctxTitle")} ask={t("run.ctxHelp")}>
-          <div className="rp-card-actions"><button className="primary small" onClick={onContext}>{t("run.ctxUpdate")}</button></div>
+          <div className="rp-card-actions"><button className="btn-run small" onClick={onContext}>{t("run.ctxUpdate")}</button></div>
         </Card>)}
     </section>);
 }

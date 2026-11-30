@@ -139,6 +139,8 @@ class ExecutionMixin:
             run.status = "error"
             self._emit(run, {"type": "end", "status": "error",
                              "message": f"{type(e).__name__}: {e}"})
+        finally:
+            engine.compiled.done(engine.run_id)  # its reads are no longer counted
 
     def _on_message(self, run: Run, msg: Any, delegations: dict[str, str], spec: FlowSpec) -> None:
         if isinstance(msg, AssistantMessage):

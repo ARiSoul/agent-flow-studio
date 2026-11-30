@@ -220,12 +220,12 @@ class Draft:
                        "execution": {"type": "string", "enum": ["orchestrator", "graph"]},
                        "max_parallel": {"type": "integer"}, "inputs": _IOMAP,
                        "autonomy": {"type": "string", "enum": ["approve", "approve_prod"]},
-                       "use_context": {"type": "boolean"},
+                       "context": {"type": "string", "enum": ["none", "index", "full"]},
                        "context_update": {"type": "string",
                                           "enum": ["suggest", "always", "never"]}}))
         async def update_flow(a: dict) -> dict:
             for k in ("title", "description", "model", "max_turns", "task", "start", "autonomy",
-                      "execution", "max_parallel", "inputs", "use_context", "context_update"):
+                      "execution", "max_parallel", "inputs", "context", "context_update"):
                 if k in a:
                     d.spec[k] = a[k]
             if "input_label" in a or "input_pattern" in a:

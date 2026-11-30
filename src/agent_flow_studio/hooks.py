@@ -14,7 +14,7 @@ from .config import settings
 if TYPE_CHECKING:
     from .policy import WritePolicy
 
-IO_PREFIX = ("mcp__io__", "mcp__preview__")  # their `agent` argument must be the calling agent
+IO_PREFIX = ("mcp__io__", "mcp__preview__", "mcp__context__")  # their `agent` argument must be the calling agent
 DELEGATION_TOOL = "Agent"
 # "Task" is the old name, still accepted as an alias by the CLI.
 DELEGATION_TOOLS = frozenset({DELEGATION_TOOL, "Task"})
@@ -83,6 +83,8 @@ def _audit_input(name: str, data: Any) -> Any:
         out = {k: v for k, v in data.items() if k not in ("content", "old_string", "new_string")}
         out["chars"] = sum(len(str(data.get(k, ""))) for k in ("content", "new_string"))
         return out
+    if name == "mcp__context__search":  # what an agent looks for is not kept: only how many words
+        return {k: v for k, v in data.items() if k != "words"} | {"words": len(data.get("words") or [])}
     if name == "mcp__connections__http_write" and "body" in data:
         return {**data, "body": str(data["body"])[:500]}
     return data

@@ -234,3 +234,14 @@ def test_the_bar_says_a_run_is_going_and_ctrl_enter_in_a_gate_answers_it(page, m
     expect(gate).to_be_hidden()
     expect(page.get_by_role("tab", name="History 1")).to_be_visible()
     assert page.errors == []
+
+
+def test_a_step_says_where_its_tokens_go(page):
+    start_run(page)
+    gate = page.get_by_role("group", name="Human approval: Check the report")
+    expect(gate).to_be_visible()
+    steps = page.get_by_role("list", name="Steps")
+    steps.get_by_role("button", name="planner done").click()
+    # the fixed prompt of the step's session, estimated from its parts (no workspace context here)
+    expect(steps).to_contain_text(re.compile(r"Prompt at the start ≈ \d"))
+    assert page.errors == []

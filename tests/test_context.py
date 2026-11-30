@@ -101,13 +101,21 @@ def test_the_studio_has_no_context():
 
 
 def test_agents_read_the_context(ws, tmp_path):
-    context.set_section(ws, "app", "The game engine is in src/engine.")
-    spec = FlowSpec.model_validate(FLOW)
+    context.set_section(ws, "app", "The game engine is in src/engine.\n\n### Tests\nRun pytest in tests/.")
     with workspaces.using(ws):
-        prompt = compile_agent(spec, tmp_path, "coder").system_prompt
-        assert "## Workspace context" in prompt and "src/engine" in prompt
-        off = FlowSpec.model_validate({**FLOW, "use_context": False})
-        assert "Workspace context" not in compile_agent(off, tmp_path, "coder").system_prompt
+        full = FlowSpec.model_validate({**FLOW, "context": "full"})
+        prompt = compile_agent(full, tmp_path, "coder").system_prompt
+        assert "## Workspace context" in prompt and "Run pytest in tests/." in prompt
+        # the default is an index: what is there, read on demand; never the text itself
+        index = compile_agent(FlowSpec.model_validate(FLOW), tmp_path, "coder")
+        assert "`app`" in index.system_prompt and "Tests" in index.system_prompt
+        assert "Run pytest in tests/." not in index.system_prompt
+        assert "mcp__context__read" in index.allowed_tools and "context" in index.mcp_servers
+        off = FlowSpec.model_validate({**FLOW, "use_context": False})  # an older flow
+        none = compile_agent(off, tmp_path, "coder")
+        assert off.context == "none" and "Workspace context" not in none.system_prompt
+        assert "mcp__context__read" not in none.allowed_tools
+    spec = FlowSpec.model_validate(FLOW)
     assert "Workspace context" not in compile_agent(spec, tmp_path, "coder").system_prompt
 
 
@@ -115,7 +123,7 @@ def test_keeper_flow_is_read_only():
     spec = FlowSpec.model_validate(context.keeper_flow("app"))
     a = spec.agents[context.KEEPER_AGENT]
     assert not [t for t in a.tools if t.split(".")[1] in ("edit", "write", "bash")]
-    assert spec.workspace.root == "app" and not spec.use_context
+    assert spec.workspace.root == "app" and spec.context == "none"
 
 
 # --- the context keeper ------------------------------------------------------------------------

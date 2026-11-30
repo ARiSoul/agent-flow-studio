@@ -35,6 +35,10 @@ export interface Step {
   live?: { out: number; context: number; est: number };
   /** It failed with a temporary error and runs again by itself at `at` (seconds, epoch). */
   retry?: { attempt: number; max: number; at: number; reason: string };
+  /** Its fixed prompt (characters per part: context, body, io, connections, rules…) and what it
+   * read of the workspace context on demand (calls, characters): where its tokens go. */
+  prompt?: Record<string, number>;
+  reads?: { calls: number; chars: number };
   /** Its last failure was a temporary API error (busy, a limit). */
   transient?: boolean;
   /** How many times it ran again by itself after a temporary error (it may then have succeeded). */
@@ -141,11 +145,13 @@ export function stepsOf(spec: FlowRaw, events: Ev[]): Step[] {
         if (e.after_pause) { s.state = "running"; s.end = undefined; const a = cur(s); if (a) a.state = "running"; break; }  // the same attempt goes on
         if (e.task !== "follow-up") { begin(s, e.ts); s.retry = undefined; s.wroteNoRetry = undefined; }  // "ask for more" is not an attempt
         if (e.retry) s.retries += 1;
+        if (e.prompt && typeof e.prompt === "object") s.prompt = e.prompt as Record<string, number>;
         break;
       case "agent_done":
         finish(s, e.error ? "failed" : "done", e.ts, e.error ? String(e.message ?? "") : undefined);
         s.transient = !!e.error && (e.transient === true || TRANSIENT.test(String(e.message ?? "")));
         s.live = undefined;
+        if (e.context_reads && typeof e.context_reads === "object") s.reads = e.context_reads as { calls: number; chars: number };
         break;
       case "retry":  // waits, then runs again by itself
         s.retry = { attempt: Number(e.attempt ?? 1), max: Number(e.max ?? 1), at: Number(e.at ?? 0), reason: String(e.reason ?? "") };
@@ -368,4 +374,15 @@ export function waitedOf(events: Ev[], until?: number): number {
   }
   if (until !== undefined) for (const t of Object.values(open)) total += Math.max(0, until - t);
   return total;
+}
+
+/** Characters to tokens, roughly (≈ 4 characters per token in English text and code). */
+export const charsToTokens = (chars: number) => Math.round(chars / 4);
+
+/** The fixed prompt of a step in tokens: all of it, and the workspace context part. */
+export function promptTokens(p: Record<string, number> | undefined): { all: number; context: number; full?: number } | null {
+  if (!p) return null;
+  const all = Object.entries(p).filter(([k]) => k !== "context_full").reduce((a, [, b]) => a + b, 0);
+  return { all: charsToTokens(all), context: charsToTokens(p.context ?? 0),
+    full: p.context_full ? charsToTokens(p.context_full) : undefined };
 }

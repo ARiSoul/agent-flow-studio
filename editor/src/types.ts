@@ -52,6 +52,9 @@ export interface AgentRaw {
   connections?: string[];
   write_connections?: string[];
   autonomy?: Autonomy | null;
+  /** This agent's workspace context (none = as the flow); context_roots: only these roots. */
+  context?: "none" | "index" | "full";
+  context_roots?: string[];
   inputs?: Record<string, AgentInputRaw>;
   outputs?: Record<string, IOTypeRaw>;
   join?: "all" | "any";
@@ -175,7 +178,10 @@ export interface FlowRaw {
   mcp_servers?: Record<string, McpRaw>;
   autonomy?: Autonomy;
   // studio workspaces: the agents read the workspace context; after a finished run, update it
+  /** @deprecated older flows: false = context "none" */
   use_context?: boolean;
+  /** What the agents get of the workspace context: an index (default), the full text, or none. */
+  context?: "none" | "index" | "full";
   context_update?: "suggest" | "always" | "never";
   workspace?: WorkspaceRaw | null;
   // w, h: the size the person gave the node in cards; compact and avatar keep their own
