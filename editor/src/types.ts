@@ -344,6 +344,9 @@ export interface WorkspaceContext {
   chars?: number;
   limit?: number;
   drafts?: Record<string, HistoryDraft>;  // root → history learned from past sessions, to review
+  /** Skills the agents read on demand: the workspace's own (`skills_dir`) and the roots'. */
+  skills?: { name: string; description: string; chars: number; root: string | null }[];
+  skills_dir?: string | null;
 }
 
 export type SourceState = "new" | "changed" | "learned";
@@ -361,6 +364,8 @@ export interface ContextSources { root: string; folder: string; sessions: Sessio
 export interface HistoryDraft {
   root: string; run: string; section: string; summary: string;
   sessions: Record<string, number>; memory: Record<string, number>; created: number;
+  /** Per source session: its title, kind and date (seconds), to show where a lesson came from. */
+  about?: Record<string, { title: string; kind?: string | null; modified: number }>;
 }
 
 export interface HandoffRun {

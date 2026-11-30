@@ -45,6 +45,19 @@ def config_dir() -> Path:
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
+def delete_session_file(session_id: str) -> int:
+    """Deletes this machine's transcript of one of the studio's own sessions (a learning step:
+    it holds a copy of the text it read). Returns how many files went."""
+    if not SESSION_ID.fullmatch(session_id or ""):
+        return 0
+    n = 0
+    for f in (config_dir() / "projects").glob(f"*/{session_id}.jsonl"):
+        with contextlib.suppress(OSError):
+            f.unlink()
+            n += 1
+    return n
+
+
 def session_cwd(session_id: str) -> str | None:
     """The folder a Claude Code session ran in (its file's `cwd`), to resume it there; None when
     this machine has no such session."""

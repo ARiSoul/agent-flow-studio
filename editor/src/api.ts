@@ -245,6 +245,22 @@ export const api = {
   discardHistory: (root: string) =>
     call<WorkspaceContext>(`/api/context/draft/${encodeURIComponent(root)}`, {
       method: "DELETE", headers: MUTATE }).then((r) => r.data),
+  /** Opens a source session of a root's history in Claude Code (a terminal). */
+  openSource: (root: string, session: string) =>
+    call<{ ok: boolean; command: string }>(`/api/context/sources/${encodeURIComponent(root)}/terminal`, {
+      method: "POST", headers: MUTATE, body: JSON.stringify({ session }) }).then((r) => r.data),
+  skill: (name: string, edit = false) =>
+    call<{ text: string; more: boolean }>(`/api/context/skills/${name.split("/").map(encodeURIComponent).join("/")}${edit ? "?edit=true" : ""}`)
+      .then((r) => r.data),
+  newSkill: (name: string, description: string) =>
+    call<WorkspaceContext & { detail?: string }>("/api/context/skills", {
+      method: "POST", headers: MUTATE, body: JSON.stringify({ name, description }) })
+      .then((r) => { if (r.status === 422) throw new Error(String(r.data.detail)); return r.data; }),
+  saveSkill: (name: string, text: string) =>
+    call<WorkspaceContext & { detail?: string }>(`/api/context/skills/${encodeURIComponent(name)}`, {
+      method: "PUT", headers: MUTATE, body: JSON.stringify({ text }) })
+      .then((r) => { if (r.status === 422) throw new Error(String(r.data.detail)); return r.data; }),
+  openSkills: () => call<{ ok: boolean }>("/api/context/skills-folder", { method: "POST", headers: MUTATE }).then((r) => r.data),
   runs: () => call<{ id: string; input: string; status: string; flow: string }[]>("/api/runs").then((r) => r.data),
   move: (src: string, body: CopyItem & { to: string; new_name?: string | null; replace?: boolean;
     deps?: Record<string, string>; same_secrets?: boolean }) =>

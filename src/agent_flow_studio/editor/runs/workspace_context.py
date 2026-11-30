@@ -4,13 +4,15 @@ A mixin of `Runner` (editor/runner.py): it uses the runner's state through `self
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import shutil
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from ... import claude_sessions, context, workspaces
+from ... import claude_sessions, context, context_sources, workspaces
 from ...builder.compile import (
     compile_graph,
 )
@@ -133,17 +135,11 @@ class ContextMixin:
     @staticmethod
     def _learn_dir() -> Path:
         """Machine-local state of the learning (drafts, what was learned) of this workspace."""
-        return workspaces.scoped(settings.runs_dir) / ".context"
+        return context_sources.learn_dir(workspaces.current())
 
     def learned(self, root: str) -> dict[str, dict[str, float]]:
         """{"sessions": {id: last_modified}, "memory": {file: mtime}} already learned for a root."""
-        try:
-            data = json.loads((self._learn_dir() / "learned.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {"sessions": {}, "memory": {}}
-        got = data.get(root) if isinstance(data, dict) else None
-        got = got if isinstance(got, dict) else {}
-        return {"sessions": dict(got.get("sessions") or {}), "memory": dict(got.get("memory") or {})}
+        return context_sources.learned(workspaces.current(), root)
 
     def drafts(self) -> dict[str, dict[str, Any]]:
         out = {}
@@ -157,8 +153,33 @@ class ContextMixin:
         return out
 
     def discard_draft(self, root: str) -> None:
-        if RUN_ID.fullmatch(root):
-            (self._learn_dir() / f"draft-{root}.json").unlink(missing_ok=True)
+        """Removes a draft and the readers' notes of its run (the work folders of its steps)."""
+        if not RUN_ID.fullmatch(root):
+            return
+        draft = self.drafts().get(root) or {}
+        self._drop_learning([str(c) for c in draft.get("children") or []],
+                            [str(t) for t in draft.get("transcripts") or []])
+        (self._learn_dir() / f"draft-{root}.json").unlink(missing_ok=True)
+
+    @staticmethod
+    def _drop_child(child: str) -> None:
+        """Deletes the work folder of one step of a learning run (its inputs and notes)."""
+        try:
+            d = io_tool.run_dir(child)
+        except ValueError:
+            return
+        if "--" in child and d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+
+    @staticmethod
+    def _drop_source_text(child: str) -> None:
+        """A reader got a copy of a session's text as its input: once it has read it, the copy
+        goes (the session itself stays where Claude Code keeps it)."""
+        with contextlib.suppress(OSError, ValueError):
+            values = io_tool.flow_inputs(child)
+            if "source" in values:
+                values.pop("source")
+                io_tool.save_flow_inputs(child, values)
 
     def apply_draft(self, root: str, section: str) -> None:
         """Saves the reviewed history of a root and records its sources as learned."""
@@ -268,11 +289,36 @@ class ContextMixin:
 
     async def _learn_steps(self, run: Run, root: str, folder: str,
                            sessions: list[dict[str, Any]], memory: list[dict[str, Any]]) -> bool:
+        children: list[str] = []
+        try:
+            ok = await self._learn_inner(run, root, folder, sessions, memory, children)
+        except BaseException:
+            self._drop_learning(children, self._transcripts(run))
+            raise
+        if not ok:
+            self._drop_learning(children, self._transcripts(run))
+        return ok
+
+    @staticmethod
+    def _transcripts(run: Run) -> list[str]:
+        """The Claude Code sessions of a learning's own steps (each holds a copy of its input)."""
+        return sorted({str(e["session_id"]) for e in run.events
+                       if str(e.get("sub") or "").startswith("learn") and e.get("session_id")})
+
+    def _drop_learning(self, children: list[str], transcripts: list[str]) -> None:
+        for child in children:
+            self._drop_child(child)
+        for sid in transcripts:
+            claude_sessions.delete_session_file(sid)
+
+    async def _learn_inner(self, run: Run, root: str, folder: str,
+                           sessions: list[dict[str, Any]], memory: list[dict[str, Any]],
+                           children: list[str]) -> bool:
         ws = workspaces.current()
         sources: list[tuple[str, str, Any]] = [("memory", "Memory notes", None)] if memory else []
         sources += [("session", s["title"] or s["first_prompt"][:60] or s["id"], s)
                     for s in sessions]
-        notes, used_sessions, used_memory = [], {}, {}
+        notes, used_sessions, used_memory, about = [], {}, {}, {}
         for n, (kind, title, s) in enumerate(sources, 1):
             self._emit(run, {"type": "context", "root": root, "status": "running",
                              "mode": "learn", "source": title, "n": n, "of": len(sources)})
@@ -283,10 +329,16 @@ class ContextMixin:
                         await asyncio.to_thread(claude_sessions.digest, s["id"], folder, s))
                 if not text.strip():
                     raise RuntimeError("the source has no conversation text")
-                out = await self._child(run, f"{run.input[:24]}--r{n}", context.reader_flow(),
-                                        context.READER_AGENT,
-                                        {"root": root, "kind": kind, "source": text},
-                                        f"learn:{n}")
+                ref = ("memory" if kind == "memory" else context_sources.session_ref(s["id"]))
+                child = f"{run.input[:24]}--r{n}"
+                children.append(child)
+                try:
+                    out = await self._child(run, child, context.reader_flow(),
+                                            context.READER_AGENT,
+                                            {"root": root, "kind": kind, "ref": ref,
+                                             "source": text}, f"learn:{n}")
+                finally:
+                    self._drop_source_text(child)
                 got = str(out.get("notes") or "").strip()
                 if got and got != "Nothing to keep.":
                     notes.append(f"#### From {kind} `{title}`\n{got}")
@@ -294,6 +346,8 @@ class ContextMixin:
                     used_memory = {m["file"]: m["modified"] for m in memory}
                 else:
                     used_sessions[s["id"]] = s["modified"] or 0
+                    about[s["id"]] = {"title": title, "kind": s.get("kind"),
+                                      "modified": s["modified"] or 0}
                 self._emit(run, {"type": "context", "root": root, "status": "done",
                                  "mode": "learn", "source": title, "n": n, "of": len(sources)})
             except asyncio.CancelledError:
@@ -306,6 +360,7 @@ class ContextMixin:
             return False
         secs = context.sections(ws)
         self._emit(run, {"type": "context", "root": root, "status": "running", "mode": "history"})
+        children.append(f"{run.input[:24]}--h")
         try:
             out = await self._child(
                 run, f"{run.input[:24]}--h", context.historian_flow(root),
@@ -324,7 +379,10 @@ class ContextMixin:
             return False
         draft = {"root": root, "run": run.input, "section": section,
                  "summary": str(out.get("summary") or "")[:500],
-                 "sessions": used_sessions, "memory": used_memory, "created": time.time()}
+                 "sessions": used_sessions, "memory": used_memory, "created": time.time(),
+                 "children": children, "about": about,
+                 "transcripts": self._transcripts(run)}
+        self.discard_draft(root)  # an older draft of this root, and its folders
         d = self._learn_dir()
         d.mkdir(parents=True, exist_ok=True)
         (d / f"draft-{root}.json").write_text(json.dumps(draft, indent=1), encoding="utf-8")

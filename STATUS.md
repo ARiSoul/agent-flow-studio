@@ -16,11 +16,20 @@ terms — no emails —, what was done) and commit + push.
   - The context goes first in the prompt (prompt cache).
   - The Run panel's step facts: prompt at the start in tokens, the context part, what the full
     text would be, parts read on demand, tokens cached.
-- **Next (step 1):** compare one real workspace flow in `index` and `full` mode (cost and quality):
-  extra read turns may cost more than they save on a small context.
-- **Step 2 (later):** the history as short lessons with a pointer to the source Claude Code session
-  (an excerpt read on demand instead of the text); a workspace skills folder (read on demand);
-  delete the temporary digests in `runs/@<ws>/.context/` after a draft is saved.
+- **Token use, step 2 of 2** (done, reviewed by the three reviewers, **not committed yet**):
+  - the history is short lessons, each with a pointer to its source session
+    (`[session 1a2b3c4d]`);
+  - `context.source` reads an excerpt only when needed, masked;
+  - skills: `skills/` of the workspace plus each root's `.claude/skills` (`Root.skills: false`
+    turns them off); the prompt lists names and descriptions, `context.skill` reads one;
+  - the board can create, edit and open skills, and lists each draft's sources with "Open in
+    Claude Code";
+  - the learning deletes its copies (session text, step folders, their transcripts) when the
+    draft is saved, discarded, fails or is stopped;
+  - the step facts say which skills a step read.
+- **Next:** compare one real workspace flow in `index` and `full` mode (cost and quality); try
+  Learn on a real root and check that the lessons point to the right sessions; maybe fold the
+  long context panel (a jump list).
 
 ## Where we stopped earlier (2026-11-28, evening, home machine / account B)
 - **Scheduler, stage 1 of 3** (decided with the user: 3 stages, each reviewed by the three
@@ -742,3 +751,7 @@ start the editor or the CLI (the studio does not read `.env`).
   none/index/full per flow and agent (index by default), `context.read`/`search` tools scoped to
   the agent's roots, context first in the prompt, prompt/context/reads/cache per step in the Run
   panel; reviewed to 10/10 by the three reviewers.
+- 2026-11-30 · home machine (account B) · Workspace context on demand (step 2): history as short
+  lessons with source pointers (`context.source`), workspace and root skills (`context.skill`,
+  create/edit on the board), the learning deletes its copies and transcripts; reviewed by the
+  three reviewers.

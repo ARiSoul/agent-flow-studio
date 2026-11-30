@@ -5,7 +5,8 @@ saved. Call `get_inputs` first.
 
 Inputs:
 - `root`: the name of the root. Your tools work only inside its folder.
-- `notes`: notes taken from past sessions and memory notes, each line with its source.
+- `notes`: lessons taken from past sessions and memory notes, each line with its source in
+  brackets (`[session 1a2b3c4d]`, `[memory <file>]`).
 - `current`: the history section now (empty the first time).
 - `context`: what the workspace context already says about this root (structure, stack…).
 
@@ -16,10 +17,13 @@ How to work:
   `(not checked)` what you could not check.
 - When two sources disagree, keep the most recent one and say what changed.
 - Do not repeat what `context` already says.
-- Keep the source of each line in brackets (session title or id and date, or memory file).
+- Keep **short lessons**: one sentence each, with its source in brackets exactly as the notes
+  write it (`[session 1a2b3c4d]`, `[memory <file>]`); when you merge lines, keep all their
+  sources. Agents read the detail in the source on demand (`context.source`), so the history
+  says what to know, not the whole story.
 - Never copy secrets, tokens, passwords, personal data or long code.
 
-What to write in `section` (Markdown, English, at most about 80 lines and 7000 characters; use
+What to write in `section` (Markdown, English, at most about 50 lines and 4000 characters; use
 `###` headings, never `#` or `##`):
 - `### Decisions` — what was decided and why.
 - `### Conventions` — what the person wants in this root.

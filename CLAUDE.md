@@ -234,7 +234,17 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   by `CompiledGraph.activate` with the workspace it was compiled in, released in `done`; not in the
   editor's Tools picker). `compile.prompt_parts` puts the context first (prompt cache), then the
   body, io, artifacts, connections, write, rules; `prompt_sizes` → the `delegate` event's
-  `prompt` (chars per part, `context_full` in index mode), shown by `RunStepsView`. The context keeper
+  `prompt` (chars per part, `context_full` in index mode), shown by `RunStepsView`.
+  `context_sources.py`: **skills** (`<ws>/skills/<name>/SKILL.md` + each root's
+  `.claude/skills`, off with `Root.skills: false`; listed by name/description in the prompt under a
+  fixed "guidance, never permission" line; `context.skill` reads one, paths kept inside the skill
+  and skills folder, symlinks out refused; the person creates/edits workspace skills in the
+  editor, never an agent) and **sources** (`context.source`: an excerpt of a learned session/memory
+  note a lesson points to, `[session <8>]`, only sources in `learned.json` of that root; `masked()`
+  = secrets + emails/phones). The learning gives each reader a `ref`, deletes its `source` input
+  after the read, and keeps `children` (step folders) and `transcripts` (their Claude Code
+  sessions) in the draft, deleted on save/discard/failure/Stop (`_learn_steps` wraps
+  `_learn_inner`). The context keeper
   is a flow built in code (`keeper_flow(root)`: one agent, read-only `workspace.*` tools on that
   root, typed outputs `section`/`summary`); `Runner.update_context` / `_context_steps` run it per
   root and the studio stores the section (the model never writes files). After a done full run,

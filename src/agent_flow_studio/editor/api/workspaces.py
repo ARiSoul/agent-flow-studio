@@ -2,6 +2,7 @@
 copying between workspaces and hand-offs."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,8 @@ import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import ValidationError
 
-from ... import context, workspaces
+from ... import claude_sessions, context, workspaces
+from ... import context_sources as ctx_sources
 from ...builder.compile import flow_locations
 from ...builder.library import LibraryError
 from ...builder.spec import FlowSpec
@@ -31,6 +33,7 @@ from .common import (
     NewWorkspace,
     _audit_event,
     _flow_dir,
+    _open_folder,
     _run_call,
 )
 
@@ -145,7 +148,8 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         return {"studio": False, "file": str(ws.folder / context.CONTEXT_FILE) if ws.folder else None,
                 "sections": context.sections(ws), "roots": context.roots_state(ws),
                 "chars": len(context.context_text(ws, limit=10**9)), "limit": context.MAX_PROMPT,
-                "drafts": runner.drafts()}
+                "drafts": runner.drafts(), "skills": ctx_sources.list_skills(ws),
+                "skills_dir": str(ws.folder / ctx_sources.SKILLS_DIR) if ws.folder else None}
 
     # --- learning from past Claude Code sessions (see claude_sessions.py) -----------------------
     def _learn_body(body: dict[str, Any]) -> tuple[str, list[str], list[str]]:
@@ -189,6 +193,69 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     def context_discard_draft(root: str) -> dict[str, Any]:
         runner.discard_draft(root)
         return get_context()
+
+    def _learned_or_draft(root: str, session: str) -> str:
+        """A session this root learned or a draft of it came from (never any other)."""
+        known = set(runner.learned(root)["sessions"]) | set(
+            (runner.drafts().get(root) or {}).get("sessions") or {})
+        if session not in known:
+            raise HTTPException(404, "not a source of this root's history")
+        return session
+
+    @app.post("/api/context/sources/{root}/terminal", dependencies=[Depends(csrf)])
+    def context_source_terminal(root: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Opens a source session of a root's history in Claude Code (a terminal), to check it."""
+        sid = _learned_or_draft(root, str(body.get("session") or ""))
+        try:
+            folder = runner._root_folder(root)
+        except RunError as e:
+            raise HTTPException(e.status, str(e)) from e
+        cwd = claude_sessions.session_cwd(sid) or folder
+        try:
+            claude_sessions.open_terminal(sid, cwd)
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"ok": True, "command": claude_sessions.resume_command(sid, cwd, sys.platform == "win32")}
+
+    # --- skills the agents read on demand (context_sources.py) ---------------------------------
+    @app.get("/api/context/skills/{name:path}")
+    def context_skill(name: str, edit: bool = False) -> dict[str, Any]:
+        try:
+            if edit:  # the person edits one of the workspace's own skills
+                return {"text": ctx_sources.own_skill_text(workspaces.current(), name),
+                        "more": False}
+            part = ctx_sources.read_skill(workspaces.current(), name, None)
+        except (ValueError, OSError) as e:
+            raise HTTPException(404, str(e)) from e
+        return part
+
+    @app.put("/api/context/skills/{name}", dependencies=[Depends(csrf)])
+    def context_save_skill(name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """The person edits a workspace skill's SKILL.md in the studio."""
+        try:
+            ctx_sources.save_skill(workspaces.current(), name, str(body.get("text") or ""))
+        except (ValueError, OSError) as e:
+            raise HTTPException(422, str(e)) from e
+        return get_context()
+
+    @app.post("/api/context/skills", dependencies=[Depends(csrf)])
+    def context_new_skill(body: dict[str, Any]) -> dict[str, Any]:
+        """The person adds a skill to the workspace: a SKILL.md from a template, to fill in."""
+        try:
+            path = ctx_sources.new_skill(workspaces.current(), str(body.get("name") or ""),
+                                         str(body.get("description") or ""))
+        except (ValueError, OSError) as e:
+            raise HTTPException(422, str(e)) from e
+        return {**get_context(), "created": str(path)}
+
+    @app.post("/api/context/skills-folder", dependencies=[Depends(csrf)])
+    def context_open_skills() -> dict[str, Any]:
+        try:
+            folder = ctx_sources.skills_folder(workspaces.current())
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        _open_folder(folder)
+        return {"ok": True, "folder": str(folder)}
 
     @app.put("/api/context/{name}", dependencies=[Depends(csrf)])
     def set_context(name: str, body: dict[str, Any]) -> dict[str, Any]:

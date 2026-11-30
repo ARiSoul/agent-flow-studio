@@ -397,12 +397,12 @@ def reader_flow() -> dict[str, Any]:
         "start": READER_AGENT, "context": "none", "context_update": "never",
         "inputs": {"root": {"type": "text"},
                    "kind": {"type": "choice", "options": ["session", "memory"]},
-                   "source": {"type": "markdown"}},
+                   "ref": {"type": "text"}, "source": {"type": "markdown"}},
         "agents": {READER_AGENT: {
             "description": "Reads a past Claude Code session or memory notes and keeps the "
                            "decisions, conventions, known problems and open work.",
             "prompt": _prompt(READER_AGENT), "tools": [], "max_turns": 10,
-            "inputs": {k: {"from": f"input.{k}"} for k in ("root", "kind", "source")},
+            "inputs": {k: {"from": f"input.{k}"} for k in ("root", "kind", "ref", "source")},
             "outputs": {"notes": {"type": "markdown", "label": "What to keep"}},
         }},
     }

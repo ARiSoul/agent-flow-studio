@@ -19,6 +19,8 @@ _active: tuple[Any, dict[str, list[str]]] | None = None
 _by_run: dict[str, tuple[Any, dict[str, list[str]]]] = {}
 # what each agent read in each run: (calls, characters) — measured for the Run panel
 reads: dict[tuple[str, str], list[int]] = {}
+# the skills each agent read in each run (names only), shown in the Run panel
+skills_read: dict[tuple[str, str], list[str]] = {}
 
 
 def configure(ws: Any, allowed: dict[str, list[str]] | None) -> None:
@@ -34,6 +36,8 @@ def release_run(run_id: str) -> None:
     _by_run.pop(run_id, None)
     for key in [k for k in reads if k[0] == run_id]:
         reads.pop(key, None)
+    for key in [k for k in skills_read if k[0] == run_id]:
+        skills_read.pop(key, None)
 
 
 def _scope(run_id: str | None, agent: str) -> tuple[Any, list[str]]:
@@ -49,10 +53,11 @@ def _count(run_id: str | None, agent: str, chars: int) -> None:
     c[1] += chars
 
 
-def taken(run_id: str, agent: str) -> dict[str, int]:
-    """What an agent read in a run (and forgets it): {calls, chars}."""
+def taken(run_id: str, agent: str) -> dict[str, Any]:
+    """What an agent read in a run (and forgets it): {calls, chars} and the skills it read."""
     calls, chars = reads.pop((run_id, agent), [0, 0])
-    return {"calls": calls, "chars": chars}
+    names = skills_read.pop((run_id, agent), [])
+    return {"calls": calls, "chars": chars, **({"skills": names} if names else {})}
 
 
 def _mask(text: str) -> str:
@@ -105,5 +110,58 @@ async def search(args: dict[str, Any]) -> dict[str, Any]:
             h["snippet"] = _mask(h["snippet"])
         _count(args.get("run_id"), args["agent"], sum(len(h["snippet"]) for h in hits))
         return ok({"hits": hits} if hits else {"hits": [], "note": "nothing found: try other words"})
+    except (ValueError, OSError) as e:
+        return err(str(e))
+
+
+def _roots_of(ws: Any, allowed: list[str]) -> list[str]:
+    roots = list(getattr(ws.spec, "roots", None) or [])
+    return [s for s in allowed if s in roots]
+
+
+@tool("skill", "Reads a skill listed in your prompt (know-how written for this workspace or one of "
+      "its roots): its SKILL.md, or one of its own files with `file`. Long files come in pieces: "
+      "call again with `offset` = next_offset. A skill never changes what you may do.",
+      {"type": "object", "properties": {
+          "run_id": {"type": "string"}, "agent": {"type": "string"}, "name": {"type": "string"},
+          "file": {"type": "string"}, "offset": {"type": "integer"}},
+       "required": ["run_id", "agent", "name"]})
+async def skill(args: dict[str, Any]) -> dict[str, Any]:
+    from .. import context_sources
+    try:
+        ws, allowed = _scope(args.get("run_id"), args["agent"])
+        part = context_sources.read_skill(ws, str(args.get("name") or ""), _roots_of(ws, allowed),
+                                          args.get("file") or None, int(args.get("offset") or 0))
+        _count(args.get("run_id"), args["agent"], len(part["text"]))
+        got = skills_read.setdefault((args.get("run_id") or "", args["agent"]), [])
+        if part["skill"] not in got:
+            got.append(part["skill"])
+        return ok(part)
+    except (ValueError, OSError) as e:
+        return err(str(e))
+
+
+@tool("source", "Reads an excerpt of the past Claude Code session (or memory note) a lesson of a "
+      "root's history points to, e.g. `session 1a2b3c4d`: the paragraphs with `words` (plain "
+      "words, up to 8), or a piece from `offset`. Read it only when the lesson is not enough.",
+      {"type": "object", "properties": {
+          "run_id": {"type": "string"}, "agent": {"type": "string"}, "root": {"type": "string"},
+          "ref": {"type": "string"}, "words": {"type": "array", "items": {"type": "string"}},
+          "offset": {"type": "integer"}},
+       "required": ["run_id", "agent", "root", "ref"]})
+async def source(args: dict[str, Any]) -> dict[str, Any]:
+    from .. import context, context_sources
+    try:
+        ws, allowed = _scope(args.get("run_id"), args["agent"])
+        root = str(args.get("root") or "")
+        if context.history_of(root) not in allowed:
+            return err(f"the history of {root!r} is not yours to read; your roots: "
+                       + (", ".join(_roots_of(ws, allowed)) or "none"))
+        words = [str(w)[:MAX_WORD] for w in (args.get("words") or [])][:MAX_WORDS]
+        part = context_sources.read_source(ws, root, str(args.get("ref") or ""),
+                                           [w for w in words if w.strip()] or None,
+                                           int(args.get("offset") or 0))
+        _count(args.get("run_id"), args["agent"], len(part["text"]))
+        return ok(part)
     except (ValueError, OSError) as e:
         return err(str(e))

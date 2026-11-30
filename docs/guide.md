@@ -279,7 +279,13 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   root). An agent only reads the sections of its roots. The context goes first in the prompt, so
   the model API's prompt cache reuses it. In the Run panel each step says its prompt at the start
   in tokens, how much of it is the context (and what the full text would be), how many parts it
-  read on demand and how much it cached.
+  read on demand, which skills and how much it cached.
+- **Skills**: know-how in the Claude Code skill format (`<name>/SKILL.md` with a `name` and a
+  `description`). The workspace's own skills live in its `skills/` folder (**+ New skill…** on the
+  board makes one from a template and opens it to edit; **Open skills folder**); a root's Claude
+  Code skills (`.claude/skills`, turned off with `skills: false` on the root) count too. The prompt
+  lists only their names and descriptions; an agent reads one with `context.skill` when a task
+  needs it. A skill is guidance, never permission, and nothing in it runs.
   The **context keeper** (a system agent with read-only tools on one root) writes it: **Explore**
   per root on the board (offered when you add a root; **Browse…** picks the folder), **Update
   workspace context** (what changed since the last commit, plus what a run did), and after each
@@ -294,7 +300,13 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   conventions, known problems and open work; then the **history keeper** (read-only tools on the
   root) checks them against the code and drafts the root's **history** section. You review and
   edit the draft before it is saved in `context.md` (`<root>.history`, after the root's section;
-  agents get it last, so a long context drops it first). Which sessions were learned is kept on
+  agents get it last, so a long context drops it first). The history is short lessons, each ending
+  with its source (`[session 1a2b3c4d]`, `[memory <file>]`); **Sources** under the draft lists them
+  with their title and date, and **Open in Claude Code** opens one to check it. An agent reads an
+  excerpt of a source with `context.source` only when a lesson is not enough (emails, phone
+  numbers and secret-like text masked). The copies a learning makes (the session text given to
+  each reader, the steps' folders and their Claude Code transcripts) are deleted when the draft is
+  saved or discarded, or when the learning fails or is stopped. Which sessions were learned is kept on
   the machine (`runs/@<ws>/.context/`), so next time only new or changed ones are offered.
 - **Copy and duplicate**: **Copy to…** on a flow, an agent of a flow, a library agent, a connector
   or selected variables/environments copies it to another workspace (or duplicates it in the same

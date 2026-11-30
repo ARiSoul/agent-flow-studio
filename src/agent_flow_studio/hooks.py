@@ -83,7 +83,7 @@ def _audit_input(name: str, data: Any) -> Any:
         out = {k: v for k, v in data.items() if k not in ("content", "old_string", "new_string")}
         out["chars"] = sum(len(str(data.get(k, ""))) for k in ("content", "new_string"))
         return out
-    if name == "mcp__context__search":  # what an agent looks for is not kept: only how many words
+    if name in ("mcp__context__search", "mcp__context__source"):  # the words are not kept: how many
         return {k: v for k, v in data.items() if k != "words"} | {"words": len(data.get("words") or [])}
     if name == "mcp__connections__http_write" and "body" in data:
         return {**data, "body": str(data["body"])[:500]}

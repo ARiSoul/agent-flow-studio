@@ -38,7 +38,7 @@ export interface Step {
   /** Its fixed prompt (characters per part: context, body, io, connections, rules…) and what it
    * read of the workspace context on demand (calls, characters): where its tokens go. */
   prompt?: Record<string, number>;
-  reads?: { calls: number; chars: number };
+  reads?: { calls: number; chars: number; skills?: string[] };
   /** Its last failure was a temporary API error (busy, a limit). */
   transient?: boolean;
   /** How many times it ran again by itself after a temporary error (it may then have succeeded). */
@@ -151,7 +151,7 @@ export function stepsOf(spec: FlowRaw, events: Ev[]): Step[] {
         finish(s, e.error ? "failed" : "done", e.ts, e.error ? String(e.message ?? "") : undefined);
         s.transient = !!e.error && (e.transient === true || TRANSIENT.test(String(e.message ?? "")));
         s.live = undefined;
-        if (e.context_reads && typeof e.context_reads === "object") s.reads = e.context_reads as { calls: number; chars: number };
+        if (e.context_reads && typeof e.context_reads === "object") s.reads = e.context_reads as { calls: number; chars: number; skills?: string[] };
         break;
       case "retry":  // waits, then runs again by itself
         s.retry = { attempt: Number(e.attempt ?? 1), max: Number(e.max ?? 1), at: Number(e.at ?? 0), reason: String(e.reason ?? "") };

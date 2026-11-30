@@ -113,6 +113,7 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
                 {promptTokens(s.prompt)!.context ? `, ${t("rp.promptContext", { n: count(promptTokens(s.prompt)!.context) })}` : ""}
                 {promptTokens(s.prompt)!.full ? ` (${t("rp.promptFull", { n: count(promptTokens(s.prompt)!.full!), now: count(promptTokens(s.prompt)!.context) })})` : ""}</span>}
               {s.reads && <span title={t("rp.readsTitle")}>{i18n.tn("rp.readsN", s.reads.calls, { n: count(charsToTokens(s.reads.chars)) })}</span>}
+              {s.reads?.skills?.length ? <span>{t("rp.skillsRead", { names: s.reads.skills.join(", ") })}</span> : null}
               {m && <span title={m}>{t("rp.model")} <span className="mono">{shortModel(m)}</span></span>}
               {s.state === "running" && s.live && <span title={t("rp.liveTitle")}>{t("rp.live", { out: count(s.live.out), ctx: count(s.live.context) })}
                 {est ? ` · ${t("rp.liveCost", { cost: usd(s.live.est) })}` : ""}</span>}

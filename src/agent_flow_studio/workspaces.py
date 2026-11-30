@@ -70,6 +70,7 @@ def _check_vars(vars_: dict[str, str]) -> dict[str, str]:
 class Root(_Strict):
     path: str = Field(min_length=1, max_length=500)  # relative to the workspace home, or absolute
     description: str = ""
+    skills: bool = True  # its Claude Code skills (.claude/skills) are offered to the agents
 
 
 class Environment(_Strict):

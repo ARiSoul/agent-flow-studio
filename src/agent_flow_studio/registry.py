@@ -14,7 +14,7 @@ _GROUPS = {
     # a look at the workspace's web app (preview.url): a screenshot and its console errors
     "preview": [preview.screenshot],
     # the workspace context on demand (the prompt has its index only)
-    "context": [context_tools.read, context_tools.search],
+    "context": [context_tools.read, context_tools.search, context_tools.skill, context_tools.source],
     **LOADED.tool_groups,
 }
 

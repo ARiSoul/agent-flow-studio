@@ -107,6 +107,21 @@ textarea.grow { resize: vertical; min-height: 3em; max-height: 70vh; overflow-y:
 .ctx-panel h3 { margin: 4px 0; }
 .ctx-roots td.ok { color: var(--ok); }
 .ctx-section { margin: 4px 0; }
+.ctx-panel { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.ctx-skills-block { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.ctx-skills-title { margin: 0 0 2px; font-size: 13px; }
+.ctx-skills { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ctx-skills summary { cursor: pointer; }
+.ctx-skill-ws { background: var(--accent-soft); }
+.ctx-skill-root { background: var(--panel-2); }
+.ctx-skill-text { white-space: pre-wrap; max-height: 260px; overflow: auto; background: var(--panel-2);
+  padding: 6px 8px; border-radius: 6px; font-size: 12px; }
+.ctx-sources ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ctx-source-head { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.ctx-source-facts { display: flex; align-items: baseline; gap: 8px; font-size: 11px; color: var(--muted); }
+.ctx-source-facts button { margin-left: auto; }
+.ctx-skill-edit { width: 100%; }
+.ctx-draft-mark { color: var(--human); }
 .ctx-section textarea { width: 100%; }
 td.nowrap { white-space: nowrap; }
 .node.system { border: 1px dashed var(--accent); background: var(--panel-2); border-radius: 8px; padding: 8px 10px;
