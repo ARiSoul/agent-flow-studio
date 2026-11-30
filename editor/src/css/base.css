@@ -104,6 +104,9 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .chat-tool { font-size: 11px; color: var(--muted); padding-left: 4px; }
 .chat-tool.edit { color: var(--accent); }
 .chat-input { border-top: 1px solid var(--border); padding: 8px 10px; }
+.chat-row { display: flex; align-items: flex-end; gap: 6px; }
+.chat-row textarea { flex: 1; min-width: 0; }
+.chat-row button { flex: none; }
 .chat-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; margin-top: 6px; }
 .chat-actions button { white-space: nowrap; }
 .chat-actions .muted { margin-right: auto; }
@@ -245,7 +248,7 @@ button.danger.strong { background: var(--stop); border-color: var(--stop); color
 .node.run-skipped { opacity: .6; border-style: dashed; }
 
 /* inspector: typed value editors (IOEditors.tsx) */
-textarea.bad, select.bad { border-color: var(--bad); }
+textarea.bad, select.bad, input.bad { border-color: var(--bad); }
 .io-list { margin: 6px 0 10px; }
 .io-row { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
 .io-row.hl { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }

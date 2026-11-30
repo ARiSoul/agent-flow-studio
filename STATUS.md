@@ -5,9 +5,25 @@ update "Current state" and "Next steps", add a line to the "Log" (date, machine/
 terms — no emails —, what was done) and commit + push.
 
 ## Where we stopped (2026-11-30, home machine / account B)
+- **Library agent assistant** (asked by the user: "describe the new agent I want and an assistant
+  helps me create it"; generic agents first, then flows that reuse them). Done and reviewed by
+  DevOps, designer and end user (design in
+  `docs/superpowers/specs/2026-11-30-library-agent-assistant-design.md`, plan in
+  `docs/superpowers/plans/2026-11-30-library-agent-assistant.md`), committed and pushed (with the agent icon fix: an `eye` icon, unknown icon names refused):
+  - an Assistant panel in the Agent library window (`lib_assistant.py`, `POST /api/assist/library`,
+    chat `@library`): it checks the library for overlap, proposes generic agents (inputs for the
+    knobs, tools with reasons, structured prompts), "Fill the form" + Save by the person;
+  - one proposal check for both assistants (`library_proposal.py`, all problems at once);
+  - `library.check` now refuses secret-like text and an unknown provider prefix; typed definitions
+    refuse YAML aliases;
+  - the window: problems under their field once touched, a draft row, "Discard draft", "Replaces"
+    cards that list the changes, "☆ Save as command" and Send beside the text box in every chat.
+- **Next (library assistant):** try it with the real model on two or three agents; maybe a
+  `choice` type with options for library inputs; maybe buttons for the overlap question.
+- **Steps 1 and 2 of the token plan are committed and pushed** (05b38de, 22174a0).
 - **Token use of the workspace context, step 1 of 2** (asked by the user: the context and the
   history must not go whole in every prompt). Done and reviewed to 10/10 by DevOps, designer and
-  end user (3 rounds), **not committed yet**:
+  end user (3 rounds), committed (05b38de):
   - `context` per flow and per agent: `index` (the new **default**: one line per section with its
     size and headings) · `full` · `none`; `context_roots` per agent. **Behaviour change:** existing
     workspace flows go from the full text to the index.
@@ -16,7 +32,7 @@ terms — no emails —, what was done) and commit + push.
   - The context goes first in the prompt (prompt cache).
   - The Run panel's step facts: prompt at the start in tokens, the context part, what the full
     text would be, parts read on demand, tokens cached.
-- **Token use, step 2 of 2** (done, reviewed by the three reviewers, **not committed yet**):
+- **Token use, step 2 of 2** (done, reviewed by the three reviewers, committed in 22174a0):
   - the history is short lessons, each with a pointer to its source session
     (`[session 1a2b3c4d]`);
   - `context.source` reads an excerpt only when needed, masked;
@@ -755,3 +771,7 @@ start the editor or the CLI (the studio does not read `.env`).
   lessons with source pointers (`context.source`), workspace and root skills (`context.skill`,
   create/edit on the board), the learning deletes its copies and transcripts; reviewed by the
   three reviewers.
+- 2026-11-30 · home machine (account B) · Library agent assistant: an Assistant panel in the Agent
+  library window that proposes generic agents ("Fill the form", the person saves); one proposal
+  check for both assistants; library.check refuses secret-like text and unknown providers;
+  reviewed by the three reviewers.

@@ -374,7 +374,23 @@ link. **Save to library…** stores any agent of a flow in your local library. T
 knows the library too: it checks it before writing a new agent and copies one when it fits. It
 can also **create or edit** library agents (from scratch, from an agent of the flow or from a
 library agent): it shows the proposal in the chat and you save it with "Save to library" — the
-assistant itself never writes to the library. Built-in and extension agents are read only (edit
+assistant itself never writes to the library.
+
+**Designing agents with the assistant.** The Agent library window (palette → **Manage**) has
+its own **Assistant** panel ("+ New agent" opens it; the **Assistant** button shows or hides it).
+Describe the agent you want: what it does, what it gets and what it gives back. The assistant
+checks the library first — when an agent already does most of it, it says so and asks whether to
+start from it — asks at most a few questions, then proposes a generic agent: values that change
+from one use to another become inputs (optional ones with a default), the tools the job needs
+with a reason for each, and a structured prompt (steps, output, rules with evidence). The
+proposal is a card in the chat; **Fill the form** puts it in the form and you press **Save**.
+Ask for changes in the same conversation: each new proposal starts from the form. Filling only
+asks "Discard your changes?" when you typed in the form since the last fill. A proposal for an
+agent that already exists says **Replaces <id>** and lists what changes. You choose where to keep
+it in the form; the assistant never saves, never picks `auto` and never puts secrets in an agent
+(the library refuses text that looks like a key, token or password). Flows then add the agent from
+the sidebar's library and link its inputs; a detail for one flow goes in that flow's input value
+or in its copy (shown as "changed in this flow"). Built-in and extension agents are read only (edit
 a copy under a new id). Library agents only use catalog tools (external MCPs belong to a flow).
 
 Sources: built-in generic agents in `src/agent_flow_studio/agents/<id>/` (`agent.yaml` +

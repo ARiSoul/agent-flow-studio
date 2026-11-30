@@ -28,6 +28,7 @@ const P: Record<string, string[]> = {
   user: ["M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"],
   gear: ["M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
     "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3", "M5 5l2 2", "M17 17l2 2", "M5 19l2-2", "M17 7l2-2"],
+  eye: ["M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"],
   hand: ["M8 11V5a1.5 1.5 0 0 1 3 0v5", "M11 10V4a1.5 1.5 0 0 1 3 0v6", "M14 10V5.5a1.5 1.5 0 0 1 3 0V14",
     "M8 11l-1.5-1.5a1.5 1.5 0 0 0-2.1 2.1L9 17c1.2 1.6 2.6 3 5 3h.5a4.5 4.5 0 0 0 4.5-4.5V14"],
   stop: ["M8 3h8l5 5v8l-5 5H8l-5-5V8z", "M9 9l6 6", "M15 9l-6 6"],
@@ -54,8 +55,10 @@ export function Icon({ id, size = 18, className }: { id: string; size?: number; 
 
 /** An agent's icon: a built-in id, a short text (emoji), or the robot. */
 export function AgentIcon({ icon, size = 18, className }: { icon?: string | null; size?: number; className?: string }) {
-  if (icon && !(icon in P)) {
+  // a word that is not one of the icons (a typo, an old name) shows the default icon, never the word
+  const word = !!icon && /^[A-Za-z][\w-]*$/.test(icon);
+  if (icon && !(icon in P) && !word) {
     return <span className={`icon-text ${className ?? ""}`} style={{ fontSize: size * 0.9, lineHeight: 1 }}>{icon}</span>;
   }
-  return <Icon id={icon || "robot"} size={size} className={className} />;
+  return <Icon id={icon && icon in P ? icon : "robot"} size={size} className={className} />;
 }

@@ -30,7 +30,8 @@ from claude_agent_sdk import (
 from ..builder.catalog import BUILTIN_TOOLS, CONTRACTS
 from ..builder.compile import DISALLOWED
 from ..builder.library import LibraryError, agent_data, copy_into, list_agents, refresh_copy
-from ..builder.library import check as check_library_agent
+from ..builder.library_proposal import propose as propose_agent
+from ..builder.spec import AGENT_ICONS
 from ..claude_sessions import mark_ours
 from ..config import settings
 from ..hooks import DELEGATION_TOOLS, make_guard, make_hooks
@@ -61,6 +62,8 @@ _IOTYPE = {"type": "object", "properties": {
     # flow inputs: the output of another flow that usually gives the value ("Fill from a run")
     "source": {"type": "object", "properties": {"flow": _STR, "output": _STR}}}}
 _IOMAP = {"type": "object", "additionalProperties": _IOTYPE}
+# an agent's icon: one of the editor's icons or one emoji (an unknown name shows the default icon)
+_ICON = {"type": "string", "description": "one of: " + ", ".join(AGENT_ICONS) + "; or one emoji"}
 _ACTION = {"type": "object", "properties": {
     "connector": {"type": "string"}, "name": {"type": "string"},
     "params": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -133,6 +136,23 @@ def _connections_info() -> dict[str, Any]:
         return {"error": str(e)}
 
 
+def catalog_info() -> dict[str, Any]:
+    """Built-in tools, contracts with their fields, models and providers (both assistants)."""
+    return {
+        "tools": {t.id: t.description for t in BUILTIN_TOOLS.values()},
+        "contracts": {c: _contract_fields(c) for c in CONTRACTS},
+        "models": ["inherit", "sonnet", "opus", "haiku"]
+        + [f"{pv['name']}/{m}" for pv in provider_summary() if not pv.get("error")
+           for m in pv["models"]],
+        "providers": [{k: pv.get(k) for k in ("name", "kind", "title", "key", "priced")}
+                      for pv in provider_summary() if not pv.get("error")],
+        "model_rules": "A model `<provider>/<model>` runs on that provider of this "
+                       "machine; without a prefix it runs on the default sign-in. Only "
+                       "use a provider listed here, and only when the person asks for "
+                       "it. Orchestrator flows: all agents on the flow's provider.",
+    }
+
+
 class Draft:
     """Flow draft ({spec, prompts}) and the tools that change it."""
 
@@ -181,17 +201,7 @@ class Draft:
               _schema({}))
         async def view_catalog(_: dict) -> dict:
             return ok({
-                "tools": {t.id: t.description for t in BUILTIN_TOOLS.values()},
-                "contracts": {c: _contract_fields(c) for c in CONTRACTS},
-                "models": ["inherit", "sonnet", "opus", "haiku"]
-                + [f"{pv['name']}/{m}" for pv in provider_summary() if not pv.get("error")
-                   for m in pv["models"]],
-                "providers": [{k: pv.get(k) for k in ("name", "kind", "title", "key", "priced")}
-                              for pv in provider_summary() if not pv.get("error")],
-                "model_rules": "A model `<provider>/<model>` runs on that provider of this "
-                               "machine; without a prefix it runs on the default sign-in. Only "
-                               "use a provider listed here, and only when the person asks for "
-                               "it. Orchestrator flows: all agents on the flow's provider.",
+                **catalog_info(),
                 "configured_connections": _connections_info(),
                 "flow_external_mcps": {n: m.get("tools", [])
                                        for n, m in (d.spec.get("mcp_servers") or {}).items()},
@@ -260,7 +270,7 @@ class Draft:
                        "reads": _STRS, "writes": _WRITES, "connections": _STRS,
                        "write_connections": _STRS, "inputs": _AGENT_INPUTS, "outputs": _IOMAP,
                        "join": {"type": "string", "enum": ["all", "any"]},
-                       "max_runs": {"type": "integer"}, "icon": _STR, "action": _ACTION,
+                       "max_runs": {"type": "integer"}, "icon": _ICON, "action": _ACTION,
                        "subflow": _SUBFLOW,
                        "autonomy": {"type": "string", "enum": ["approve", "approve_prod"]}},
                       ["name"]))
@@ -511,7 +521,7 @@ class Draft:
               _schema({"id": _STR, "title": _STR, "from_agent": _STR, "from_library": _STR,
                        "description": _STR, "prompt": _STR, "tools": _STRS, "model": _STR,
                        "max_turns": {"type": "integer"}, "skills": _STRS, "writes": _WRITES,
-                       "inputs": _AGENT_INPUTS, "outputs": _IOMAP, "icon": _STR,
+                       "inputs": _AGENT_INPUTS, "outputs": _IOMAP, "icon": _ICON,
                        "autonomy": {"type": "string", "enum": ["approve", "approve_prod"]}},
                       ["id"]))
         async def propose_library_agent(a: dict) -> dict:
@@ -534,20 +544,16 @@ class Draft:
                         return err(f"library agent {a['from_library']!r} does not exist")
                     base = {k: v for k, v in agent_data(la).items() if k != "prompt"}
                     prompt, title = la.prompt, title or la.title
-                for k in ("description", "tools", "model", "max_turns", "skills", "writes",
-                          "inputs", "outputs", "icon", "autonomy"):
-                    if k in a:
-                        base[k] = a[k]
-                prompt = a.get("prompt", prompt)
-                c = check_library_agent(a["id"], title, base, prompt)
             except LibraryError as e:
                 return err(str(e))
-            d.library_proposals[c.id] = {
-                "id": c.id, "title": c.title, "exists": c.exists, "notes": c.notes,
-                "agent": c.data, "prompt": c.prompt}
-            what = "replaces the local library agent" if c.exists else "new library agent"
-            notes = f" Notes: {'; '.join(c.notes)}." if c.notes else ""
-            return ok(f"Proposal {c.id!r} ready ({what}). The user saves it with the button in "
+            r = propose_agent(a["id"], title, base, prompt, a)
+            if not r["ok"]:
+                return err("; ".join(r["problems"]))
+            c = r["proposal"]
+            d.library_proposals[c["id"]] = c
+            what = "replaces the local library agent" if c["exists"] else "new library agent"
+            notes = f" Notes: {'; '.join(c['notes'])}." if c["notes"] else ""
+            return ok(f"Proposal {c['id']!r} ready ({what}). The user saves it with the button in "
                       f"the chat; it is not saved yet.{notes}")
 
         @tool("view_workspace", "The studio workspace this flow is in: its variables "

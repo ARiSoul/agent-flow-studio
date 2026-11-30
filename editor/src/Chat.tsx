@@ -7,10 +7,13 @@ import { ChatHistory, newChatId } from "./ChatHistory";
 import { Markdown } from "./Markdown";
 import { CommandBar, CommandsManager, useCommandForm } from "./Commands";
 import type { AgentRaw, Doc, SavedCommand, Validation } from "./types";
+import { changesOf } from "./libFill";
 import { ProposalCard, type WsProposal } from "./WsProposals";
 
-/** An agent proposed by the assistant for the library (saved only by the user). */
-type Proposal = { id: string; title: string; exists: boolean; notes: string[]; agent: AgentRaw; prompt: string };
+/** An agent proposed by the assistant for the library (saved only by the user). The library
+ * window's assistant also sends the definition as YAML and the form's location. */
+export type Proposal = { id: string; title: string; exists: boolean; notes: string[]; agent: AgentRaw; prompt: string;
+  agent_yaml?: string; location?: string };
 
 type Item =
   | { kind: "user"; text: string; cmd?: string }
@@ -31,10 +34,23 @@ type Event =
 
 const SUGGESTIONS = ["chat.suggest1", "chat.suggest2", "chat.suggest3", "chat.suggest4"] as const;
 const WS_SUGGESTIONS = ["wsa.suggest1", "wsa.suggest2", "wsa.suggest3", "wsa.suggest4"] as const;
+const LIB_SUGGESTIONS = ["lib.aSuggest1", "lib.aSuggest2", "lib.aSuggest3"] as const;
 
 /** The workspace assistant (Board): no flow draft; it proposes cards the person applies. */
 export type WorkspaceChat = {
   onApplied: (p: WsProposal) => void; onOpenFlow: (name: string) => void; onConnectors: () => void;
+};
+
+/** The library window's assistant: no flow; its cards fill the window's form (never save). */
+export type LibraryChat = {
+  /** The form as it is now (unsaved edits included), or null when no agent is open. */
+  form: () => { id: string; title: string; agent_yaml: string; prompt: string; location: string; is_new: boolean } | null;
+  /** Puts a proposal in the form; resolves false when the person kept their own edits. */
+  onFill: (p: Proposal) => Promise<boolean>;
+  /** The library already holds this proposal as it is (it was saved from this card). */
+  saved: (p: Proposal) => boolean;
+  /** The saved agent with this id (what a "Replaces" card changes), or null. */
+  current: (id: string) => { agent: AgentRaw; prompt: string } | null;
 };
 
 /** Inline `code` and ``` blocks — the rest is plain text (no HTML). */
@@ -50,11 +66,26 @@ function Rich({ text }: { text: string }) {
 }
 
 /** A proposed library agent: summary, prompt on demand, and the user's "Save to library". */
-function LibraryCard({ p, onSaved }: { p: Proposal; onSaved: () => void }) {
+function LibraryCard({ p, onSaved, library }: { p: Proposal; onSaved: () => void; library?: LibraryChat }) {
   const { t } = useI18n();
   const dialog = useDialog();
-  const [state, setState] = useState<{ saved?: boolean; error?: string; busy?: boolean }>({});
+  const [state, setState] = useState<{ saved?: boolean; filled?: boolean; error?: string; busy?: boolean }>({});
   const a = p.agent;
+  // the tag says what the proposal was when it was made (it does not change after a Save)
+  const replaces = p.exists;
+  const savedHere = library?.saved(p) ?? false;
+  // a card that replaces a saved agent says what changes (what the person would lose)
+  const before = library && replaces && !savedHere ? library.current(p.id) : null;
+  const ch = before && changesOf(before.agent, before.prompt, p.agent, p.prompt);
+  const changes = ch && [
+    ch.tools.length ? `${t("insp.tools")} ${ch.tools.join(" ")}` : "",
+    ch.inputs.length ? `${t("io.inputs")} ${ch.inputs.join(" ")}` : "",
+    ch.outputs.length ? `${t("io.outputs")} ${ch.outputs.join(" ")}` : "",
+    ch.prompt ? t("lib.aChgPrompt") : ""].filter(Boolean).join(" · ");
+  const fill = async () => {
+    if (!library) return;
+    try { if (await library.onFill(p)) setState({ filled: true }); } catch (e) { setState({ error: errorText(e, t) }); }
+  };
   const save = async () => {
     if (p.exists && !(await dialog.confirm({ title: t("lib.overwriteTitle", { name: p.id }),
       message: t("lib.overwrite"), ok: t("lib.overwriteOk"), danger: true }))) return;
@@ -65,13 +96,15 @@ function LibraryCard({ p, onSaved }: { p: Proposal; onSaved: () => void }) {
       onSaved();
     } catch (e) { setState({ error: errorText(e, t) }); }
   };
-  const io = (m?: Record<string, { type?: string | null }>) =>
-    Object.entries(m ?? {}).map(([n, x]) => `${n}: ${x.type ?? "text"}`).join(", ") || "—";
+  const io = (m?: Record<string, { type?: string | null; required?: boolean | null }>) =>
+    Object.entries(m ?? {}).map(([n, x]) => `${n}: ${x.type ?? "text"}${x.required === false ? ` (${t("lib.aOptional")})` : ""}`)
+      .join(", ") || "—";
   return (
-    <div className="chat-lib">
+    <div className={`chat-lib${library ? " fill" : ""}`}>
       <div className="chat-lib-head">
         <AgentIcon icon={a.icon} size={16} /> <b>{p.title}</b> <code>{p.id}</code>
-        <span className={`badge${p.exists ? " warn" : ""}`}>{t(p.exists ? "chat.libReplaces" : "chat.libNew")}</span>
+        <span className={`badge${replaces ? " warn" : ""}`}>{replaces
+          ? (library ? t("lib.aReplaces", { name: p.id }) : t("chat.libReplaces")) : t("chat.libNew")}</span>
       </div>
       <p>{a.description}</p>
       <dl>
@@ -81,21 +114,30 @@ function LibraryCard({ p, onSaved }: { p: Proposal; onSaved: () => void }) {
       </dl>
       <details><summary>{t("insp.prompt")}</summary><pre className="mono">{p.prompt}</pre></details>
       {p.notes.map((n, i) => <p key={i} className="muted small">{n}</p>)}
+      {before && <p className="lib-changes small">{changes ? t("lib.aChanges", { list: changes }) : t("lib.aNoChanges")}</p>}
+      {library && <p className="muted small">{t("lib.aWhere")}</p>}
       <div className="row">
-        {state.saved
-          ? <span className="ok-text">{t("lib.saved", { name: p.id })}</span>
-          : <button className="small primary" disabled={state.busy} onClick={save}>{t("chat.libSave")}</button>}
+        {library
+          ? <>
+            <button className={`small${savedHere ? "" : " primary"}`} onClick={fill}>{t("lib.aFill")}</button>
+            {savedHere ? <span className="muted small">✓ {t("lib.aSavedAs", { name: p.id })}</span>
+              : state.filled && <span className="ok-text">{t("lib.aFilled")}</span>}
+          </>
+          : state.saved
+            ? <span className="ok-text">{t("lib.saved", { name: p.id })}</span>
+            : <button className="small primary" disabled={state.busy} onClick={save}>{t("chat.libSave")}</button>}
         {state.error && <span className="field-err">{state.error}</span>}
       </div>
     </div>
   );
 }
 
-export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, first, onFirstSent }: {
+export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, library, first, onFirstSent }: {
   flow: string; lang: Lang; doc?: Doc; apply?: (d: Doc) => void; onBusy: (b: boolean) => void;
   /** A first message to send at once (a flow made by describing it); `onFirstSent` clears it. */
   first?: { text: string; nonce: number } | null; onFirstSent?: () => void;
   onLibrary: () => void; workspace?: WorkspaceChat;  // flow = "@workspace" then
+  library?: LibraryChat;  // flow = "@library" then
 }) {
   const { t } = useI18n();
   const [items, setItems] = useState<Item[]>([]);
@@ -170,10 +212,12 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, fir
     abort.current = ctrl;
     try {
       const base = { message: msg, session_id: session, lang, command: cmd?.id ?? null };
-      const r = await fetch(workspace ? "/api/assist/workspace" : "/api/assist", {
+      const url = library ? "/api/assist/library" : workspace ? "/api/assist/workspace" : "/api/assist";
+      const r = await fetch(url, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "X-Flow-Editor": "1" },
-        body: JSON.stringify(workspace ? base : { flow, ...base, ...docRef.current }),
+        body: JSON.stringify(library ? { ...base, form: library.form() } : workspace ? base
+          : { flow, ...base, ...docRef.current }),
       });
       if (!r.ok || !r.body) throw new Error((await r.text()) || r.statusText);
       const reader = r.body.getReader();
@@ -230,20 +274,20 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, fir
       <div className="chat-log" role="log" aria-live="polite" aria-label={t("chat.logLabel")}>
         {items.length === 0 && (
           <div className="chat-empty">
-            <p>{t(workspace ? "wsa.intro" : "chat.intro")}</p>
+            <p>{t(library ? "lib.aIntro" : workspace ? "wsa.intro" : "chat.intro")}</p>
             {/* a new flow (one step, no gates): the first suggestion builds it from a sentence */}
-            {!workspace && doc && Object.keys(doc.spec.agents).length <= 1 && !Object.keys(doc.spec.gates ?? {}).length && (
+            {!workspace && !library && doc && Object.keys(doc.spec.agents).length <= 1 && !Object.keys(doc.spec.gates ?? {}).length && (
               <button className="suggest suggest-first" onClick={() => {
                 setInput(t("chat.buildFor"));
                 setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat.inputLabel")}"]`);
                   el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); }, 0);
               }}>{t("chat.buildFor")}</button>)}
-            {(workspace ? WS_SUGGESTIONS : SUGGESTIONS).map((s) => <button key={s} className="suggest" onClick={() => send(t(s))}>{t(s)}</button>)}
+            {(library ? LIB_SUGGESTIONS : workspace ? WS_SUGGESTIONS : SUGGESTIONS).map((s) => <button key={s} className="suggest" onClick={() => send(t(s))}>{t(s)}</button>)}
           </div>
         )}
         {items.map((it, i) => it.kind === "tool"
           ? <div key={i} className={`chat-tool${it.edit ? " edit" : ""}`}>{it.edit ? "✎" : "·"} {it.name} {it.arg && <code>{it.arg}</code>}</div>
-          : it.kind === "library" ? <LibraryCard key={i} p={it.p} onSaved={onLibrary} />
+          : it.kind === "library" ? <LibraryCard key={i} p={it.p} onSaved={onLibrary} library={library} />
           : it.kind === "limit" ? (
             <div key={i} className="chat-msg limit">
               <span>{t("chat.limit", { max: it.max })}</span>
@@ -275,9 +319,14 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, fir
             <button className="small" onClick={() => setActive(null)} title={t("cmd.detach")} aria-label={t("cmd.detach")}>✕</button>
           </div>)}
         {cmdError && <span className="field-err">{cmdError}</span>}
-        <textarea rows={3} value={input} placeholder={t("chat.placeholder")} aria-label={t("chat.inputLabel")}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} />
+        <div className="chat-row">
+          <textarea rows={3} value={input} placeholder={t("chat.placeholder")} aria-label={t("chat.inputLabel")}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} />
+          {busy
+            ? <button className="small danger" onClick={() => abort.current?.abort()}>{t("chat.stop")}</button>
+            : <button className="small primary" disabled={!input.trim()} onClick={() => send(input)}>{t("chat.send")}</button>}
+        </div>
         <div className="chat-actions">
           <span className="muted small">{cost > 0 ? t("chat.cost", { cost: cost.toFixed(3) }) : ""}</span>
           <button className="small" onClick={() => saveCommand(input)} title={t("cmd.saveTitle")}>{t("cmd.save")}</button>
@@ -285,9 +334,6 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, fir
             title={t("chat.historyTitle")}>{t("chat.history")}</button>
           <button className="small" disabled={busy || !items.length} onClick={newChat}
             title={t("chat.newConversationTitle")}>{t("chat.newConversation")}</button>
-          {busy
-            ? <button className="small danger" onClick={() => abort.current?.abort()}>{t("chat.stop")}</button>
-            : <button className="small primary" disabled={!input.trim()} onClick={() => send(input)}>{t("chat.send")}</button>}
         </div>
       </div>
       {manage && <CommandsManager commands={commands} onChange={loadCommands} onUse={applyCommand}

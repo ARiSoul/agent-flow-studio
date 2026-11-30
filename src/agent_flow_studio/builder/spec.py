@@ -31,6 +31,14 @@ LEGACY_INPUT = "input"  # the one implicit input of flows without `inputs`
 RESERVED_NAMES = {"input", "previous", "vars", "roots"}
 
 
+# The editor's built-in agent icons (editor/src/icons.tsx, without the toolbar ones); an icon is one
+# of these or a short text such as an emoji. tests/test_icons.py keeps the two lists the same.
+AGENT_ICONS = ("robot", "search", "code", "test", "shield", "doc", "chat", "database", "cloud",
+               "git", "bug", "chart", "mail", "globe", "brain", "wrench", "check", "clock", "user",
+               "gear", "eye")
+ICON_WORD = re.compile(r"^[A-Za-z][\w-]*$")  # looks like an icon name (not an emoji)
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -155,7 +163,7 @@ class AgentSpec(_Strict):
     autonomy: Autonomy | None = None  # None = the flow's
     inputs: dict[str, AgentInput] = Field(default_factory=dict)
     outputs: dict[str, IOType] = Field(default_factory=dict)
-    icon: str | None = Field(default=None, max_length=16)  # editor only: built-in id or emoji
+    icon: str | None = Field(default=None, max_length=16)  # editor only: AGENT_ICONS id or emoji
     join: Literal["all", "any"] = "all"  # graph: wait for all incoming branches, or the first
     max_runs: int = Field(default=3, ge=1, le=20)  # graph: limit for loops (back edges)
     origin: AgentOrigin | None = None  # copied from the agent library (editor only)

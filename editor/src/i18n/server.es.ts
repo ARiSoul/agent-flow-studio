@@ -4,6 +4,8 @@
 export const serverEs: Record<string, string> = {
   "library.yaml_invalid": "definición: YAML no válido: {reason}",
   "library.not_mapping": "definición: un mapa (description, tools, inputs…)",
+  "library.secret_like": "el agente tiene texto que parece un secreto (una clave, un token o una contraseña): nunca pongas secretos en un agente de la biblioteca; los flujos los pasan como variables de entorno",
+  "library.icon_unknown": "icono {icon}: no es uno de los iconos ({icons}); o usa un emoji",
   "compile.context_root_unknown": "agente {agent}: context_roots: {root} no es una raíz de este workspace ({roots})",
   "compile.action_params": "agente {agent}: parámetros de {action}: desconocidos {extra}; faltan {lacking}",
   "compile.action_unknown": "agente {agent}: el conector {connector} no tiene la acción {action}",

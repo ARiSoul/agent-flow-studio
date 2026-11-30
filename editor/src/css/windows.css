@@ -224,3 +224,14 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .review-block { margin: 0; padding: 4px 8px; border-radius: 4px; background: var(--panel-2); white-space: pre-wrap;
   font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .review-note { margin: 6px 0 0; font-size: 12px; }
+
+/* the Agent library window with its Assistant panel: list · form · chat */
+.modal-box.conns.lib-with-assist { width: min(1280px, 100%); height: min(90vh, 900px); }
+.lib-with-assist .conns-body { grid-template-columns: minmax(160px, 200px) minmax(0, 1fr) minmax(300px, 360px); }
+.lib-assist { border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+@media (max-width: 900px) {
+  .lib-with-assist .conns-body { grid-template-columns: 1fr; overflow: auto; }
+  .lib-assist { border-left: none; border-top: 1px solid var(--border); min-height: 60vh; }
+}
+.modal-head button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.lib-draft-row b { font-style: italic; }

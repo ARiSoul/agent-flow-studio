@@ -86,10 +86,10 @@ def test_the_library_checks_the_definition_before_save(page):
     definition = win.get_by_role("textbox", name="Definition (YAML)")
     definition.fill("description: [unclosed")
     expect(win.get_by_role("alert")).to_contain_text("invalid YAML")
-    expect(win.get_by_role("button", name="Save")).to_be_disabled()
+    expect(win.get_by_role("button", name="Save", exact=True)).to_be_disabled()
     definition.fill("description: Takes notes.\n")
     expect(win.get_by_role("alert")).to_have_count(0)
-    win.get_by_role("button", name="Save").click()
+    win.get_by_role("button", name="Save", exact=True).click()
     expect(win.get_by_role("listitem").filter(has_text="notes · Local")).to_be_visible()
     assert page.errors == []
 

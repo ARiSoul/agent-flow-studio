@@ -141,7 +141,18 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   `assistant.py` (chat: only changes an in-memory draft; `view_library`, `add_library_agent`,
   `update_from_library` copy library agents into the draft; `propose_library_agent` checks a new
   or edited library agent with `library.check` and the chat shows it with a "Save to library"
-  button — the assistant never saves), `commands.py` (saved assistant commands: message +
+  button — the assistant never saves), `lib_assistant.py` (+ `lib_assistant.md`: the Agent
+  library window's assistant, `POST /api/assist/library`, chat key `@library`; read tools
+  `view_catalog`/`view_connections`/`view_library`/`view_form` and `propose_agent`, based on the
+  form (unsaved edits) or its last proposal, so a refinement sends only what changes; the location
+  is the form's; the done event carries `library` proposals; the window's "Fill the form"
+  (`libFill.ts`: same/other/new agent, the discard question only after hand edits since the last
+  fill, `changesOf` for "Replaces" cards) and the person saves). Both assistants check proposals
+  with `builder/library_proposal.propose` (all problems at once; `auto` and `from` refused when
+  given; private words for the built-in location). `library.check` also refuses secret-like text
+  (`library.secret_like`), an unknown provider prefix and an icon name that is not in
+  `spec.AGENT_ICONS` (the editor's icons, kept equal by `tests/test_icons.py`; an emoji is fine); typed definitions are read with
+  `library.load_definition` (no YAML aliases). `commands.py` (saved assistant commands: message +
   instructions in `assistant_commands.yaml` outside git; `/api/assist` takes `command` and
   `with_command` puts its instructions before the message), `ws_assistant.py` (+ `ws_assistant.md`:
   the workspace assistant of the Board, `POST /api/assist/workspace`; read tools over the current

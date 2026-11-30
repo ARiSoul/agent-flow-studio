@@ -25,6 +25,7 @@ from ...extensions import LOADED
 from ...publish import (
     PUBLIC,
 )
+from ..lib_assistant import Form as LibForm
 from ..runner import (
     RunError,
     Runner,
@@ -63,6 +64,11 @@ class WsAssistBody(BaseModel):
     session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,80}$")
     lang: str | None = Field(default=None, max_length=10)
     command: str | None = Field(default=None, pattern=r"^[a-z0-9]{6,32}$")
+
+
+class LibAssistBody(WsAssistBody):
+    """The library window's assistant: the message and the form as it is now (if one is open)."""
+    form: LibForm | None = None
 
 
 class HandoffRef(BaseModel):

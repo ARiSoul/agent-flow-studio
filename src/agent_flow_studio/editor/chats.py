@@ -18,8 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..config import settings
 
 CHAT_ID = re.compile(r"^[a-z0-9]{8,32}$")
-# a flow name, or "@workspace" (the workspace assistant of the Board)
-FLOW = re.compile(r"^(?:[a-z0-9][a-z0-9_-]{0,39}|@workspace)$")
+# a flow name, "@workspace" (the Board's assistant) or "@library" (the library window's)
+FLOW = re.compile(r"^(?:[a-z0-9][a-z0-9_-]{0,39}|@workspace|@library)$")
 MAX_BYTES = 2_000_000
 MAX_ITEMS = 2_000
 

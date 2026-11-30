@@ -16,7 +16,14 @@ from pydantic import ValidationError
 from ... import workspaces
 from ...builder import convert
 from ...builder.compile import find_flow, flow_locations
-from ...builder.library import LibraryError, agents_dict, delete_agent, move_agent, save_local
+from ...builder.library import (
+    LibraryError,
+    agents_dict,
+    delete_agent,
+    load_definition,
+    move_agent,
+    save_local,
+)
 from ...builder.library import check as library_check
 from ...builder.spec import FlowSpec
 from ...builder.templates import TemplateError, templates_dict
@@ -29,7 +36,7 @@ from ...publish import (
     set_flow_public,
     terms_in,
 )
-from .. import assistant, ws_assistant
+from .. import assistant, lib_assistant, ws_assistant
 from .. import chats as assist_chats
 from .. import commands as assist_commands
 from ..runner import (
@@ -44,6 +51,7 @@ from .common import (
     AssistBody,
     Ctx,
     FlowBody,
+    LibAssistBody,
     LibraryBody,
     NewFlow,
     WsAssistBody,
@@ -208,6 +216,21 @@ def register(app: FastAPI, ctx: Ctx) -> None:
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
 
+    @app.post("/api/assist/library", dependencies=[Depends(csrf)])
+    def assist_library(body: LibAssistBody) -> StreamingResponse:
+        """Library window assistant: NDJSON events; it only proposes (the person fills the form
+        and saves)."""
+        cmd = _command(body.command)
+        ws, env = workspaces.current(), workspaces.current_env()
+
+        async def events():  # type: ignore[no-untyped-def]
+            with workspaces.using(ws, env):  # the stream runs after the request returned
+                async for ev in lib_assistant.chat(body.message, body.form, body.session_id,
+                                                   lang=body.lang, command=cmd):
+                    yield assistant.encode(ev)
+
+        return StreamingResponse(events(), media_type="application/x-ndjson")
+
     @app.get("/api/templates")
     def templates() -> list[dict[str, Any]]:
         try:
@@ -298,7 +321,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         agent = body.agent
         if body.agent_yaml is not None:  # the library window edits the definition as YAML
             try:
-                agent = yaml.safe_load(body.agent_yaml) or {}
+                agent = load_definition(body.agent_yaml) or {}
             except yaml.YAMLError as e:
                 raise HTTPException(422, f"definition: invalid YAML: {e}") from e
             if not isinstance(agent, dict):
@@ -318,7 +341,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         def refused(m: Any) -> dict[str, Any]:  # the text, plus its code when it has one
             return {"ok": False, "error": str(m), **(to_json(m) or {})}
         try:
-            raw = yaml.safe_load(body.agent_yaml or "") or {} if body.agent_yaml is not None else body.agent or {}
+            raw = load_definition(body.agent_yaml or "") or {} if body.agent_yaml is not None else body.agent or {}
         except yaml.YAMLError as e:
             return refused(msg("library.yaml_invalid", "definition: invalid YAML: {reason}",
                                reason=str(e).splitlines()[0]))

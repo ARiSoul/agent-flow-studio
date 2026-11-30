@@ -26,9 +26,10 @@ import yaml
 from pydantic import ValidationError
 
 from ..extensions import LOADED, extension_agent_dirs, extension_root
+from ..messages import msg, reason
 from ..publish import PUBLIC, check_public
 from .catalog import BUILTIN_TOOLS
-from .spec import SLUG, AgentSpec
+from .spec import AGENT_ICONS, ICON_WORD, SLUG, AgentSpec
 
 CORE_DIR = Path(__file__).resolve().parent.parent / "agents"
 AGENT_ID = re.compile(SLUG)
@@ -40,6 +41,20 @@ _TITLE = re.compile(r"^[^\x00-\x1f]{1,80}$")
 
 class LibraryError(ValueError):
     pass
+
+
+class _NoAliases(yaml.SafeLoader):
+    """safe_load without anchors/aliases: a small document cannot expand into a huge one."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:  # type: ignore[override]
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("aliases (*name) are not allowed in an agent definition")
+        return super().compose_node(parent, index)
+
+
+def load_definition(text: str) -> Any:
+    """An agent definition typed in the library window (YAML, no aliases)."""
+    return yaml.load(text, Loader=_NoAliases)
 
 
 @dataclass(frozen=True)
@@ -275,6 +290,23 @@ def check(agent_id: str, title: str, raw: dict[str, Any], prompt: str,
         raise LibraryError(f"{agent_id!r} is a {where} library agent; choose another id")
     data, notes = _clean(raw)
     spec = _parse(agent_id, data, prompt, f"library agent {agent_id!r}")
+    from ..connections.model import _SECRET_LIKE  # one rule with connector instructions
+    if _SECRET_LIKE.search("\n".join([agent_id, title, json.dumps(data, ensure_ascii=False),
+                                      prompt])):
+        raise LibraryError(msg("library.secret_like",
+                               "the agent has text that looks like a secret (a key, token or "
+                               "password): never put secrets in a library agent; flows pass "
+                               "them as environment variables"))
+    if spec.icon and ICON_WORD.fullmatch(spec.icon) and spec.icon not in AGENT_ICONS:
+        raise LibraryError(msg("library.icon_unknown",
+                               "icon {icon}: not one of the icons ({icons}); or use an emoji",
+                               icon=repr(spec.icon), icons=", ".join(AGENT_ICONS)))
+    if spec.model:  # a provider prefix that is not set up fails here, not in a flow later
+        from ..providers import ProviderError, split
+        try:
+            split(spec.model)
+        except ProviderError as e:
+            raise LibraryError(reason(e)) from e
     return Checked(agent_id, title, spec, data, prompt, notes, existing is not None)
 
 
@@ -326,11 +358,16 @@ def move_agent(agent_id: str, location: str) -> LibraryAgent:
     return _load_one(_source(location), target)
 
 
-def agent_yaml(a: LibraryAgent) -> str:
-    """The definition as the library window edits it (everything but the title and the prompt)."""
-    data = a.spec.model_dump(mode="json", by_alias=True, exclude_defaults=True,
-                             exclude={"prompt", "prompt_file"})
+def spec_yaml(spec: AgentSpec) -> str:
+    """An agent's definition as the library window edits it (all but the title and the prompt)."""
+    data = spec.model_dump(mode="json", by_alias=True, exclude_defaults=True,
+                           exclude={"prompt", "prompt_file"})
     return yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=100)
+
+
+def agent_yaml(a: LibraryAgent) -> str:
+    """The definition of a library agent as the library window edits it."""
+    return spec_yaml(a.spec)
 
 
 def origin_status(raw: dict[str, Any], prompts: dict[str, str]) -> dict[str, dict[str, Any]]:
