@@ -775,3 +775,7 @@ start the editor or the CLI (the studio does not read `.env`).
   library window that proposes generic agents ("Fill the form", the person saves); one proposal
   check for both assistants; library.check refuses secret-like text and unknown providers;
   reviewed by the three reviewers.
+- 2026-12-01 · home machine (account B) · GitHub ruleset "Protect main" on the default branch: no
+  deletion, no force push, linear history, pull requests with 1 approval (dismissed on new
+  pushes, last push approved by someone else) and the 5 CI checks green; the
+  repository admin bypasses it (direct pushes still work for the owner).
