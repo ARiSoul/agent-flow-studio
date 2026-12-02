@@ -28,6 +28,30 @@ After pulling here: `pip install -e ".[dev,web]"`, `npm install`, `npm run build
   never scrolled, so the test scrolled only after the card was already at the top. `FakeModel`
   now has `chatter` (extra lines an agent says first); the test checks the log scrolls before the
   write is asked. The other three failures of the last run pass alone (flaky).
+- **TOP PRIORITY (user, 2026-12-02): the coder step is far too slow** — with a reviewed, detailed
+  plan it should only write code, yet it takes hours; the user is close to giving up on the studio.
+  Evidence from run `apps-pbi-2294626-slis-and-slos` (workspace runs folder, local):
+  - the coder did almost everything through `Bash` (reads with `sed -n`/`grep`/`cat`, edits with
+    `sed -i` and Python heredocs, docs with `cat >>`), after `Grep`/`Read`/`read_file` tool errors;
+  - `decisions.jsonl` has **47 Bash approvals of the coder**, all `approve`, empty comment, no
+    `by: autonomy`, each 4–60 s after the request — but the user says they approved nothing and saw
+    no request. The flow now has `autonomy: auto`;
+  - Bash durations (`tool_result.ms`) of 5–20 s for trivial commands and 60–250 s for several.
+  To do, in this order:
+  1. Find who approved those writes: the run's `start`/`autonomy` events (what autonomy the coder
+     ran with), and every code path that calls `Runner.approve` or resolves a write future besides
+     the person's click and `refresh_autonomy` (also the queue/auto-approve and the MCP server).
+     If the run started with `approve` and the editor approved without the person, that is a
+     security bug (rule 1).
+  2. Measure where a Bash call's time goes: run the same `sed -n 1,40p …` by hand in Git Bash;
+     time the PreToolUse guard hook (policy, audit) per call; check antivirus / Git Bash start-up.
+  3. Why `Grep`/`Read`/`read_file` failed for the coder (paths outside the root? cwd?), so it does
+     not fall back to Bash.
+  4. Coder prompt / library agent: read with `workspace.read|glob|grep`, edit with
+     `workspace.edit|write` (one call per file), Bash only for build and tests; batch the build.
+  5. Step facts: time per tool and time waited for approvals, so a slow step says why.
+  6. Idea: let a coding step run in Claude Code itself (the studio prepares the plan and the
+     session, Claude Code does the edits with its own fast tools) and the studio resumes after.
 - **TO DO next:** merge the branch into `main` (a pull request, or a direct push by the owner);
   then try with the real model: answers in the plan window at a gate, ask for more after fixing a
   step's tools, the approval card while reading the log.
@@ -809,3 +833,4 @@ start the editor or the CLI (the studio does not read `.env`).
   repository admin bypasses it (direct pushes still work for the owner).
 - 2026-12-02 · work machine (account A) · Answers under a plan's questions, cards where you read, ask uses the saved step.
 - 2026-12-02 · home machine (account B) · Branch `fix-improving-flow-runs` checked (all green); the write-card E2E fixed (`FakeModel.chatter`).
+- 2026-12-02 · work machine (account A) · Coder slowness investigated (47 unexplained Bash approvals, slow Bash); plan in STATUS top priority.
