@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -37,6 +37,24 @@ PROMPT_PATH = re.compile(r"^prompts/[A-Za-z0-9_-]{1,60}\.md$")
 MAX_PROMPT = 100_000
 MODELS = ["inherit", "sonnet", "opus", "haiku"]
 CSRF_HEADER = "x-flow-editor"
+TAB_HEADER = "x-flow-tab"  # a random id per editor tab: who approved a write or decided a gate
+TAB_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def person_only(request: Request) -> None:
+    """Approvals and gate decisions come only from the editor page in a browser: the browser
+    marks its own requests `Sec-Fetch-Site: same-origin`, which a page of another site cannot
+    fake. A script or a command line (curl, an agent's Bash) does not send it by default."""
+    if request.headers.get("sec-fetch-site") != "same-origin":
+        raise HTTPException(403, "approvals and gate decisions are made by a person in the "
+                                 "editor page, not by a script or a command line")
+
+
+def client_of(request: Request) -> dict[str, str]:
+    """Who sent a decision: the editor tab's id and the browser (for decisions.jsonl)."""
+    tab = request.headers.get(TAB_HEADER, "")
+    return {"tab": tab if TAB_RE.match(tab) else "?",
+            "browser": " ".join(request.headers.get("user-agent", "").split())[:160]}
 QUEUE_TICK = 10.0  # seconds between two looks of the queue's own clock
 SLUG_RE = re.compile(SLUG)
 # validation errors about secrets written in the flow: a flow is never saved with one of these

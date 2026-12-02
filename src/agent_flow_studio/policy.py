@@ -35,7 +35,13 @@ _DENY_BASH = [
      "download and run"),
     (r"\b(shutdown|format|mkfs|diskpart)\b", "system command"),
     (r"\bgit\s+config\s+--global\b", "changing the global git config"),
+    # the studio's own API (approvals, gate decisions) or its address file: an agent never
+    # decides for the person, even in `auto`
+    ((r"x-flow-(editor|tab)|/api/runs/\S*/(approvals|decision)\b|"
+      r"\.agent-flow-studio[\\/]+studio\.json"), "calling the studio's own API"),
 ]
+# a Git Bash (MSYS) path such as /g/repos/x: on Windows the file tools need G:/repos/x
+_MSYS = re.compile(r"^/([A-Za-z])(/|$)")
 
 Approver = Callable[["ApprovalRequest"], Awaitable[tuple[bool, str]]]
 
@@ -116,6 +122,11 @@ class WritePolicy:
         if not raw:
             return "the path is missing" if required else None
         assert self.workspace is not None
+        msys = _MSYS.match(raw)
+        if msys and self.workspace.drive:  # Windows: say which path the file tools take
+            native = f"{msys.group(1).upper()}:/{raw[msys.end():]}"
+            return (f"{raw!r} is a Git Bash path; the file tools on Windows take {native!r} "
+                    "or a path relative to the workspace")
         p = Path(raw)
         p = (p if p.is_absolute() else self.workspace / p).resolve()
         ws = self.workspace.resolve()

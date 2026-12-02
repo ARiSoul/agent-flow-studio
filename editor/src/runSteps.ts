@@ -395,3 +395,42 @@ export function promptTokens(p: Record<string, number> | undefined): { all: numb
   return { all: charsToTokens(all), context: charsToTokens(p.context ?? 0),
     full: p.context_full ? charsToTokens(p.context_full) : undefined };
 }
+
+/** Where the time of a step went: its tools (calls and seconds each, slowest first), the time
+ * its writes waited for the person's approval and the rest, which is the model (thinking and
+ * writing between the calls). A tool's time counts from the model's request to the result, so
+ * it includes the wait for approval: that wait is taken out of the tool and shown apart.
+ * `events` = the whole run (the approval results carry no agent). */
+export interface TimeSplit { total: number; model: number; waited: number; approvals: number;
+  tools: { tool: string; calls: number; seconds: number; errors: number }[] }
+export function timeSplit(s: Step, events: Ev[], now: number): TimeSplit | null {
+  if (!s.start) return null;
+  const total = Math.max(0, (s.end ?? now) - s.start);
+  const mine = s.events.filter((e) => (e.ts ?? 0) >= s.start! - 1);
+  const asked: Record<string, number> = {};
+  for (const e of mine) if (e.type === "approval" && typeof e.id === "string" && e.ts) asked[e.id] = e.ts;
+  let waited = 0, approvals = 0;
+  for (const e of events) {
+    if (e.type !== "approval_result" || typeof e.id !== "string" || !(e.id in asked) || !e.ts) continue;
+    waited += Math.max(0, e.ts - asked[e.id]); approvals++; delete asked[e.id];
+  }
+  for (const ts of Object.values(asked)) { waited += Math.max(0, (s.end ?? now) - ts); approvals++; }  // still waiting
+  const by: Record<string, { tool: string; calls: number; seconds: number; errors: number }> = {};
+  let toolTime = 0;
+  for (const e of mine) {
+    if ((e.type !== "tool_result" && e.type !== "tool_error") || typeof e.ms !== "number") continue;
+    const tool = String(e.tool ?? "?");
+    const x = (by[tool] ??= { tool, calls: 0, seconds: 0, errors: 0 });
+    x.calls++; x.seconds += e.ms / 1000; toolTime += e.ms / 1000;
+    if (e.type === "tool_error") x.errors++;
+  }
+  if (!toolTime && !waited) return null;
+  // the waits happened inside the write tools' time: take them out of those tools
+  let left = waited;
+  for (const x of Object.values(by).sort((a, b) => b.seconds - a.seconds)) {
+    const cut = Math.min(left, x.seconds); x.seconds -= cut; left -= cut;
+  }
+  const tools = Object.values(by).sort((a, b) => b.seconds - a.seconds);
+  const used = tools.reduce((n, x) => n + x.seconds, 0);
+  return { total, waited, approvals, tools, model: Math.max(0, total - used - waited) };
+}

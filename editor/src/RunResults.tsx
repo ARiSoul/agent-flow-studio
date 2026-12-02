@@ -61,7 +61,6 @@ export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, ar
   const others = files.filter((f) => f.kind !== "image");
   return (
     <section className="rp-results" aria-label={t("rp.results")}>
-      <h3>{t("rp.results")}</h3>
       {final && finalPick && (
         <div className="rp-final-box">
           <div className="row small">
@@ -101,9 +100,9 @@ export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, ar
             }))}
           </ul>
         </details>)}
-      {files.length > 0 && (
+      {files.length + arts.length > 0 && (
         <details open={images.length > 0}>
-          <summary>{i18n.tn("rp.runFiles", files.length)}</summary>
+          <summary>{t("rp.files", { n: String(files.length + arts.length) })}</summary>
           {images.length > 0 && <div className="rp-thumbs">{images.map((f) => (
             <button key={f.path} className="rp-thumb-btn" onClick={() => show(f)} title={`${f.path} · ${kb(f.size)}`}>
               <img className="checker" src={fileUrl(run, f.path)} alt={f.path} loading="lazy" />
@@ -113,13 +112,9 @@ export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, ar
               ? <a className="small mono" href={fileUrl(run, f.path)} download>{f.path}</a>
               : <button className="link small mono" onClick={() => show(f)}>{f.path}</button>}
               <span className="muted small">{kb(f.size)}</span></li>))}</ul>}
-        </details>)}
-      {arts.length > 0 && (
-        <details>
-          <summary>{t("rp.files", { n: String(arts.length) })}</summary>
-          <ul className="rp-files">{arts.map((a) => (
+          {arts.length > 0 && <ul className="rp-files">{arts.map((a) => (
             <li key={a.name}><button className="link small mono" onClick={() => onFile(a.name)}>{a.name}</button>
-              <span className="muted small">{kb(a.size)}</span></li>))}</ul>
+              <span className="muted small">{kb(a.size)}</span></li>))}</ul>}
         </details>)}
       <div className="row small muted rp-folder"><code title={runDir}>{runDir}</code><span className="grow" />
         <button className="small" title={t("run.openFolderTitle")} onClick={onFolder}>{t("run.openFolder")}</button></div>

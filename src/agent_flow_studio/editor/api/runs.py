@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 import yaml
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from ... import claude_sessions
@@ -36,6 +36,8 @@ from .common import (
     _open_folder,
     _read_json_file,
     _run_call,
+    client_of,
+    person_only,
 )
 
 
@@ -229,15 +231,19 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     async def resume_run(run_id: str, body: ResumeBody) -> dict[str, Any]:
         return _run_call(runner.resume, run_id, body.reuse_changed)
 
-    @app.post("/api/runs/{run_id}/decision", dependencies=[Depends(csrf)])
-    async def decide(run_id: str, body: DecisionBody) -> dict[str, Any]:
-        return _run_call(runner.decide, run_id, body.decision, body.comment)
+    @app.post("/api/runs/{run_id}/decision", dependencies=[Depends(csrf), Depends(person_only)])
+    async def decide(run_id: str, body: DecisionBody, request: Request) -> dict[str, Any]:
+        return _run_call(runner.decide, run_id, body.decision, body.comment, client_of(request))
 
-    @app.post("/api/runs/{run_id}/approvals/{approval_id}", dependencies=[Depends(csrf)])
-    async def approve_write(run_id: str, approval_id: str, body: ApprovalBody) -> dict[str, Any]:
-        return _run_call(runner.approve, run_id, approval_id, body.approve, body.comment)
+    @app.post("/api/runs/{run_id}/approvals/{approval_id}",
+              dependencies=[Depends(csrf), Depends(person_only)])
+    async def approve_write(run_id: str, approval_id: str, body: ApprovalBody,
+                            request: Request) -> dict[str, Any]:
+        return _run_call(runner.approve, run_id, approval_id, body.approve, body.comment,
+                         client_of(request))
 
-    @app.post("/api/runs/{run_id}/decision/hold", dependencies=[Depends(csrf)])
+    @app.post("/api/runs/{run_id}/decision/hold",
+              dependencies=[Depends(csrf), Depends(person_only)])
     async def hold_decision(run_id: str, body: DismissBody) -> dict[str, Any]:
         """While the person changes a recorded decision, its run does not go on (`dismissed`:
         true holds it, false keeps the decision and lets it go on)."""

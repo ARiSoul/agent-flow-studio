@@ -1,9 +1,10 @@
 // What the Run panel asks the server to do with runs: start, queue, open, stop, resume, continue,
 // decide at a gate, approve a write, ask for more, retry a step now or cancel its retry, dismiss a
 // waiting run. No React here, so it is tested with a fake fetch.
+import { TAB } from "./tab.ts";
 
 /** The headers of every request that changes something (the server checks X-Flow-Editor). */
-export const MUTATE = { "Content-Type": "application/json", "X-Flow-Editor": "1" };
+export const MUTATE = { "Content-Type": "application/json", "X-Flow-Editor": "1", "X-Flow-Tab": TAB };
 
 /** An error of the server: its text, its HTTP status and its detail (an object for a 422). */
 export class ApiError extends Error {

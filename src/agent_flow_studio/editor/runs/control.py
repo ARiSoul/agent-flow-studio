@@ -141,7 +141,8 @@ class ControlMixin:
         self._spawn(run, self._drive_graph(run))
         return run
 
-    def decide(self, run_id: str, decision: Decision, comment: str) -> Run:
+    def decide(self, run_id: str, decision: Decision, comment: str,
+               client: dict[str, str] | None = None) -> Run:
         run = self.get(run_id)
         changed = run.status == "decided" and run.after is not None
         if changed:  # a change of mind before it goes on: the gate is decided again
@@ -159,7 +160,8 @@ class ControlMixin:
         waited = round(time.time() - reached, 1) if reached else None
         record = {"ts": time.time(), "run": run.id, "session_id": run.session_id,
                   "gate": gate["gate"], "decision": decision, "comment": comment,
-                  "waited": waited, "via": "editor", **({"supersedes": True} if changed else {})}
+                  "waited": waited, "via": "editor", **({"client": client} if client else {}),
+                  **({"supersedes": True} if changed else {})}
         path = safe_artifact_path(settings.runs_dir, run.input, "decisions.jsonl")
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
@@ -298,7 +300,8 @@ class ControlMixin:
 
         return ask
 
-    def approve(self, run_id: str, approval_id: str, ok: bool, comment: str) -> Run:
+    def approve(self, run_id: str, approval_id: str, ok: bool, comment: str,
+                client: dict[str, str] | None = None) -> Run:
         run = self.get(run_id)
         item = run.pending.get(approval_id)
         if item is None:
@@ -306,7 +309,8 @@ class ControlMixin:
         req, fut = item
         self._log_decision(run, {"type": "write", "agent": req.agent, "tool": req.tool,
                                  "environment": req.environment, "summary": req.summary,
-                                 "decision": "approve" if ok else "reject", "comment": comment})
+                                 "decision": "approve" if ok else "reject", "comment": comment,
+                                 "by": "person", **({"client": client} if client else {})})
         self._emit(run, {"type": "approval_result", "id": approval_id, "approved": ok,
                          "summary": req.summary, "comment": comment})
         if not fut.done():
