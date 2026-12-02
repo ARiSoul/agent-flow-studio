@@ -95,14 +95,16 @@ def test_the_write_card_appears_where_you_read_the_log(page, model, repo):
     the log (not at the top, out of sight)."""
     page.set_viewport_size({"width": 1280, "height": 560})
     model.slow["coder"] = 2.5  # time to scroll down before it asks
+    model.chatter["coder"] = 30  # a log long enough to scroll
     start_dev_run(page, model)
     page.get_by_role("radio", name="Log").click()
     body = page.locator(".rp-view:not([hidden]) .rp-body")
     expect(body).to_be_visible()
     page.wait_for_function("() => { const b = document.querySelector('.rp-view:not([hidden]) .rp-body');"
                            " return b && b.scrollHeight > b.clientHeight + 200; }", timeout=3000)
-    body.evaluate("b => b.scrollTo({ top: b.scrollHeight })")
     card = write_card(page)
+    expect(card).to_have_count(0)  # the log scrolls by itself, before the write is asked
+    body.evaluate("b => b.scrollTo({ top: b.scrollHeight })")
     expect(card).to_be_visible(timeout=10000)
     after_log = page.evaluate("""() => {
       const sw = document.querySelector('.rp-view:not([hidden]) .rp-switch');
