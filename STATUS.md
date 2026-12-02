@@ -52,6 +52,47 @@ After pulling here: `pip install -e ".[dev,web]"`, `npm install`, `npm run build
   5. Step facts: time per tool and time waited for approvals, so a slow step says why.
   6. Idea: let a coding step run in Claude Code itself (the studio prepares the plan and the
      session, Claude Code does the edits with its own fast tools) and the studio resumes after.
+  **Findings (home machine, from the code; the run itself is only on the work machine):**
+  - Only two server paths approve a write: `Runner.approve` (the route
+    `POST /api/runs/{id}/approvals/{id}`, logged **without** `by`) and `_refresh_policy` (logged
+    with `by: autonomy`). So the 47 approvals came through the route. In the editor only a click
+    on "Approve write" calls it (no shortcut; a new card focuses the section, not the button).
+    The route's guard is the fixed header `X-Flow-Editor: 1`: **any local process can approve**
+    (curl, a script, a Claude Code session driving the browser pane, the agent's own Bash in the
+    background). To check on the work machine: the editor's console/uvicorn log for
+    `POST /api/runs/…/approvals/…` (times, client port), other open tabs or browser panes, and
+    whether a Claude Code session was driving the editor during that run.
+  - The Bash `ms` in the log is the time from the model's request to the result, **including the
+    wait in the PreToolUse hook for the approval**: the 5–60 s "slow Bash" are mostly approval
+    waits (they match the 4–60 s in decisions.jsonl). Measure again with `auto`.
+  - `Read`/`Grep` with a Git Bash path (`/g/repos/...`) are refused as "path outside the
+    workspace" (the policy resolves it as `G:\gepos\...`); after Bash the model sees `/g/...`
+    paths, so it falls back to Bash. Windows paths and relative paths pass.
+  - **Done (home machine):** (a) each write approval says `by: person` and `client` (tab id
+    from `editor/src/tab.ts` + browser) in decisions.jsonl, gate decisions say `client`;
+    (b) approvals, gate decisions and hold need `Sec-Fetch-Site: same-origin` (only the editor
+    page in a browser; curl and scripts get 403) and Bash that calls the studio's API
+    (`X-Flow-Editor`, `/api/runs/…/approvals|decision`, `studio.json`) is denied, even in `auto`
+    — instead of a random token, which a local process could read as easily; (c) `Read`/`Grep`
+    with `/g/...` tell the model the Windows path. Next: items 4–5, and on the work machine find
+    the source of the 47 approvals (the next run's decisions.jsonl shows the tab and browser).
+  - **User (2026-12-02): the approvals were fine** (what needed approval was asked); the problem
+    is only the slowness. Measured on the home machine: the guard hook costs 0.35 ms per Bash
+    call and Git Bash starts in ~100 ms, so neither explains 5–20 s. **Done:** (4) agents with
+    `workspace.*` tools are told which tool for which job (`compile._tool_use_text`); (5) the
+    step's "Time:" row (`runSteps.timeSplit`): model · each tool (time, calls, failures) · waits
+    for approval. **Next, on the work machine:** run the coder again and read its "Time:" row;
+    time Git Bash there (`Measure-Command { & "C:\Program Files\Git\bin\bash.exe" -c "sed -n
+    1,5p README.md" }`): seconds instead of ~0.1 s = antivirus/EDR on each new process.
+    **Measured by the user on the work machine: Git Bash starts in 612 / 2685 / 2351 ms** (vs ~100 ms
+    here): each process a Bash command starts costs seconds there (antivirus/EDR), so a command
+    with several sed/grep takes 5–20 s. The tool guidance avoids Bash for reads and edits.
+  - **Run panel (user: "logs and results, you get lost"; the time covered the first word).**
+    Done, reviewed by the designer and the end user (rounds 1–3): Steps · Log · Results views;
+    the write card whole where you read; log times short, sized, blank when repeated; the Time
+    row with separators, largest first; one Files group; a long step folded with Show all /
+    Open in Log; the log's controls in one row (search · Filters ▾ · ⋯) with chips for the
+    filters that are on.
 - **TO DO next:** merge the branch into `main` (a pull request, or a direct push by the owner);
   then try with the real model: answers in the plan window at a gate, ask for more after fixing a
   step's tools, the approval card while reading the log.
@@ -834,3 +875,6 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-02 · work machine (account A) · Answers under a plan's questions, cards where you read, ask uses the saved step.
 - 2026-12-02 · home machine (account B) · Branch `fix-improving-flow-runs` checked (all green); the write-card E2E fixed (`FakeModel.chatter`).
 - 2026-12-02 · work machine (account A) · Coder slowness investigated (47 unexplained Bash approvals, slow Bash); plan in STATUS top priority.
+- 2026-12-02 · home machine (account B) · Approvals only from the editor page (tab + browser recorded), Bash cannot call the studio API, Git Bash paths explained.
+- 2026-12-02 · home machine (account B) · Tool guidance for workspace agents, a step's time split (model · tools · approvals).
+- 2026-12-02 · home machine (account B) · Run panel: Results view, log times that never cover the text, the waiting card whole, long steps folded.

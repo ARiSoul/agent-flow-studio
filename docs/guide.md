@@ -93,12 +93,22 @@ For everyday commands, read [operations.md](../operations.md).
   the agent that did a step to improve or change its output — it continues its own session,
   with the same tools and rules. **Past runs**: the Run panel lists the saved runs of the flow; open
   one to see its log and outputs again, ask for more or answer its gate (also after a restart).
-- **The Run panel**: three views — *New run*, *Current* (what needs you on top, then the steps or
-  the log, then the results) and *History* (totals per period, search, Compare two runs step by
+- **The Run panel**: three views — *New run*, *Current* (what needs you where you read — on top, or
+  after the log while you follow it —, then *Steps · Log · Results*: the results are a view of
+  their own, and "✓ See the results" ends the steps and the log after a run) and *History* (totals per period, search, Compare two runs step by
   step). The header keeps the run's name, state, time (with the time it waited for you), cost (an
   estimate "≈" while sessions go) and the action that matters now. Steps show what each received,
   its attempts, live tokens and each tool call (arguments and result read on demand from the local
-  session, never stored). A temporary model API error (busy, rate limit) runs the step again by
+  session, never stored); a long step shows its last lines and the approvals, failures and gates,
+  with "Show all" and "Open in Log" (the log filtered to it). Log times are short (4.2 s · 5:03 ·
+  1:05:03) and shown only when they change. The log's row is *Search · Filters ▾ · ⋯*: Filters
+  holds Show (errors, agent text, tools, steps & links), Step, Agent messages and Group by step;
+  "Clear filters" turns them all off; each filter that
+  is on shows as a chip with × ("Step: coder ×"). **Time:** says where a step's time went: the model (thinking between
+  the calls), each tool (time and calls) and the waits for your approval, so a slow step says
+  why. Agents with workspace tools are told to read with Read/Grep, change files with Edit/Write
+  and use Bash only for builds, tests and git (reading and editing through Bash makes a step
+  that should take minutes take hours). A temporary model API error (busy, rate limit) runs the step again by
   itself (`retry` in the flow, graph mode; never after a write). **Pause** stops the running
   agents (or one step) where they are; Go on resumes each in its own session, with the flow as it
   is now (graph mode). One run goes at a time: a new
@@ -126,6 +136,10 @@ For everyday commands, read [operations.md](../operations.md).
     when one goes), follow it and read its outputs and changes; each answer has the run's link,
     which opens the studio (also in Claude Code's browser pane). It has **no tool to decide a gate
     or approve a write**: those stay with you in the studio.
+  - Approvals and gate decisions are accepted only from the editor page in a browser (a script
+    or a command line is refused), and an agent's Bash may not call the studio's own API. Each
+    decision in the run's `decisions.jsonl` says `by: person` (or `by: autonomy`) and which
+    editor tab and browser made it.
 - **Connectors**: HTTP API, Azure Resource Manager, Azure DevOps, Microsoft Graph, GitHub, GitLab
   and Atlassian Cloud (Jira, Confluence), with environment, allowed paths, read/write access and
   "Test connection". Each connector can have **instructions for the agents** (how to use that

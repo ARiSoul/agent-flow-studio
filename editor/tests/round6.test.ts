@@ -60,7 +60,7 @@ test("log lines: short session id and model, retries, plurals", () => {
   i = 0;
   const r = line(ev("result", { agent: "a", session_id: "320e4915-0f35-5869-84a0-28eb3b5a33ff", turns: 1, cost: 0.004, model: "claude-sonnet-5-5", denials: 1 }), fake)!;
   assert.ok(r.text.includes('"session":"320e4915…"'), r.text);
-  assert.ok(r.text.includes("rp.turns#1") && r.text.includes("· sonnet-5-5") && r.text.includes("run.ev.denials#1"), r.text);
+  assert.ok(r.text.includes("rp.turns#1") && r.text.includes("· rp.model sonnet-5-5") && r.text.includes("run.ev.denials#1"), r.text);
   assert.ok(!r.text.includes("28eb3b5a33ff"));
   assert.match(line(ev("retry", { agent: "a", attempt: 1, max: 2, wait: 15 }), fake)!.text, /rp\.ev\.retry.*"n":"2".*"of":"3"/);
   assert.match(line(ev("delegate", { agent: "a", retry: 1 }), fake)!.text, /rp\.ev\.startedAgain/);

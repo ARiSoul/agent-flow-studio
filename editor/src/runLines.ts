@@ -49,8 +49,9 @@ export function line(e: Ev, i18n: Pick<I18n, "t" | "tOr" | "tn">, self = true): 
     case "continue": return { kind: "flow", cls: "info", text: t(e.how === "full" ? "run.ev.continueFull" : e.how === "auto" ? "run.ev.continueAuto" : "run.ev.continueStep") };
     case "ask": return { kind: "text", cls: "you", text: `${t("run.ev.ask", { who: e.agent ? String(e.agent) : t("run.askFlow") })}\n${e.text}` };
     case "decision": return { kind: "flow", cls: "info", text: `${t("run.ev.decision", { gate: String(e.gate), decision: tOr(`run.decision.${String(e.decision)}`, String(e.decision)) })}${e.comment ? ` — ${e.comment}` : ""}` };
-    case "result": return { kind: "tools", cls: e.is_error ? "err" : "info",
-      text: `${t("rp.ev.session", { session: shortId(String(e.session_id ?? "")), turns: tn("rp.turns", Number(e.turns ?? 0)), cost: usd(Number(e.cost ?? 0)) })}${e.model ? ` · ${shortModel(String(e.model))}` : ""}${e.denials ? tn("run.ev.denials", Number(e.denials)) : ""}` };
+    // the session's summary (turns, cost, model): a step line, not a tool call
+    case "result": return { kind: "flow", cls: e.is_error ? "err" : "info",
+      text: `${t("rp.ev.session", { session: shortId(String(e.session_id ?? "")), turns: tn("rp.turns", Number(e.turns ?? 0)), cost: usd(Number(e.cost ?? 0)) })}${e.model ? ` · ${t("rp.model")} ${shortModel(String(e.model))}` : ""}${e.denials ? tn("run.ev.denials", Number(e.denials)) : ""}` };
     case "skipped": return { kind: "flow", cls: "info", text: t("rp.ev.skipped") };
     case "follow_up": return { kind: "flow", cls: "info", text: t("rp.ev.followUp", { names: ((e.missing as string[]) ?? []).join(", ") }) };
     case "edge": {
@@ -106,3 +107,17 @@ export function shortCause(text: string, max = 90): string {
   const cut = one.slice(0, max);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max * 0.6))}…`;
 }
+
+/** The time of a log line since the start, short enough for its column: "4.2 s", "42 s", "5:03",
+ * "1:05:03" (never "1 h 5 min", which pushed into the text). */
+export function logOffset(seconds: number): string {
+  if (!isFinite(seconds) || seconds < 0) return "0.0 s";
+  if (seconds < 60) return duration(seconds) || "0.0 s";
+  const all = Math.round(seconds), h = Math.floor(all / 3600), m = Math.floor((all % 3600) / 60), sec = all % 60;
+  const mm = h ? String(m).padStart(2, "0") : String(m);
+  return `${h ? `${h}:` : ""}${mm}:${String(sec).padStart(2, "0")}`;
+}
+
+/** The width of the time column, in characters (monospace): the longest time shown, so a time
+ * never covers the start of its line (a 10 px monospace digit is about 6 px wide). */
+export const timeWidth = (times: string[]) => Math.max(6, ...times.map((x) => x.length)) + 1;

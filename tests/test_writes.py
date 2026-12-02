@@ -97,6 +97,27 @@ def test_dangerous_bash_denied_even_in_auto(ws, tmp_path, cmd):
     assert "denied" in call(cf, "Bash", command=cmd)
 
 
+@pytest.mark.parametrize("cmd", [
+    'curl -X POST -H "X-Flow-Editor: 1" http://127.0.0.1:8765/api/runs/r1/approvals/a1',
+    "curl -s -XPOST localhost:8765/api/runs/T1/decision -d '{}'",
+    "cat ~/.agent-flow-studio/studio.json",
+    "python -c \"import requests; requests.post(u, headers={'x-flow-editor': '1'})\"",
+])
+def test_bash_never_calls_the_studio_api(ws, tmp_path, cmd):
+    """An agent never approves its own writes or decides a gate through the studio's API."""
+    cf = compile_flow(FlowSpec.model_validate(_flow(ws, autonomy="auto")), tmp_path)
+    assert "the studio's own API" in call(cf, "Bash", command=cmd)
+
+
+@pytest.mark.skipif(not Path.cwd().drive, reason="Git Bash paths exist only on Windows")
+def test_a_git_bash_path_says_the_windows_path(ws, tmp_path):
+    cf = compile_flow(FlowSpec.model_validate(_flow(ws, autonomy="auto")), tmp_path)
+    posix = "/" + ws.drive[0].lower() + ws.as_posix()[2:] + "/a.py"  # /c/Users/.../repo/a.py
+    why = call(cf, "Read", file_path=posix)
+    assert "Git Bash path" in why and f"'{ws.drive[0].upper()}:/" in why
+    assert call(cf, "Read", file_path=str(ws / "a.py")) is None
+
+
 def test_safe_bash_in_auto(ws, tmp_path):
     cf = compile_flow(FlowSpec.model_validate(_flow(ws, autonomy="auto")), tmp_path)
     assert call(cf, "Bash", command="git checkout -b fix/x && pytest -q") is None
@@ -218,7 +239,7 @@ def test_runner_pauses_for_write_approval(tmp_path, ws, monkeypatch):
             await asyncio.sleep(0.01)
         ev = next(e for e in r.events if e["type"] == "approval")
         assert ev["summary"].startswith("Create/replace a.py") and ev["detail"]["content"] == "x = 1"
-        rn.approve(r.id, ev["id"], True, "ok")
+        rn.approve(r.id, ev["id"], True, "ok", {"tab": "t1", "browser": "Chrome"})
         while not r.task.done():
             await asyncio.sleep(0.01)
         return r
@@ -229,6 +250,7 @@ def test_runner_pauses_for_write_approval(tmp_path, ws, monkeypatch):
     assert "x = 1" not in (runs / "events.jsonl").read_text(encoding="utf-8")
     rec = json.loads((runs / "decisions.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert rec["type"] == "write" and rec["decision"] == "approve"
+    assert rec["by"] == "person" and rec["client"] == {"tab": "t1", "browser": "Chrome"}
 
 
 def test_spec_roundtrip_keeps_new_fields(ws):
@@ -239,3 +261,17 @@ def test_spec_roundtrip_keeps_new_fields(ws):
     again = FlowSpec.model_validate(yaml.safe_load(dump_flow(spec)))
     assert again == spec and again.workspace.path == str(ws)
     shutil.rmtree(ws)
+
+
+def test_the_prompt_says_which_tool_for_which_job(ws, tmp_path):
+    """Reading and editing through Bash makes a coder step take hours: the prompt says Read /
+    Grep / Edit for files and Bash only for builds, tests and git."""
+    cf = compile_flow(FlowSpec.model_validate(_flow(ws)), tmp_path)
+    text = cf.options.agents["coder"].prompt
+    assert "read and search files with Read, Grep" in text
+    assert "change files with Edit or Write" in text
+    assert "Bash only for builds, tests and git, never to read or edit files" in text
+    only_bash = _flow(ws)
+    only_bash["agents"]["coder"]["tools"] = ["workspace.bash"]
+    text = compile_flow(FlowSpec.model_validate(only_bash), tmp_path).options.agents["coder"].prompt
+    assert "Bash only for builds" in text and "never to read" not in text

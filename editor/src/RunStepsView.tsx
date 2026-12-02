@@ -2,12 +2,13 @@
 // same time (or that a decision picks from) grouped, a bar with when each step ran, and the step's
 // detail on demand: what it received (inputs and instructions), its attempts, tokens and model,
 // what it did (tool calls with their outcome), a gate's decision, and links to its outputs.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "./i18n";
 import { Markdown } from "./Markdown";
 import { line, outcomeText } from "./RunLog";
+import { logOffset, timeWidth } from "./runLines";
 import { Clamp, clock, fullTime, MoreMenu, oneLine, useCopy } from "./RunParts";
-import { count, duration, groups, shortModel, toolOutcome, usd, type Ev, type Step, type StepState, charsToTokens, promptTokens } from "./runSteps";
+import { count, duration, groups, shortModel, toolOutcome, usd, type Ev, type Step, type StepState, charsToTokens, promptTokens, timeSplit } from "./runSteps";
 import type { FlowRaw } from "./types";
 
 const ICON: Record<StepState, string> = { pending: "○", running: "●", retrying: "⟳", paused: "⏸", done: "✓", failed: "✗", waiting: "⏸", skipped: "–", interrupted: "■" };
@@ -17,8 +18,14 @@ export type StepInput = { name: string; from?: string; value: unknown };
 /** A tool call read on demand from the local session (GET /api/runs/<id>/tools/<tool>). */
 export type ToolCall = { tool: string; input: string; result: string; result_size: number; cut: boolean; is_error: boolean };
 
+/** How many of a step's last lines show before "Show all". */
+const STEP_LINES = 8;
+/** A line that always shows in a step, even outside its last lines: an approval, a failure, a gate. */
+const keyLine = (e: Ev, cls: string, bad: boolean) => bad || /(err|gate)/.test(cls)
+  || ["approval", "approval_result", "tool_error", "error", "retry", "paused"].includes(e.type);
+
 export function StepsList({ spec, steps, events, span, now, running, reveal, focus, graph, askable, model, inputsOf, promptOf,
-  onToolCall, onCanvas, onRunFrom, onAsk, onOutput, onLink, onClaude, onPause }: {
+  onToolCall, onCanvas, onRunFrom, onAsk, onOutput, onLink, onClaude, onPause, onLog }: {
   spec: FlowRaw; steps: Step[]; events: Ev[]; span: [number, number] | null; now: number; running: boolean;
   /** A step to open and bring into view (a canvas click, a link): its nonce changes each time. */
   reveal: { node: string; nonce: number } | null;
@@ -36,10 +43,13 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
   onClaude?: (node: string, how: "terminal" | "copy") => void;
   /** Pause this running step (graph runs): it goes on later in its own session. */
   onPause?: (node: string) => void;
+  /** Show this step's lines in the Log (filtered to it). */
+  onLog?: (node: string) => void;
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [allLines, setAllLines] = useState<Record<string, boolean>>({});
   const refs = useRef<Record<string, HTMLLIElement | null>>({});
   const outcome = useMemo(() => toolOutcome(events), [events]);
   const [copied, copy] = useCopy();
@@ -59,7 +69,7 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
   }, [reveal]);
   const t0 = span?.[0];
   const total = span ? Math.max(0.001, span[1] - span[0]) : 0;
-  const rel = (ts?: number) => (ts && t0 ? `+${duration(ts - t0) || "0.0 s"}` : "");
+  const rel = (ts?: number) => (ts && t0 ? `+${logOffset(ts - t0)}` : "");  // the log's format
 
   const row = (s: Step) => {
     const on = isOpen(s);
@@ -120,6 +130,25 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
                 {est ? ` · ${t("rp.liveCost", { cost: usd(s.live.est) })}` : ""}</span>}
               {s.state === "running" && s.last && <span className={now / 1000 - s.last > 120 ? "warn-text" : ""}>{t("rp.lastActivity", { t: duration(now / 1000 - s.last) })}</span>}
             </div>
+            {s.kind === "agent" && (() => {
+              const x = timeSplit(s, events, now / 1000);
+              if (!x) return null;
+              const shown = x.tools.slice(0, 4), rest = x.tools.slice(4);
+              const restSecs = rest.reduce((n, r) => n + r.seconds, 0);
+              const parts: { secs: number; node: ReactNode; key: string; warn?: boolean }[] = [
+                { key: "model", secs: x.model, node: t("rp.timeModel", { t: duration(x.model) || "0 s" }) },
+                ...shown.map((r) => ({ key: r.tool, secs: r.seconds, node: <>{t("rp.timeTool", { tool: r.tool, t: duration(r.seconds) || "0 s",
+                  calls: i18n.tn("rp.timeCalls", r.calls) })}{r.errors ? <span className="bad-text">{`, ${t("rp.timeToolErrors", { n: String(r.errors) })}`}</span> : null}</> })),
+                ...(rest.length ? [{ key: "rest", secs: restSecs, node: t("rp.timeOther", { n: String(rest.length), t: duration(restSecs) || "0 s" }) }] : []),
+                ...(x.approvals ? [{ key: "wait", secs: x.waited, warn: x.waited > 60,
+                  node: t("rp.timeWaited", { t: duration(x.waited) || "0 s", approvals: i18n.tn("rp.timeApprovals", x.approvals) }) }] : []),
+              ].sort((a, b) => b.secs - a.secs);
+              return (
+                <div className="rp-step-time small muted" title={t("rp.timeSplitTitle")}>
+                  <span className="rp-time-label">{t("rp.timeSplit")}</span>
+                  {parts.map((p, k) => <span key={p.key} className={`${k === 0 ? "rp-time-top" : ""}${p.warn ? " warn-text" : ""}`}>{k > 0 && <span aria-hidden="true">· </span>}{p.node}</span>)}
+                </div>);
+            })()}
             {s.error && <div className="rp-err">{s.error}
               {s.transient && s.state === "failed" && <div className="rp-transient">{t(s.wroteNoRetry ? "rp.transientWrote" : "rp.transient")}</div>}</div>}
             {s.decision && (
@@ -142,17 +171,36 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
                   {x.start && x.end ? ` · ${duration(x.end - x.start)}` : ""}{x.cost ? ` · ${usd(x.cost)}` : ""}
                   {x.error ? <span className="muted"> — {x.error.slice(0, 120)}</span> : null}</li>))}</ol>)}
             {s.events.length === 0 ? <p className="muted small">{t(s.state === "pending" ? "rp.notYet" : "rp.noEvents")}</p> : (
-              <ol className="rp-lines" aria-label={t("rp.whatItDid")}>
-                {s.events.map((e: Ev) => {
-                  if (["agent_done", "result", "outputs", "tool_result", "decision"].includes(e.type)) return null;  // shown above
-                  if (e.type === "tool_error" && e.id) return null;  // on its tool's line
-                  const l = line(e, i18n);
-                  if (!l) return null;
-                  const o = e.type === "tool" && typeof e.id === "string" ? outcomeText(outcome[e.id], t) : null;
+              (() => {
+              // its lines, short: the last ones and the ones that matter (approvals, failures, gates);
+              // "Show all" unfolds the rest here, "Open in Log" shows them with the run around them
+              const rows = s.events.flatMap((e: Ev) => {
+                if (["agent_done", "result", "outputs", "tool_result", "decision"].includes(e.type)) return [];  // shown above
+                if (e.type === "tool_error" && e.id) return [];  // on its tool's line
+                const l = line(e, i18n);
+                if (!l) return [];
+                const o = e.type === "tool" && typeof e.id === "string" ? outcomeText(outcome[e.id], t) : null;
+                return [{ e, l, o }];
+              }).map((r, k) => ({ ...r, k }));
+              const all = allLines[s.node] || rows.length <= STEP_LINES + 2;
+              const keep = all ? rows : rows.filter((r, k) => k >= rows.length - STEP_LINES || keyLine(r.e, r.l.cls, !!r.o?.bad));
+              let lastTime = "", lastK = -1;
+              return (<>
+              {!all && <div className="rp-step-more small">
+                <span className="muted">{t("rp.stepLinesShown", { n: String(keep.length), of: String(rows.length) })}</span>
+                <button className="link small" onClick={() => setAllLines((x) => ({ ...x, [s.node]: true }))}>{t("rp.stepAllLines", { n: String(rows.length) })}</button>
+                {onLog && <button className="link small" onClick={() => onLog(s.node)}>{t("rp.stepInLog")}</button>}</div>}
+              <ol className="rp-lines" aria-label={t("rp.whatItDid")}
+                style={{ "--rp-tn": timeWidth(keep.map(({ e }) => rel(e.ts))) } as CSSProperties}>
+                {keep.map(({ e, l, o, k }) => {
+                  const tx = rel(e.ts), sameTime = tx === lastTime;
+                  const skipped = k - lastK > 1;  // lines left out before this one
+                  lastTime = tx; lastK = k;
                   const id = e.type === "tool" && typeof e.id === "string" ? e.id : null;
                   const call = id ? calls[id] : undefined;
-                  return <li key={e.i} className={`ev ${l.cls}${o?.bad ? " err" : ""}`}>
-                    <span className="rp-t" title={fullTime(e.ts, lang)}>{rel(e.ts)}</span>
+                  return <Fragment key={e.i}>{skipped && <li className="ev rp-skip muted" aria-hidden="true"><span className="rp-t" /><span>…</span></li>}
+                  <li className={`ev ${l.cls}${o?.bad ? " err" : ""}`}>
+                    <span className="rp-t" title={fullTime(e.ts, lang)}>{sameTime ? "" : tx}</span>
                     {e.type === "text" ? <Clamp><Markdown text={l.text} /></Clamp>
                       : <span>{l.text}{o && <span className={o.bad ? "" : "muted"}> · {o.text}</span>}
                         {id && <button className="link small rp-call-btn" aria-expanded={call !== undefined} onClick={() => toggleCall(id)}
@@ -167,9 +215,10 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
                             <div className="muted small">{t("rp.callNote")}</div>
                           </div>)}
                       </span>}
-                  </li>;
+                  </li></Fragment>;
                 })}
-              </ol>)}
+              </ol></>);
+              })())}
             {s.outputs.length > 0 && (
               <div className="rp-step-outs small"><span className="muted">{t("rp.stepOutputs")}</span>
                 {s.outputs.map((n) => <button key={n} className="link small mono" onClick={() => onOutput(s.node, n)}>{n}</button>)}</div>)}

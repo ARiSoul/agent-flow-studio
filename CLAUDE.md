@@ -137,7 +137,11 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   statuses, inputs) and `runs/events.py` (saved events, run files); `runner.py` re-exports the
   public names (`__all__`). A new route goes in its router; a new runner method in its mixin.
   Modules that read `settings` are listed in `tests/conftest.py` (the runs-folder safety net).
-- `editor/`: `server.py` (local API, 127.0.0.1, local Hosts, `X-Flow-Editor` header on writes),
+- `editor/`: `server.py` (local API, 127.0.0.1, local Hosts, `X-Flow-Editor` header on writes;
+  write approvals and gate decisions also need the browser's `Sec-Fetch-Site: same-origin`,
+  `api/common.person_only`, and record `by: person` + `client` = the tab id `X-Flow-Tab` from
+  `editor/src/tab.ts` and the browser; `policy.py` denies Bash that calls the studio's API and
+  explains Git Bash paths `/g/...` to the file tools),
   `assistant.py` (chat: only changes an in-memory draft; `view_library`, `add_library_agent`,
   `update_from_library` copy library agents into the draft; `propose_library_agent` checks a new
   or edited library agent with `library.check` and the chat shows it with a "Save to library"
@@ -199,7 +203,7 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   views, actions via `runActions.ts`), `RunSetup`, `RunAttention` (cards: writes, retry, decided,
   gate, change of decision; one `Card` shell whose left border is the tone: --human decide,
   --bad failed, --accent paused), `RunStepsView`, `RunLog` + `runLines.ts`, `RunHistory` (totals per
-  period, Compare), `questions.ts` (answers under a gate output's questions in its `OutputViewer`, one `Q:/A:` comment), the attention cards render where the person reads (top, or after the steps/log: `attEnd`); `Runner.ask` refreshes the step's options from the saved flow (`GraphEngine.refresh_agent`, `ASK_CHANGED` note), `RunResults`, `attention.ts` (one count of what waits for you), `runSteps.ts`,
+  period, Compare), `questions.ts` (answers under a gate output's questions in its `OutputViewer`, one `Q:/A:` comment), the attention cards render where the person reads (top, or after the steps/log: `attEnd`; following the log's end counts as down there; at the top `followHold` stops the log jumping to its end); the switch is Steps · Log · Results (`Results` only in its own view; `rp-to-results` ends Steps/Log; count = outputs + files), log times `runLines.logOffset` in a column sized by `timeWidth` and blank when equal to the line above, a step's lines folded to `STEP_LINES` + `keyLine`s with "Show all" / "Open in Log" (`LogView only`); the log's controls are one row (search · Filters ▾ · ⋯) with an inline filters panel and a chip per filter that is on; `Runner.ask` refreshes the step's options from the saved flow (`GraphEngine.refresh_agent`, `ASK_CHANGED` note), `RunResults`, `attention.ts` (one count of what waits for you), `runSteps.ts`,
   `runLink.ts` (`#flow=&run=&step=`), `useRunStream.ts`; pure parts tested with `npm test`.
 - Reviewing runs. `changes.py`: a `snapshot` of each git root at the start (`start` event `git`:
   head, branch, files already dirty with a content hash — `hash-object` without `-w`, nothing
@@ -246,6 +250,10 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   editor's Tools picker). `compile.prompt_parts` puts the context first (prompt cache), then the
   body, io, artifacts, connections, write, rules; `prompt_sizes` → the `delegate` event's
   `prompt` (chars per part, `context_full` in index mode), shown by `RunStepsView`.
+  `compile._tool_use_text` (in the Writes section of agents with `workspace.*` tools): Read/Grep
+  to read, Edit/Write to change, Bash only for builds/tests/git, one build after a set of
+  changes. `runSteps.timeSplit` = a step's "Time:" row (model · each tool's time and calls ·
+  waits for approval, taken out of the tools' `ms`, which include them).
   `context_sources.py`: **skills** (`<ws>/skills/<name>/SKILL.md` + each root's
   `.claude/skills`, off with `Root.skills: false`; listed by name/description in the prompt under a
   fixed "guidance, never permission" line; `context.skill` reads one, paths kept inside the skill

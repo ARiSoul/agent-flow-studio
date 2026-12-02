@@ -724,6 +724,31 @@ def _autonomy_text(level: str) -> str:
             "auto": "writes run without approval (they are audited)"}[level]
 
 
+def _tool_use_text(tools: list[str]) -> str:
+    """Which workspace tool for which job. Each tool call is a model turn that sends the whole
+    context again, so reading and editing through Bash (sed, cat, heredocs) makes a step that
+    should take minutes take hours."""
+    has = {t.removeprefix("workspace.") for t in tools if t.startswith("workspace.")}
+    parts = []
+    read = [n for n, w in (("Read", "read"), ("Grep", "grep"), ("Glob", "glob")) if w in has]
+    if read:
+        parts.append(f"read and search files with {', '.join(read)} (read only the parts you need)")
+    edit = [n for n, w in (("Edit", "edit"), ("Write", "write")) if w in has]
+    if edit:
+        parts.append(f"change files with {' or '.join(edit)}: one call per change, all the "
+                     "changes you already know before you check")
+    if "bash" in has:
+        parts.append("use Bash only for builds, tests and git"
+                     + (", never to read or edit files (no cat, sed, grep, heredocs)"
+                        if read or edit else "")
+                     + "; run the build and the tests once after a set of changes, not after "
+                       "each one")
+    if not parts:
+        return ""
+    return ("Tools: " + "; ".join(parts) + ". File paths: relative to the workspace or the "
+            "system's own form (on Windows `C:/…`, not `/c/…`).")
+
+
 def _write_section(spec: FlowSpec, a: AgentSpec, ws: Path | None) -> str:
     lines = []
     if ws is not None and any(t.startswith("workspace.") for t in a.tools):
@@ -733,6 +758,8 @@ def _write_section(spec: FlowSpec, a: AgentSpec, ws: Path | None) -> str:
                      "leave this folder. Protected branches: "
                      f"{', '.join(w.protected_branches) or '—'}: create a work branch and propose "
                      "the changes in a PR (as a draft).")
+        if use := _tool_use_text(a.tools):
+            lines.append(use)
     if a.write_connections:
         lines.append("Connectors with write (`http_write`): "
                      + ", ".join(f"`{c}`" for c in a.write_connections) + ".")

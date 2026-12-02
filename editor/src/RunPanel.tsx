@@ -408,12 +408,17 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const [attEnd, setAttEnd] = useState(false);
   const needKey = `${gate?.gate ?? ""}|${pending.map((p) => p.id).join(",")}|${paused}`;
   useEffect(() => {
-    if (!needHere) return;
+    if (!needHere) { followHold.current = false; return; }
     setAnnounce(gate ? t("rp.waitsFor", { label: gate.label }) : t("rp.waitingN", { n: String(needHere) }));
     const el = body.current;
-    setAttEnd(!!el && el.scrollTop > 160);
+    // following the end of a long log is reading down there too
+    const atEnd = !!el && (el.scrollTop > 160 || (runView === "log" && atBottom && el.scrollHeight > el.clientHeight + 160));
+    setAttEnd(atEnd);
+    // at the top, the card shows whole from its title: the log stops jumping to its end meanwhile
+    followHold.current = !atEnd;
+    if (!atEnd) setAtBottom(false);
     if (view === "run" && !typing()) requestAnimationFrame(() => {
-      attention.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      attention.current?.scrollIntoView({ block: atEnd ? "nearest" : "start", behavior: "smooth" });
       attention.current?.focus({ preventScroll: true });
     });
   }, [needKey]);  // eslint-disable-line react-hooks/exhaustive-deps -- when a new one appears
@@ -421,7 +426,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     attention.current?.scrollIntoView({ block: "start", behavior: "smooth" }); attention.current?.focus({ preventScroll: true }); }); };
 
   // steps or log; a node chosen on the canvas opens its step
-  const [runView, setRunView] = useStored<"steps" | "log" | "changes" | "preview">("afs.run.view", "steps");
+  const [runView, setRunView] = useStored<"steps" | "log" | "results" | "changes" | "preview">("afs.run.view", "steps");
   const preview = usePreview();
   // what the run changed in the workspace's git roots: again when a step ends or the state changes
   const [chKey, setChKey] = useState(0);
@@ -429,8 +434,10 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const changes = useChanges(viewIn || undefined, `${run?.status}|${stepsEnded}|${chKey}`);
   const nChanged = changedCount(changes);
   const runFiles = useRunFiles(viewIn || undefined, `${run?.status}|${stepsEnded}`);
+  const nResults = outputs.reduce((k, [, o]) => k + Object.keys(o).length, 0) + runFiles.length + arts.length;
   const showChanges = () => { setView("run"); setRunView("changes"); requestAnimationFrame(() => body.current?.querySelector(".rp-switch")?.scrollIntoView({ block: "start", behavior: "smooth" })); };
   const [reveal, setReveal] = useState<{ node: string; nonce: number } | null>(null);
+  const [logOnly, setLogOnly] = useState<{ node: string; nonce: number } | null>(null);  // "Open in Log" on a step
   const showStep = (node: string) => { setView("run"); setRunView("steps"); setReveal({ node, nonce: Date.now() }); };
   useEffect(() => { if (focus && run && steps.some((s) => s.node === focus)) setReveal({ node: focus, nonce: Date.now() }); },
     [focus]);  // eslint-disable-line react-hooks/exhaustive-deps -- only when the selection changes
@@ -438,6 +445,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
 
   // follow the run in the log (only while you are at the bottom); a scrolled view folds the header
   const lastCount = useRef(0);
+  const followHold = useRef(false);  // a card that needs you is shown at the top: do not jump away
   const onScroll = () => {
     const el = body.current;
     if (!el) return;
@@ -450,7 +458,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     const added = events.length - lastCount.current;
     lastCount.current = events.length;
     if (view !== "run" || runView !== "log" || !running || added <= 0) return;
-    if (atBottom) requestAnimationFrame(() => { const el = body.current; if (el) el.scrollTop = el.scrollHeight; });
+    if (atBottom && !followHold.current) requestAnimationFrame(() => { const el = body.current; if (el && !followHold.current) el.scrollTop = el.scrollHeight; });
     else setUnseen((n) => n + added);
   }, [events.length]);  // eslint-disable-line react-hooks/exhaustive-deps -- on new events only
   const toBottom = () => { body.current?.scrollTo({ top: body.current.scrollHeight, behavior: "smooth" }); setUnseen(0); };
@@ -671,6 +679,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           {t("rp.steps")} <span className="muted">{doneCount}/{steps.length}</span></button>
         <button role="radio" aria-checked={runView === "log"} className={runView === "log" ? "on" : ""} onClick={() => setRunView("log")}>
           {t("rp.log")}</button>
+        <button role="radio" aria-checked={runView === "results"} className={runView === "results" ? "on" : ""} onClick={() => setRunView("results")}>
+          {t("rp.results")} <span className="muted">{nResults}</span></button>
         {changes?.available && <button role="radio" aria-checked={runView === "changes"} className={runView === "changes" ? "on" : ""} onClick={() => setRunView("changes")}
           title={t("rp.chTitle")}>{t("rp.changes")} <span className="muted">{nChanged}</span></button>}
         {preview && <button role="radio" aria-checked={runView === "preview"} className={runView === "preview" ? "on" : ""}
@@ -678,18 +688,23 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
       </div>
       {runView === "preview" && preview ? <PreviewView preview={preview} />
         : runView === "changes" && changes?.available ? <ChangesView data={changes} onRefresh={() => setChKey((k) => k + 1)} />
+        : runView === "results" ? (nResults > 0
+        ? <Results run={viewIn} files={runFiles} outputs={outputs} lastOut={lastOut} done={run.status === "done"} typeOf={typeOf} usedBy={usedBy} arts={arts} runDir={runDir}
+            highlight={highlight} onShow={setShown} onFile={openFile} onFolder={openFolder} onStep={showStep} />
+        : <p className="muted small rp-no-results">{t(running ? "rp.noResultsYet" : "rp.noResults")}</p>)
         : runView !== "log" ? (
         <StepsList spec={spec} steps={steps} events={events} span={t0 && t1 ? [t0, t1] : null} now={now} running={running}
           reveal={reveal} focus={focus} graph={graph} askable={askable} model={modelOf} inputsOf={inputsOf} promptOf={promptOf}
           onToolCall={toolCall} onCanvas={onFocusNode} onRunFrom={running ? undefined : (n) => runFromStep(run.input, n)}
           onAsk={running ? undefined : askStep} onLink={linkTo} onClaude={claudeCode}
           onPause={running && graph ? (n) => pauseRun(n) : undefined}
-          onOutput={(agent, name) => setHighlight({ agent, name, nonce: Date.now() })} />
+          onOutput={(agent, name) => { setRunView("results"); setHighlight({ agent, name, nonce: Date.now() }); }}
+          onLog={(node) => { setLogOnly({ node, nonce: Date.now() }); setRunView("log"); }} />
       ) : (
-        <LogView events={events} t0={t0} steps={steps.map((s) => s.node)} fileName={viewIn} onStep={showStep} />)}
+        <LogView events={events} t0={t0} steps={steps.map((s) => s.node)} fileName={viewIn} onStep={showStep} only={logOnly} />)}
+      {(runView === "steps" || runView === "log") && !running && nResults > 0 && (
+        <button className="small rp-to-results" onClick={() => setRunView("results")}>{t("rp.seeResults", { n: String(nResults) })}</button>)}
       {attEnd && attentionCards}
-      <Results run={viewIn} files={runFiles} outputs={outputs} lastOut={lastOut} done={run.status === "done"} typeOf={typeOf} usedBy={usedBy} arts={arts} runDir={runDir}
-        highlight={highlight} onShow={setShown} onFile={openFile} onFolder={openFolder} onStep={showStep} />
       {!running && askable.length > 0 && <AskBox refEl={askRef} askable={askable} open={askOpen} setOpen={setAskOpen}
         to={askTo} setTo={setAskTo} text={askText} setText={setAskText} onAsk={ask} />}
       {running && runView === "log" && unseen > 0 && !atBottom && <button className="rp-jump" onClick={toBottom}>↓ {i18n.tn("rp.newEvents", unseen)}</button>}

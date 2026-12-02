@@ -96,7 +96,7 @@ test("errors are counted by cause, not by every event of a failure", () => {
   const kinds = [ev("agent_done", { agent: "a", error: true, message: "x" }), ev("result", { agent: "a", is_error: true, cost: 0 }),
     ev("end", { status: "error", message: "agent a: x" }), ev("tool_error", { agent: "a", error: "boom" })]
     .map((e) => line(e, i18n)?.kind);
-  assert.deepEqual(kinds, ["errors", "tools", "flow", "errors"]);
+  assert.deepEqual(kinds, ["errors", "flow", "flow", "errors"]);  // the session summary is not a tool call
   assert.equal(line(ev("usage", { agent: "a" }), i18n), null);  // live tokens are not a log line
 });
 

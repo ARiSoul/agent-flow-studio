@@ -5,9 +5,10 @@ import type {
   Validation,
 } from "./types";
 import type { ServerParam } from "./i18n/server";
+import { TAB } from "./tab.ts";
 
 // Requests that change files carry X-Flow-Editor (the server rejects them without it).
-const MUTATE = { "Content-Type": "application/json", "X-Flow-Editor": "1" };
+const MUTATE = { "Content-Type": "application/json", "X-Flow-Editor": "1", "X-Flow-Tab": TAB };
 
 /** Thrown when the API route itself does not exist: the editor page is newer than the server. */
 export const SERVER_OUTDATED = "SERVER_OUTDATED";
