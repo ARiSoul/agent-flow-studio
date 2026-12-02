@@ -93,6 +93,8 @@ class FakeModel:
         # agent -> how many of its first sessions end in a temporary API error (overloaded):
         # the engine retries it by itself after a wait (the flow's `retry`)
         self.fail: dict[str, int] = {}
+        # agent -> how many extra lines it says before it works (a log long enough to scroll)
+        self.chatter: dict[str, int] = {}
 
     async def __call__(self, prompt: str, options: Any):
         found = AGENT.search(prompt)
@@ -102,6 +104,9 @@ class FakeModel:
         sid = options.resume or f"s-{agent}-{len(self.calls)}"
         yield AssistantMessage(content=[TextBlock(f"{agent} is working")], model="m",
                                session_id=sid)
+        for n in range(self.chatter.get(agent, 0)):
+            yield AssistantMessage(content=[TextBlock(f"{agent} looks at part {n + 1}")], model="m",
+                                   session_id=sid)
         if self.fail.get(agent):
             self.fail[agent] -= 1
             yield ResultMessage(subtype="error_during_execution", duration_ms=5, duration_api_ms=5,

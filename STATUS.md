@@ -22,24 +22,15 @@ After pulling here: `pip install -e ".[dev,web]"`, `npm install`, `npm run build
   waited for approvals per step in the step facts; `approve_prod` for dev workspaces.
 - Checked in the browser on a seeded gate run (answers composed and sent); **not tried with the
   real model**.
-- **TO DO next (this work is NOT committed yet, it is in the working tree):**
-  1. `ruff check .` · `pytest -m "not e2e"` · `cd editor; npm test; npm run build` — not run after
-     the last edits (docs only since the last green `npm test` / tsc / build).
-  2. `pytest tests/e2e` — the new `test_the_write_card_appears_where_you_read_the_log`
-     (`tests/e2e/test_writes_e2e.py`) was never run; fix it if the panel does not scroll enough
-     at 560 px height. `test_board_e2e.py::test_enter_on_a_card_opens_the_flow` failed once in the
-     full E2E run and passed alone (looks flaky: check).
-     Result of the last full E2E run (with these changes): 72 passed, 3 failed —
-     `test_writes_e2e.py::test_the_write_card_appears_where_you_read_the_log` (the new one),
-     `test_build_e2e.py::test_save_and_run_never_starts_a_flow_saved_with_problems`,
-     `test_editor_e2e.py::test_a_library_agent_is_copied_into_the_flow`. Run the last two alone
-     first (flaky, or broken by the RunPanel changes?) and fix.
-  3. Commit (files: `engine.py`, `editor/runs/control.py`, `editor/src/{RunPanel,RunParts,RunAttention,
-     RunResults,RunStepsView,runSteps,questions}.ts(x)`, i18n en/pt/es, `css/run.css`, `css/workspace.css`,
-     tests `tests/test_ask_refresh.py`, `editor/tests/{questions,runSteps}.test.ts`, the E2E above,
-     `docs/guide.md`, `CLAUDE.md`, `STATUS.md`) and push.
-  4. Try with the real model: answers in the plan window at a gate, ask for more after fixing a
-     step's tools, the approval card while reading the log.
+- **Checked on the home machine (account B), branch `fix-improving-flow-runs`:** ruff, 771 Python
+  tests, 53 editor tests, tsc, build and all 75 E2E pass. The new E2E
+  `test_the_write_card_appears_where_you_read_the_log` was wrong, not the panel: the fake log
+  never scrolled, so the test scrolled only after the card was already at the top. `FakeModel`
+  now has `chatter` (extra lines an agent says first); the test checks the log scrolls before the
+  write is asked. The other three failures of the last run pass alone (flaky).
+- **TO DO next:** merge the branch into `main` (a pull request, or a direct push by the owner);
+  then try with the real model: answers in the plan window at a gate, ask for more after fixing a
+  step's tools, the approval card while reading the log.
 
 ## Where we stopped (2026-11-30, home machine / account B)
 - **Library agent assistant** (asked by the user: "describe the new agent I want and an assistant
@@ -817,3 +808,4 @@ start the editor or the CLI (the studio does not read `.env`).
   pushes, last push approved by someone else) and the 5 CI checks green; the
   repository admin bypasses it (direct pushes still work for the owner).
 - 2026-12-02 · work machine (account A) · Answers under a plan's questions, cards where you read, ask uses the saved step.
+- 2026-12-02 · home machine (account B) · Branch `fix-improving-flow-runs` checked (all green); the write-card E2E fixed (`FakeModel.chatter`).
