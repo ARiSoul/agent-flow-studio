@@ -7,7 +7,9 @@ import { Markdown } from "./Markdown";
 import { Clamp, download, fileUrl, mediaOf, MoreMenu, oneLine, pretty, useCopy, type RunFile } from "./RunParts";
 import { kb } from "./runSteps";
 
-export type Shown = { title: string; value: unknown; md: boolean; media?: { kind: "image" | "video" | "text"; url: string } };
+export type Shown = { title: string; value: unknown; md: boolean; media?: { kind: "image" | "video" | "text"; url: string };
+  /** Opened from a human gate's card: its window lets the person answer the questions in it. */
+  gate?: boolean };
 
 /** The files of a run (agents' files, outputs, inputs), loaded again when `key` changes. */
 export function useRunFiles(input: string | undefined, key: unknown): RunFile[] {

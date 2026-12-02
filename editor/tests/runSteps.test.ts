@@ -143,3 +143,24 @@ test("a paused step goes on in the same attempt", () => {
   assert.equal(goes.state, "running");
   assert.equal(goes.attempts.length, 1);
 });
+
+test("asking an agent for more shows it running, without a new attempt", () => {
+  i = 0;
+  const base: Ev[] = [
+    ev("start", { execution: "graph" }),
+    ev("delegate", { agent: "planner" }, 100), ev("agent_done", { agent: "planner" }, 110),
+    ev("end", { status: "done" }, 111),
+    ev("ask", { agent: "planner", text: "more" }, 200), ev("delegate", { agent: "planner", task: "follow-up" }, 201),
+  ];
+  const s = stepsOf(spec, base).find((x) => x.node === "planner")!;
+  assert.equal(s.state, "running");
+  assert.equal(s.asking, true);
+  assert.equal(s.attempts.length, 1);  // not a new attempt
+  assert.equal(traceOf(base).planner, "active");  // the canvas shows it working
+  const done = stepsOf(spec, [...base, ev("agent_done", { agent: "planner" }, 230)]).find((x) => x.node === "planner")!;
+  assert.equal(done.state, "done");
+  assert.equal(done.asking, false);
+  assert.equal(done.attempts[0].end, 110);  // the attempt keeps its own time
+  const stopped = stepsOf(spec, [...base, ev("end", { status: "stopped" }, 240)]).find((x) => x.node === "planner")!;
+  assert.equal(stopped.state, "done");  // a stopped answer leaves the step's work as it was
+});

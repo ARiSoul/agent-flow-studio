@@ -73,7 +73,7 @@ function Fade({ children }: { children: ReactNode }) {
 }
 
 export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, retrying, onRetry, onRetrySetting, retryPolicy, turn, onChange, changingFrom, onKeep, gate, waitedSince, now, gateOutputs, typeOf,
-  note, setNote, onDecide, onStop, paused, pausedUntil, pausedAfter, pausedAgents, onContinue, ctxSuggest, onContext, onShow, changed, onChanges, runInput }: {
+  note, setNote, answered = 0, onDecide, onStop, paused, pausedUntil, pausedAfter, pausedAgents, onContinue, ctxSuggest, onContext, onShow, changed, onChanges, runInput }: {
   refEl: RefObject<HTMLElement>;
   authErr?: Ev; pending: Ev[]; notes: Record<string, string>; setNotes: (f: (n: Record<string, string>) => Record<string, string>) => void;
   onAnswer: (id: string, ok: boolean) => void;
@@ -87,6 +87,8 @@ export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, 
   gateOutputs: { node: string; name: string; value: unknown }[];
   typeOf: (agent: string, name: string) => string;
   note: string; setNote: (s: string) => void;
+  /** Questions of the output answered in its window (they go with the comment). */
+  answered?: number;
   onDecide: (d: "approve" | "reject" | "answer") => void; onStop: () => void;
   paused: boolean; pausedUntil?: string | null; onContinue: (how: "step" | "full") => void;
   /** Step-by-step: the step that just finished. */
@@ -212,7 +214,7 @@ export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, 
               <div key={`${node}.${name}`} className="rp-gate-out">
                 <div className="rp-gate-out-head"><span className="mono"><b>{name}</b> · {node}</span>
                   {draft && <span className="rp-tag">{t("rp.draftTag")}</span>}<span className="grow" />
-                  <button className="small" onClick={() => onShow({ title: `${node}.${name}`, value, md })}>{t("rp.openOutput", { name })}</button></div>
+                  <button className="small" onClick={() => onShow({ title: `${node}.${name}`, value, md, gate: true })}>{t("rp.openOutput", { name })}</button></div>
                 {mediaOf(value)?.kind === "image" && runInput
                   ? <img className="rp-gate-img checker" src={fileUrl(runInput, mediaOf(value)!.path)} alt={name} />
                   : n === 0 && !changingFrom ? <Fade>{typeof text === "string" ? <Markdown text={text} /> : <pre className="mono small">{pretty(text)}</pre>}</Fade>
@@ -222,12 +224,13 @@ export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, 
           <GrowingTextarea minRows={2} value={note} aria-label={t("rp.gateCommentLabel")}
             placeholder={answerTo ? t("rp.gateCommentTo", { node: answerTo }) : t("rp.gateCommentAny")}
             onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && note.trim()) { e.preventDefault(); onDecide("answer"); } }} />
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && (note.trim() || answered)) { e.preventDefault(); onDecide("answer"); } }} />
+          {answered > 0 && <p className="rp-card-note">{t("rp.qAnsweredHere", { n: String(answered) })}</p>}
           <div className="rp-card-actions rp-sticky">
             {changingFrom && <span className="small muted">{t("rp.changeTo")}</span>}
             {changingFrom?.key !== "approve" && <button className={`${changingFrom ? "" : "primary "}small`} onClick={() => onDecide("approve")}>{t("run.approve")}</button>}
-            <button className="small" aria-disabled={!note.trim()} onClick={() => note.trim() && onDecide("answer")}
-              title={note.trim() ? t("rp.answerTitle") : t("rp.answerNeedsText")}>{t("rp.sendAnswer")}</button>
+            <button className="small" aria-disabled={!note.trim() && !answered} onClick={() => (note.trim() || answered) && onDecide("answer")}
+              title={note.trim() || answered ? t("rp.answerTitle") : t("rp.answerNeedsText")}>{t("rp.sendAnswer")}</button>
             <span className="grow" />
             {changingFrom?.key !== "reject" && <button className="danger-text small" onClick={() => onDecide("reject")} title={t("rp.rejectTitle")}>{t("rp.reject")}</button>}
           </div>

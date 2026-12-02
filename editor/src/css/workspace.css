@@ -218,3 +218,8 @@ td.ctx-running { color: var(--accent); font-weight: 600; }
 /* the run setup scrolls on its own (long forms), so the log and the Run button stay reachable */
 .runp > .run-head { flex: none; max-height: 60%; overflow-y: auto; overflow-x: hidden; }
 .runp > .run-head > .row:first-of-type { position: sticky; top: -10px; z-index: 2; background: var(--panel); padding: 4px 0 6px; margin-bottom: 0; }
+
+/* answering a plan's questions in its window (a human gate waits on it) */
+.q-doc .q-answer { display: block; width: 100%; margin: 2px 0 12px; border-color: var(--human); background: var(--human-soft); }
+.q-foot { border-top: 1px solid var(--border); padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); }
+.q-foot .row { gap: 6px; }

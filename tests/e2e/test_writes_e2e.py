@@ -88,3 +88,28 @@ def test_autonomy_saved_while_a_write_waits_lets_it_through(page, model, repo):
            ).to_contain_text("done")
     assert (repo / "hello.py").read_text(encoding="utf-8") == CONTENT
     assert page.errors == []
+
+
+def test_the_write_card_appears_where_you_read_the_log(page, model, repo):
+    """Following the run at the bottom of the log, the write to approve shows up there, after
+    the log (not at the top, out of sight)."""
+    page.set_viewport_size({"width": 1280, "height": 560})
+    model.slow["coder"] = 2.5  # time to scroll down before it asks
+    start_dev_run(page, model)
+    page.get_by_role("radio", name="Log").click()
+    body = page.locator(".rp-view:not([hidden]) .rp-body")
+    expect(body).to_be_visible()
+    page.wait_for_function("() => { const b = document.querySelector('.rp-view:not([hidden]) .rp-body');"
+                           " return b && b.scrollHeight > b.clientHeight + 200; }", timeout=3000)
+    body.evaluate("b => b.scrollTo({ top: b.scrollHeight })")
+    card = write_card(page)
+    expect(card).to_be_visible(timeout=10000)
+    after_log = page.evaluate("""() => {
+      const sw = document.querySelector('.rp-view:not([hidden]) .rp-switch');
+      const card = [...document.querySelectorAll('[role=group]')].find((g) => (g.getAttribute('aria-label') || '').startsWith('Write requested by coder'));
+      return !!(sw && card && (sw.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING));
+    }""")
+    assert after_log, "the card should follow the log when you were reading down there"
+    card.get_by_role("button", name="Approve write").click()
+    expect(card).to_be_hidden()
+    assert page.errors == []

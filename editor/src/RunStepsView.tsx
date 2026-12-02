@@ -104,6 +104,7 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
           <div className="rp-step-body">
             <div className="rp-step-facts small muted">
               <span className={`rp-state st-${s.state}`}>{t(`rp.state.${s.state}`)}</span>
+              {s.asking && <span className="rp-asking" title={t("rp.askingTitle")}>{t("rp.askingNow")}</span>}
               {s.start && <span title={fullTime(s.start, lang)}>{clock(s.start, lang)}{s.end ? `–${clock(s.end, lang)}` : ""}</span>}
               {s.turns > 0 && <span>{i18n.tn("rp.turns", s.turns)}</span>}
               {(s.tokens.in || s.tokens.out) ? <span title={t("rp.tokensTitle")}>{t("rp.tokens", { in: count(s.tokens.in), out: count(s.tokens.out) })}

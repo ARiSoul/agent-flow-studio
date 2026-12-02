@@ -2213,4 +2213,11 @@ export const es: Messages = {
   "rp.model": "modelo",
   "rp.readsN.one": "Leyó 1 parte del contexto a pedido, ≈ {n} tokens",
   "rp.readsN.other": "Leyó {count} partes del contexto a pedido, ≈ {n} tokens en total",
+  "rp.askingNow": "respondiéndote",
+  "rp.askingTitle": "Sigue con su propia sesión para responder a lo que pediste. Una sesión larga puede tardar en arrancar: la conversación entera se envía otra vez al modelo.",
+  "rp.qAnswer": "Tu respuesta…",
+  "rp.qAnswerTo": "Tu respuesta a: {q}",
+  "rp.qCount": "{n} de {of} preguntas respondidas",
+  "rp.qNote": "Algo más para este paso (opcional)",
+  "rp.qAnsweredHere": "{n} respuestas escritas en la ventana del output van con tu comentario.",
 };
