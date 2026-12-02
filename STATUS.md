@@ -878,3 +878,4 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-02 · home machine (account B) · Approvals only from the editor page (tab + browser recorded), Bash cannot call the studio API, Git Bash paths explained.
 - 2026-12-02 · home machine (account B) · Tool guidance for workspace agents, a step's time split (model · tools · approvals).
 - 2026-12-02 · home machine (account B) · Run panel: Results view, log times that never cover the text, the waiting card whole, long steps folded.
+- 2026-12-02 · home machine (account B) · PR #1 merged; the E2E `test_the_card_menu_from_the_keyboard_duplicates_a_flow` failed once in CI (the board draws a card again and it loses the focus): it now focuses again until the focus holds (0 failures in 15 runs).

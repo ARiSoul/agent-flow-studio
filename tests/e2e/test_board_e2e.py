@@ -10,9 +10,10 @@ import pytest
 import yaml
 
 try:
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import expect
 except ImportError:  # the fixtures skip (or fail, in CI) with the reason
-    expect = None
+    expect = PlaywrightTimeout = None
 
 pytestmark = pytest.mark.e2e
 
@@ -61,9 +62,17 @@ def test_the_run_button_opens_the_run_panel_and_the_card_shows_the_run(page, gam
 
 def test_the_card_menu_from_the_keyboard_duplicates_a_flow(page, game):
     board(page)
-    page.locator(".react-flow__node[data-id='code-review']").focus()
-    page.keyboard.press("Shift+F10")
+    node = page.locator(".react-flow__node[data-id='code-review']")
     menu = page.get_by_role("menu")
+    for _ in range(8):  # the board may still lay its cards out (a card drawn again loses the focus)
+        node.focus()
+        try:
+            expect(node).to_be_focused(timeout=500)
+            page.keyboard.press("Shift+F10")
+            menu.first.wait_for(state="visible", timeout=1500)
+            break
+        except (AssertionError, PlaywrightTimeout):
+            continue
     expect(menu.get_by_role("menuitem", name="Delete flow…")).to_be_visible()
     menu.get_by_role("menuitem", name="Duplicate in this workspace…").click()
     form = page.get_by_role("dialog")
