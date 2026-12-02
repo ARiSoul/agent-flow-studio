@@ -2213,6 +2213,13 @@ export const en = {
   "rp.model": "model",
   "rp.readsN.one": "Read 1 context part on demand, ≈ {n} tokens",
   "rp.readsN.other": "Read {count} context parts on demand, ≈ {n} tokens in total",
+  "rp.askingNow": "answering you",
+  "rp.askingTitle": "It goes on with its own session to answer what you asked. A long session can take a while to start: the whole conversation is sent to the model again.",
+  "rp.qAnswer": "Your answer…",
+  "rp.qAnswerTo": "Your answer to: {q}",
+  "rp.qCount": "{n} of {of} questions answered",
+  "rp.qNote": "Anything else for this step (optional)",
+  "rp.qAnsweredHere": "{n} answers written in the output's window go with your comment.",
 };
 
 export type Messages = typeof en;

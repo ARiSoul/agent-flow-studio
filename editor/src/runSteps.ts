@@ -43,6 +43,8 @@ export interface Step {
   transient?: boolean;
   /** How many times it ran again by itself after a temporary error (it may then have succeeded). */
   retries: number;
+  /** It is answering the person ("ask for more" after the run): running, but not a new attempt. */
+  asking?: boolean;
   /** A temporary error was not retried because the attempt had asked to write. */
   wroteNoRetry?: boolean;
   /** The time of its last event (a step that runs with no event for long may be stuck). */
@@ -122,6 +124,7 @@ export function stepsOf(spec: FlowRaw, events: Ev[]): Step[] {
     }
     if (e.type === "end") {  // a stop cancels a running node without an agent_done event
       for (const s of Object.values(steps)) {
+        if (s.state === "running" && s.asking) { s.state = "done"; s.asking = false; s.live = undefined; continue; }  // its work stays
         if (s.state === "running") finish(s, "interrupted", e.ts);
         if (s.state === "retrying") { s.state = "failed"; s.retry = undefined; }
       }
@@ -143,11 +146,17 @@ export function stepsOf(spec: FlowRaw, events: Ev[]): Step[] {
     switch (e.type) {
       case "delegate":
         if (e.after_pause) { s.state = "running"; s.end = undefined; const a = cur(s); if (a) a.state = "running"; break; }  // the same attempt goes on
-        if (e.task !== "follow-up") { begin(s, e.ts); s.retry = undefined; s.wroteNoRetry = undefined; }  // "ask for more" is not an attempt
+        if (e.task === "follow-up") { s.state = "running"; s.asking = true; s.last = e.ts; break; }  // "ask for more": running, not an attempt
+        begin(s, e.ts); s.retry = undefined; s.wroteNoRetry = undefined;
         if (e.retry) s.retries += 1;
         if (e.prompt && typeof e.prompt === "object") s.prompt = e.prompt as Record<string, number>;
         break;
       case "agent_done":
+        if (s.asking) {  // the answer to "ask for more" ended: the step keeps its attempt
+          s.asking = false; s.live = undefined;
+          s.state = e.error ? "failed" : "done"; s.error = e.error ? String(e.message ?? "") : undefined;
+          break;
+        }
         finish(s, e.error ? "failed" : "done", e.ts, e.error ? String(e.message ?? "") : undefined);
         s.transient = !!e.error && (e.transient === true || TRANSIENT.test(String(e.message ?? "")));
         s.live = undefined;
@@ -217,8 +226,8 @@ export function traceOf(events: Ev[]): Record<string, NodeRun> {
     const a = e.agent as string | undefined;
     if (e.type === "context") s[CONTEXT_NODE] = e.status === "running" ? "active" : e.status === "done" ? "done" : "error";
     if (e.type === "start") graph = e.execution === "graph";
-    if (e.type === "delegate" && a && e.task !== "follow-up") {
-      if (!graph) for (const k of Object.keys(s)) if (s[k] === "active") s[k] = "done";
+    if (e.type === "delegate" && a) {  // also "ask for more": the agent works again
+      if (!graph && e.task !== "follow-up") for (const k of Object.keys(s)) if (s[k] === "active") s[k] = "done";
       s[a] = "active";
     }
     if (e.type === "agent_done" && a) s[a] = e.error ? "error" : "done";

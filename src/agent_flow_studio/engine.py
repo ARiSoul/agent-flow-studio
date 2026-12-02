@@ -100,6 +100,11 @@ ASK = ("The person who ran this flow asks you, about your work in this run (run 
        "\n\n{message}\n\nDo what they ask within your own step and its rules. If it changes your "
        "outputs, save them again with `set_output` (run_id `{run_id}`, agent `{agent}`); then say "
        "in a few lines what you changed.")
+# added to ASK when the step was edited since it ran: the resumed conversation still holds what it
+# said before (e.g. "I do not have that tool"), so the agent is told to trust what it has now
+ASK_CHANGED = ("\n\nNote: this step was changed since you last worked on it (its tools, "
+               "connectors or instructions). Use the tools and instructions you have now; what you "
+               "said earlier about missing tools or access may no longer be true.")
 
 
 class Host(Protocol):
@@ -459,16 +464,28 @@ class GraphEngine:
         action node has none), the last one to finish first."""
         return list(reversed(list(self.sessions)))
 
-    async def ask(self, name: str, message: str) -> bool:
+    def refresh_agent(self, name: str, fresh: CompiledGraph) -> bool:
+        """Before asking an agent for more: its session options (tools, connectors, prompt,
+        guard) from the flow as it is saved now, so a step fixed after the run started gets its
+        new tools. True when they differ from the ones it ran with."""
+        if name not in fresh.agents or name not in self.compiled.agents:
+            return False
+        changed = fresh.fingerprint(name) != self.compiled.fingerprint(name)
+        self.compiled.agents[name] = fresh.agents[name]
+        return changed
+
+    async def ask(self, name: str, message: str, changed: bool = False) -> bool:
         """After a node ran: the person asks its agent for more (improve or change its output).
-        The same session is resumed, with the same tools, guard and policy. True when it ended
-        without an error."""
+        The same session is resumed, with the step's options as the flow is now (see
+        `refresh_agent`). True when it ended without an error."""
         sid = self.sessions.get(name)
         if not sid:
             raise ValueError(f"agent {name!r} has no session in this run")
         self.compiled.activate()
         self.emit({"type": "delegate", "agent": name, "task": "follow-up"})
         prompt = ASK.format(run_id=self.run_id, agent=name, message=message)
+        if changed:
+            prompt += ASK_CHANGED
         _, error = await self._session(name, prompt, self.compiled.agent_options(name, resume=sid))
         if error:
             self.emit({"type": "agent_done", "agent": name, "error": True,

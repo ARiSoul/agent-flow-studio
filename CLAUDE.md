@@ -199,7 +199,7 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   views, actions via `runActions.ts`), `RunSetup`, `RunAttention` (cards: writes, retry, decided,
   gate, change of decision; one `Card` shell whose left border is the tone: --human decide,
   --bad failed, --accent paused), `RunStepsView`, `RunLog` + `runLines.ts`, `RunHistory` (totals per
-  period, Compare), `RunResults`, `attention.ts` (one count of what waits for you), `runSteps.ts`,
+  period, Compare), `questions.ts` (answers under a gate output's questions in its `OutputViewer`, one `Q:/A:` comment), the attention cards render where the person reads (top, or after the steps/log: `attEnd`); `Runner.ask` refreshes the step's options from the saved flow (`GraphEngine.refresh_agent`, `ASK_CHANGED` note), `RunResults`, `attention.ts` (one count of what waits for you), `runSteps.ts`,
   `runLink.ts` (`#flow=&run=&step=`), `useRunStream.ts`; pure parts tested with `npm test`.
 - Reviewing runs. `changes.py`: a `snapshot` of each git root at the start (`start` event `git`:
   head, branch, files already dirty with a content hash — `hash-object` without `-w`, nothing

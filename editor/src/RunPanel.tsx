@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { api, currentWorkspaceName } from "./api";
 import { useDialog } from "./Dialog";
 import { useI18n } from "./i18n";
+import { answeredCount, composeAnswers, type Answers } from "./questions";
 import { Attention } from "./RunAttention";
 import { Compare, HistoryView, type PastRun } from "./RunHistory";
 import { LogView } from "./RunLog";
@@ -120,7 +121,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const clearNotice = useRef<() => void>(() => undefined);  // set once the queue notice exists  // a step to open once its run is shown
   const show = (r: RunInfo, fresh: boolean) => {
     if (fresh) {
-      clear(true); setAtBottom(true); setUnseen(0); setCompact(false); clearNotice.current();
+      clear(true); setAtBottom(true); setUnseen(0); setCompact(false); setAttEnd(false); clearNotice.current();
       requestAnimationFrame(() => body.current?.scrollTo({ top: 0 }));
     }
     setRun(r); setRunErr(null); setView("run");
@@ -181,13 +182,15 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   };
   const cont = (how: "step" | "full") => run && act(() => ra.cont<RunInfo>(run.id, how));
   const [gateNote, setGateNote] = useState("");
+  // answers written under the questions of the gate's output (its window): one comment with the note
+  const [qAnswers, setQAnswers] = useState<Answers>({});
   const decide = async (decision: "approve" | "reject" | "answer") => {
     if (!run) return;
     if (decision === "reject" && !(await dialog.confirm({ title: t("rp.rejectConfirmTitle"), message: t("rp.rejectConfirm"),
       ok: t("rp.reject"), danger: true }))) return;
     await act(async () => {
-      const r = await ra.decide<RunInfo>(run.id, decision, gateNote);
-      setGateNote(""); setChanging(false);
+      const r = await ra.decide<RunInfo>(run.id, decision, composeAnswers(qAnswers, gateNote));
+      setGateNote(""); setQAnswers({}); setChanging(false); setShown((x) => (x?.gate ? null : x));
       return r;
     });
   };
@@ -400,13 +403,22 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   // a card that needs you: announced, and focused unless you are typing somewhere
   const attention = useRef<HTMLElement>(null);
   const [announce, setAnnounce] = useState("");
+  // the cards that need you (approvals, a gate, a pause) appear where you are reading: at the top,
+  // or after the steps / log when you were following the run further down
+  const [attEnd, setAttEnd] = useState(false);
   const needKey = `${gate?.gate ?? ""}|${pending.map((p) => p.id).join(",")}|${paused}`;
   useEffect(() => {
     if (!needHere) return;
     setAnnounce(gate ? t("rp.waitsFor", { label: gate.label }) : t("rp.waitingN", { n: String(needHere) }));
-    if (view === "run" && !typing()) attention.current?.focus({ preventScroll: false });
+    const el = body.current;
+    setAttEnd(!!el && el.scrollTop > 160);
+    if (view === "run" && !typing()) requestAnimationFrame(() => {
+      attention.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      attention.current?.focus({ preventScroll: true });
+    });
   }, [needKey]);  // eslint-disable-line react-hooks/exhaustive-deps -- when a new one appears
-  const review = () => { setView("run"); requestAnimationFrame(() => { body.current?.scrollTo({ top: 0, behavior: "smooth" }); attention.current?.focus(); }); };
+  const review = () => { setView("run"); requestAnimationFrame(() => {
+    attention.current?.scrollIntoView({ block: "start", behavior: "smooth" }); attention.current?.focus({ preventScroll: true }); }); };
 
   // steps or log; a node chosen on the canvas opens its step
   const [runView, setRunView] = useStored<"steps" | "log" | "changes" | "preview">("afs.run.view", "steps");
@@ -627,6 +639,17 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
       </>}
     </div>);
 
+  const attentionCards = run && (
+    <Attention refEl={attention} authErr={authErr} pending={pending} notes={notes} setNotes={setNotes} onAnswer={answer}
+        retrying={retrying} onRetry={retry} onRetrySetting={onRetrySetting} turn={changing ? null : turn} onChange={startChange}
+        changingFrom={changing && turn ? { ...turn, until: run.held_until } : null} onKeep={keepDecision} retryPolicy={{ transient: spec.retry?.transient ?? 2, wait: spec.retry?.wait ?? 15 }}
+        gate={gate} waitedSince={gateStep?.start} now={now} gateOutputs={gateOutputs} typeOf={typeOf}
+        note={gateNote} setNote={setGateNote} answered={answeredCount(qAnswers)} onDecide={decide} onStop={stop}
+        paused={paused} pausedUntil={run.mode === "until" ? run.target : null} onContinue={cont}
+        pausedAgents={steps.filter((s) => s.state === "paused").map((s) => s.node)}
+        pausedAfter={[...steps].filter((s) => s.state === "done" && s.end).sort((a, b) => (b.end ?? 0) - (a.end ?? 0))[0]?.node ?? null}
+        ctxSuggest={ctxSuggest} onContext={updateContext} onShow={setShown}
+        changed={changes?.available ? nChanged : null} onChanges={showChanges} runInput={viewIn} />);
   // ================================================================== Current
   const current = !run ? (
     <div className="rp-body rp-empty">
@@ -641,16 +664,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     <div className="rp-body" ref={body} onScroll={onScroll}>
       <ScheduleCards att={schedAtt} reload={schedReload} flow={flow} onStarted={(f, inp) => { if (f === flow) void openPast(inp); }}
         onOpenRun={(inp) => void openPast(inp)} onBoard={() => window.dispatchEvent(new Event("afs:open-board"))} />
-      <Attention refEl={attention} authErr={authErr} pending={pending} notes={notes} setNotes={setNotes} onAnswer={answer}
-        retrying={retrying} onRetry={retry} onRetrySetting={onRetrySetting} turn={changing ? null : turn} onChange={startChange}
-        changingFrom={changing && turn ? { ...turn, until: run.held_until } : null} onKeep={keepDecision} retryPolicy={{ transient: spec.retry?.transient ?? 2, wait: spec.retry?.wait ?? 15 }}
-        gate={gate} waitedSince={gateStep?.start} now={now} gateOutputs={gateOutputs} typeOf={typeOf}
-        note={gateNote} setNote={setGateNote} onDecide={decide} onStop={stop}
-        paused={paused} pausedUntil={run.mode === "until" ? run.target : null} onContinue={cont}
-        pausedAgents={steps.filter((s) => s.state === "paused").map((s) => s.node)}
-        pausedAfter={[...steps].filter((s) => s.state === "done" && s.end).sort((a, b) => (b.end ?? 0) - (a.end ?? 0))[0]?.node ?? null}
-        ctxSuggest={ctxSuggest} onContext={updateContext} onShow={setShown}
-        changed={changes?.available ? nChanged : null} onChanges={showChanges} runInput={viewIn} />
+{!attEnd && attentionCards}
       {stopMessage && <div className="ev result-msg">■ {stopMessage.label}: {stopMessage.message}</div>}
       <div className="rp-switch" role="radiogroup" aria-label={t("rp.showAs")}>
         <button role="radio" aria-checked={runView === "steps"} className={runView === "steps" ? "on" : ""} onClick={() => setRunView("steps")}>
@@ -673,6 +687,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           onOutput={(agent, name) => setHighlight({ agent, name, nonce: Date.now() })} />
       ) : (
         <LogView events={events} t0={t0} steps={steps.map((s) => s.node)} fileName={viewIn} onStep={showStep} />)}
+      {attEnd && attentionCards}
       <Results run={viewIn} files={runFiles} outputs={outputs} lastOut={lastOut} done={run.status === "done"} typeOf={typeOf} usedBy={usedBy} arts={arts} runDir={runDir}
         highlight={highlight} onShow={setShown} onFile={openFile} onFolder={openFolder} onStep={showStep} />
       {!running && askable.length > 0 && <AskBox refEl={askRef} askable={askable} open={askOpen} setOpen={setAskOpen}
@@ -722,6 +737,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
       {compare && <Compare flow={flow} spec={spec} base={compare} onClose={() => setCompare(null)}
         onOpenStep={(inp, node) => { setCompare(null); openStep(inp, node); }} />}
       {shown && <OutputViewer {...shown} copied={copied === shown.title} onClose={() => setShown(null)}
+        reply={shown.gate && gate?.kind === "human" && run?.status === "gate" ? { label: gate.label, answers: qAnswers, setAnswers: setQAnswers,
+          note: gateNote, setNote: setGateNote, onDecide: decide } : undefined}
         onCopy={() => copy(pretty(shown.value), shown.title)}
         onDownload={() => {
           if (shown.media) {  // a run file: download it as it is

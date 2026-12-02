@@ -1,8 +1,10 @@
 // Small parts shared by the views of the Run panel.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { answeredCount, splitQuestions, type Answers } from "./questions";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { useI18n, type I18n } from "./i18n";
 import { Markdown } from "./Markdown";
+import { GrowingTextarea } from "./fields";
 
 export const statusText = (i18n: I18n, s: unknown) => i18n.tOr(`run.status.${String(s)}`, String(s));
 export const RUN_ICON: Record<string, string> = { running: "●", gate: "⏸", paused: "⏸", decided: "⧗", error: "✗", stopped: "■", done: "✓", lost: "?" };
@@ -63,8 +65,15 @@ export function MoreMenu({ label, items, className, children }: { label: string;
 }
 
 /** One output (or file) in a large view: Markdown formatted (or the plain text), with copy and download. */
-export function OutputViewer({ title, value, md, media, copied, onClose, onCopy, onDownload }: {
+/** A human gate waits on this output: the person answers its questions here, under each one. */
+export type GateReply = {
+  label: string; answers: Answers; setAnswers: (f: (a: Answers) => Answers) => void;
+  note: string; setNote: (s: string) => void; onDecide: (d: "approve" | "reject" | "answer") => void;
+};
+
+export function OutputViewer({ title, value, md, media, copied, onClose, onCopy, onDownload, reply }: {
   title: string; value: unknown; md: boolean; copied: boolean; onClose: () => void; onCopy: () => void; onDownload: () => void;
+  reply?: GateReply;
   /** A run file to show as it is: an image (fit or real size), a video, or text with line numbers. */
   media?: { kind: "image" | "video" | "text"; url: string };
 }) {
@@ -82,6 +91,11 @@ export function OutputViewer({ title, value, md, media, copied, onClose, onCopy,
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   const text0 = pretty(value);
+  const parts = useMemo(() => (reply && typeof value === "string" ? splitQuestions(value) : []), [reply, value]);
+  const nQ = parts.filter((p) => p.question).length;
+  const answered = reply ? answeredCount(reply.answers) : 0;
+  const canSend = !!reply && (reply.note.trim() !== "" || answered > 0);
+  const answering = !!reply && !raw && !media && typeof value === "string";
   return (
     <div className="modal" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal-box out-viewer" role="dialog" aria-label={title}>
@@ -102,9 +116,31 @@ export function OutputViewer({ title, value, md, media, copied, onClose, onCopy,
             : media?.kind === "text" ? (text === null ? <p className="muted small">…</p> : (
               <table className="rp-code mono small"><tbody>{text.replace(/\r?\n$/, "").split(/\r?\n/).map((l, n) => (
                 <tr key={n}><td className="ln">{n + 1}</td><td className="tx">{l}</td></tr>))}</tbody></table>))
+            : answering ? <div className="q-doc">{parts.map((p, n) => (
+              <div key={n}>
+                <Markdown text={p.md} />
+                {p.question && p.key && <GrowingTextarea minRows={1} className="q-answer" value={reply!.answers[p.key]?.answer ?? ""}
+                  aria-label={t("rp.qAnswerTo", { q: p.question })} placeholder={t("rp.qAnswer")}
+                  onChange={(e) => { const answer = e.target.value; const k = p.key!, q = p.question!;
+                    reply!.setAnswers((a) => ({ ...a, [k]: { question: q, answer } })); }} />}
+              </div>))}</div>
             : typeof value === "string" ? (raw ? <pre className="mono">{text0}</pre> : <Markdown text={value} />)
             : raw ? <pre className="mono">{text0}</pre> : <JsonTree value={value} />}
         </div>
+        {reply && (
+          <div className="q-foot">
+            <div className="small"><b>{reply.label}</b>{nQ > 0 && <span className="muted"> · {t("rp.qCount", { n: String(answered), of: String(nQ) })}</span>}</div>
+            <GrowingTextarea minRows={1} value={reply.note} aria-label={t("rp.gateCommentLabel")} placeholder={t("rp.qNote")}
+              onChange={(e) => reply.setNote(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && canSend) { e.preventDefault(); reply.onDecide("answer"); } }} />
+            <div className="row">
+              <button className="primary small" onClick={() => reply.onDecide("approve")}>{t("run.approve")}</button>
+              <button className="small" aria-disabled={!canSend} onClick={() => canSend && reply.onDecide("answer")}
+                title={canSend ? t("rp.answerTitle") : t("rp.answerNeedsText")}>{t("rp.sendAnswer")}</button>
+              <span className="grow" />
+              <button className="danger-text small" onClick={() => reply.onDecide("reject")} title={t("rp.rejectTitle")}>{t("rp.reject")}</button>
+            </div>
+          </div>)}
       </div>
     </div>
   );

@@ -241,6 +241,18 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   the gate skipped). An agent can read the person's words with `inputs: {feedback: {from:
   <gate>.comment, required: false}}` (also `<gate>.decision`; empty until the gate was asked), so a
   loop back to a planner can use what was answered or rejected.
+- **Answer a plan's questions where you read it**: at a human gate, **Open** on the output (a plan,
+  a review) shows an answer box under each line that asks something (ends with "?", outside code;
+  a question's options stay with it), the count answered, a note for anything else, and Approve ·
+  Send answer · Reject. The gate gets one comment: `Q: … / A: …` per answered question, then the
+  note (`editor/src/questions.ts`). The card's Send answer counts the answers written there too.
+- **Cards that need you appear where you read**: an approval, a gate or a pause shows at the top
+  of the run, or after the steps / log when you were following the run further down.
+- **Ask for more uses the step as saved now**: asking an agent after (or during a stop of) a run
+  goes on with its session but with the step's tools, connectors and prompt as the flow is saved
+  now (`GraphEngine.refresh_agent`); when they changed, the agent is told to trust what it has now
+  (it may have said earlier that a tool was missing). A flow that no longer loads is refused. While
+  it answers, the step shows "answering you" and the canvas shows it running.
 - **Resume a run**: a graph run that ended with an error (or was stopped) can be resumed from the
   Run panel (**Resume**, also on a saved run opened from "Past runs", even after a restart). The
   steps that finished well keep their work; the failed or interrupted step, and what depends on

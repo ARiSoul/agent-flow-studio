@@ -229,11 +229,21 @@ class ControlMixin:
         if target not in who:
             raise RunError(422, f"{target!r} cannot be asked in this run; choose one of: "
                            + ", ".join(w or "the flow" for w in who))
-        self._emit(run, {"type": "ask", "agent": target or None, "text": message[:4000]})
+        changed = False
+        if run.engine is not None:  # the agent's tools and prompt as the flow is saved now
+            try:
+                with self._in(run):
+                    graph = load_graph(run.flow, base=run.base)
+            except FlowError as e:
+                raise RunError(400, f"the flow does not load as it is saved now: {e}") from e
+            graph.policy.approver = self._approver(run)
+            changed = run.engine.refresh_agent(target, graph)
+        self._emit(run, {"type": "ask", "agent": target or None, "text": message[:4000],
+                         **({"refreshed": True} if changed else {})})
         before = (run.status, run.gate)
         run.status = "running"
         if run.engine is not None:
-            self._spawn(run, self._drive_ask(run, target, message, before))
+            self._spawn(run, self._drive_ask(run, target, message, before, changed))
             return run
         prompt = ("The person asks, after the run:\n\n" + message + "\n\nAnswer it. You may "
                   "delegate to the agents again to change their outputs, with the same rules; do "
@@ -243,11 +253,11 @@ class ControlMixin:
         return run
 
     async def _drive_ask(self, run: Run, agent: str, message: str,
-                         before: tuple[Status, dict[str, Any] | None]) -> None:
+                         before: tuple[Status, dict[str, Any] | None], changed: bool = False) -> None:
         engine = run.engine
         assert engine is not None
         try:
-            await engine.ask(agent, message)
+            await engine.ask(agent, message, changed=changed)
             run.status, run.gate = before  # back where it was (done, at its gate…)
             ev: dict[str, Any] = {"type": "end", "status": run.status, "gate": run.gate}
             self._emit(run, ev)
