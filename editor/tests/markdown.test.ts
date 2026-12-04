@@ -32,3 +32,42 @@ test("escaped pipes and pipes in code stay in their cell", () => {
 test("a table with CRLF line ends", () => {
   assert.deepEqual(kinds("Intro\r\n| a | b |\r\n|---|---|\r\n| 1 | 2 |".split("\r\n").join("\n")), ["p", "table"]);
 });
+
+test("a code block opened in a list item goes on to its closing fence, even with unindented code", () => {
+  const md = [
+    "### Step 2",
+    "- **File:** `SignInController.cs`",
+    "- **Change:** add these first:",
+    "     ```csharp",
+    "     // Forwarding is enabled?",
+    "if (!this.ForwardingIsEnabled())",
+    "{",
+    "return this.Redirect();",
+    "}",
+    "",
+    "// Forwarding is invalid?",
+    "if (this.ForwardingIsInvalid())",
+    "{",
+    "}",
+    "     ```",
+    "- **Pattern copied from:** `AuthorizeControllerBase.cs`.",
+    "- **Done when:** the action redirects.",
+    "",
+    "### Step 3",
+    "Text after.",
+  ].join("\n");
+  const blocks = parse(md.split("\n"));
+  assert.deepEqual(blocks.map((b) => b.t), ["h", "list", "h", "p"]);
+  const list = blocks[1] as { t: "list"; items: { text: string[]; children: { t: string; text?: string }[] }[] };
+  assert.equal(list.items.length, 4);  // the list goes on after the code block
+  const code = list.items[1].children.find((c) => c.t === "code")!;
+  assert.ok(code.text!.includes("// Forwarding is invalid?") && code.text!.includes("return this.Redirect();"));
+  assert.ok(list.items[2].text[0].startsWith("**Pattern copied from:**"));
+});
+
+test("a fence at the top level and a fence in a nested list are still code", () => {
+  assert.deepEqual(kinds("Text\n```\na\n\nb\n```\nAfter"), ["p", "code", "p"]);
+  const nested = parse("1. one\n   ```\n   x\n   ```\n2. two".split("\n"));
+  assert.deepEqual(nested.map((b) => b.t), ["list"]);
+  assert.equal((nested[0] as { items: unknown[] }).items.length, 2);
+});

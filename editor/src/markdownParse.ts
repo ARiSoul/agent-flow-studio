@@ -73,15 +73,22 @@ export function parse(lines: string[]): Block[] {
           continue;
         }
         if (!items.length) break;
-        // deeper lines (a nested list or a continuation) belong to the last item
+        // deeper lines (a nested list or a continuation) belong to the last item; a code block that
+        // starts in the item goes on to its closing fence, whatever the indent of its lines (models
+        // often indent the fence and not the code, and a list that ended inside it would turn the
+        // closing fence into an opening one and swap code and text for the rest of the output)
         const sub: string[] = [];
-        while (i < lines.length && lines[i].trim() && (lines[i].length - lines[i].trimStart().length) > base) {
-          sub.push(lines[i].slice(Math.min(base + 2, lines[i].length - lines[i].trimStart().length)));
+        let fenced = false;
+        while (i < lines.length) {
+          const ln = lines[i], ind = ln.length - ln.trimStart().length;
+          if (!fenced && !(ln.trim() && ind > base)) break;
+          if (/^\s*```/.test(ln)) fenced = !fenced;
+          sub.push(ln.slice(Math.min(base + 2, ind)));
           i++;
         }
         if (!sub.length) break;
         const last = items[items.length - 1];
-        if (LIST.test(sub[0])) last.children.push(...parse(sub));
+        if (LIST.test(sub[0]) || sub.some((s) => /^\s*```/.test(s))) last.children.push(...parse(sub));
         else last.text.push(...sub.map((s) => s.trim()));
       }
       out.push({ t: "list", ordered, start: ordered ? parseInt(m[2], 10) || 1 : 1, items });
