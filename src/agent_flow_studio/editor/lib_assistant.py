@@ -48,6 +48,7 @@ from .assistant import (
     stream,
     with_command,
 )
+from .ws_files import file_tools
 
 SERVER = "library_builder"
 PROMPT = (Path(__file__).parent / "lib_assistant.md").read_text(encoding="utf-8")
@@ -177,7 +178,7 @@ class Proposals:
             return ok(f"Proposal {c['id']!r} ready ({what}). The person fills the form with the "
                       f"button in the chat and saves; it is not saved yet.{notes}")
 
-        return [view_catalog, view_connections, view_library, view_form, propose_agent]
+        return [view_catalog, view_connections, view_library, view_form, propose_agent, *file_tools()]
 
 
 READ_ONLY_TOOLS = {"view_catalog", "view_connections", "view_library", "view_form"}

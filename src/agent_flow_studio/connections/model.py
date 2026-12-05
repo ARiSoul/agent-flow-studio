@@ -169,7 +169,7 @@ class Auth(_Strict):
 # Text that looks like a secret (instructions go into agent prompts: never credentials there).
 _SECRET_LIKE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"
-    r"|\bglpat-[A-Za-z0-9_-]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b"
+    r"|\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|\bglpat-[A-Za-z0-9_-]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b"
     r"|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
     r"|(?i:\b(?:password|passwd|pwd|secret|api[_-]?key|client[_-]?secret|token)\b\s*[:=]\s*"
     r"(?!\$\{)[\"']?[^\s\"'${}<>]{8,})")

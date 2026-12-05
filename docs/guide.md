@@ -247,7 +247,7 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   works there (Flow editor, New, Connectors).
 - **Workspace assistant**: the **Assistant** tab of the Board side panel is a chat about the whole
   workspace. It reads the settings, the context of each root, the flows, the connectors and the
-  library, answers questions (citing the context section), and **proposes**: workspace settings
+  library, answers questions (citing the context section or the file and line), and **proposes**: workspace settings
   (roots, variables, environments), a new flow (from a template or written in full, always valid,
   autonomy `approve`/`approve_prod`, external MCPs unapproved) or a connector (read-only, no
   secrets). Each proposal is a card; **you** apply it (then add the secret / sign in / give write
@@ -255,6 +255,13 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   conversation history work as in the flow assistant. A new flow can be proposed short (agents
   with a description, gates, edges): the studio fills in graph execution, the start, a task with
   `{input}` and a prompt per agent, and gives every problem back at once.
+- **The assistants read the workspace's files**: the flow assistant, the workspace assistant and
+  the Agent library assistant can list, search and read the files of the workspace's roots and
+  of the workspace's own folder (in the studio workspace: the studio folder). They only read.
+  Listings and searches leave out `.git` and `.claude/worktrees` (copies of the repository made
+  by Claude Code); a file there can still be read by its path. Secret files (`.env`, private keys, credential files) are
+  never read or searched, and text that looks like a secret is masked. Long files are read in
+  pieces. Ask them about a backlog, a README or the code, and they cite `path:line`.
 - **Human gates in graph mode**: the links out of a gate decide with `if: <gate>.decision == "approve"`
   (also `"reject"` and `"answer"`). A reject with no matching link ends the run; **Answer and
   continue** with no matching link asks again (it no longer ends the run with everything after
