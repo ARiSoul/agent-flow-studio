@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .. import workspaces
+from .. import cli_models, workspaces
 from ..builder.catalog import BUILTIN_SERVERS, BUILTIN_TOOLS, CONTRACTS, MODELS
 from ..builder.compile import flows_dir, model_ref
 from ..config import settings
@@ -98,8 +98,12 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
                       for t in BUILTIN_TOOLS.values()],
             "servers": sorted(s for s in BUILTIN_SERVERS if s != "context"),  # given by the setting
             "contracts": {k: v.json_schema() for k, v in CONTRACTS.items()},
-            "models": MODELS + [f"{pv['name']}/{m}" for pv in provider_summary()
-                                if not pv.get("error") for m in pv["models"]],
+            "models": cli_models.with_extra(MODELS) + [
+                f"{pv['name']}/{m}" for pv in provider_summary()
+                if not pv.get("error") for m in pv["models"]],
+            # the models of this machine's Claude Code: the real model of `default` (a session
+            # with no model) and of each alias (asked when the editor starts)
+            "cli_models": cli_models.summary(),
             "providers": provider_summary(),  # no secrets: only whether the key is set
             # what a flow with no model runs on, and where it comes from (workspace, studio,
             # env = AFS_MODEL); None: the Claude CLI's default
@@ -127,10 +131,12 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> Any:
         clock = asyncio.create_task(queue_clock())
+        probe = asyncio.create_task(cli_models.probe())  # the CLI's models, in the background
         try:
             yield
         finally:
             clock.cancel()
+            probe.cancel()
 
     app.router.lifespan_context = lifespan
 

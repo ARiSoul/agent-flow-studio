@@ -292,7 +292,11 @@ button.link { border: none; background: none; color: var(--accent); padding: 0 4
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); color: var(--text); }
 .combo-list li { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 .combo-list li.at { background: var(--accent-soft); }
+.combo-list li.combo-sep { border-top: 1px solid var(--border); border-radius: 0 0 4px 4px; margin-top: 3px; }
 .combo-list li.on .combo-value { font-weight: 600; }
 .combo-list li.on .combo-value::after { content: " ✓"; color: var(--accent); }
 .combo-value { overflow: hidden; text-overflow: ellipsis; }
 .combo-label { margin-left: auto; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+/* "Go to the end" in a long conversation: stays at the bottom of the log while it is scrolled up */
+.chat-jump { position: sticky; bottom: 4px; align-self: center; flex: none; border: 0; border-radius: 999px;
+  padding: 3px 12px; background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow); }

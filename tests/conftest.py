@@ -1,4 +1,6 @@
 """Core tests use the generic flow tests/fixtures/flows/pipeline (no extensions)."""
+import os
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,6 +24,11 @@ from agent_flow_studio.tools import artifacts
 from agent_flow_studio.tools import io as io_tool
 
 PIPELINE = Path(__file__).parent / "fixtures" / "flows" / "pipeline"
+
+# Never start the real Claude Code to ask for its models (also for the E2E server, which starts
+# before the per-test settings below); a test that needs the list writes its own file.
+os.environ["AFS_CLI_MODELS_OFF"] = "1"
+os.environ["AFS_CLI_MODELS_FILE"] = str(Path(tempfile.mkdtemp(prefix="afs-cli-")) / "cli_models.json")
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +81,7 @@ def _connection_files(tmp_path, monkeypatch):
     monkeypatch.setenv("AFS_STUDIO_FILE", str(tmp_path / "studio.json"))
     monkeypatch.setenv("AFS_SETTINGS_FILE", str(tmp_path / "settings.yaml"))
     monkeypatch.setenv("AFS_SKILLS_CACHE", str(tmp_path / "skills.json"))
+    monkeypatch.setenv("AFS_CLI_MODELS_FILE", str(tmp_path / "cli_models.json"))
     monkeypatch.setenv("AFS_CLAUDE_HOME", str(tmp_path / "claude-home"))
     monkeypatch.setenv("AFS_CLAUDE_APP_DATA", str(tmp_path / "claude-app"))
     monkeypatch.setenv("AFS_PUBLIC_CONNECTIONS_FILE", str(tmp_path / "connections.public.yaml"))

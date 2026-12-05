@@ -16,17 +16,19 @@ export type AgentNodeData = {
   model?: AgentModel | null;  // null: the node runs no model (action, subflow)
 };
 /** The model an agent runs with, and where it comes from (its own, the flow's, above). */
-export type AgentModel = ModelOf;
+export type AgentModel = ModelOf & { text?: string | null };  // text: an alias with its exact model
 
 function ModelBadge({ model }: { model?: AgentModel | null }) {
   const { t } = useI18n();
   if (!model) return null;
-  const name = model.name ?? t("node.modelDefault");
-  const short = model.name ?? t("node.modelDefaultShort");
+  const known = model.text ?? model.name;  // null: Claude Code's, not known yet
+  const name = known ?? t("node.modelDefault");
+  const short = known ?? t("node.modelDefaultShort");
+  const tip = model.from === "cli" && !known ? "node.modelFrom.cliUnknown" : `node.modelFrom.${model.from}`;
   return (
-    <span className={`node-model-text from-${model.from}`} title={t(`node.modelFrom.${model.from}`, { model: name })}>
+    <span className={`node-model-text from-${model.from}`} title={t(tip as MessageKey, { model: name })}>
       {t("node.modelLabel", { name: short })}
-      {model.from !== "agent" && model.from !== "cli" && <span className="node-model-from"> · {t(`node.modelFromShort.${model.from}` as MessageKey)}</span>}
+      {model.from !== "agent" && known && <span className="node-model-from"> · {t(`node.modelFromShort.${model.from}` as MessageKey)}</span>}
     </span>);
 }
 

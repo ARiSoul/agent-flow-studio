@@ -481,11 +481,16 @@ them (like write approvals).
 ## Models and providers
 **Which model** a step uses comes from the nearest level that sets one: the agent, the flow, the
 workspace (its settings), the studio (View ▸ Studio settings…, this machine), `AFS_MODEL`, else
-Claude Code's default. Every level says which model it uses and where it comes from ("opus (from
-the workspace)"). A subflow uses its own workspace's chain. Changing a level changes every level
+Claude Code's default. Every level names the exact model it uses and where it comes from:
+"opus → claude-opus-5-5 (from the workspace)", or "claude-opus-5-5 (from Claude Code)" when no
+level sets one. The studio asks this machine's Claude Code which models it has when the editor
+starts (no model call, about a second) and keeps the answer in
+`~/.agent-flow-studio/cli_models.json`; until then a field says "Claude Code default". A
+subflow uses its own workspace's chain. Changing a level changes every level
 below it that sets no model of its own; a resumed run repeats a finished step whose model changed.
 A model field suggests Claude Code's aliases (`fable`, `opus`, `sonnet`, `haiku`: the latest model of
-each family) and the providers' models; ▾ (or ↓) shows the whole list even with a model in the
+each family, each with the exact model it stands for), the other models Claude Code accepts (with
+their names) and the providers' models; ▾ (or ↓) shows the whole list even with a model in the
 field, typing filters it, and any full model ID is accepted. An empty field inherits; `inherit`
 is only offered to an agent (the flow's model).
 Agents run on the Claude Agent SDK, and a model can come from another **provider**. Manage them

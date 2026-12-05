@@ -8,7 +8,7 @@
 // time of the search (never remembered) and marks the words found (CSS Custom Highlight API: the
 // page's DOM is never changed, so React keeps its own). Clearing the search brings every section
 // back as it was.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "./i18n";
 import { hasAll, hits, searchWords } from "./sectionSearch.ts";
 
@@ -51,7 +51,9 @@ export function Sec({ id, title, meta, anchor, defaultOpen = false, children }: 
         <span className="insp-sec-title">{title}{problem && <>
           <span className="insp-sec-problem" aria-hidden="true"> ⚠</span>
           <span className="sr-only"> — {t("sx.hasProblem")}</span></>}</span>
-        {meta && <span className="insp-sec-meta">{meta}</span>}
+        {meta && <span className="insp-sec-meta">{typeof meta === "string"  // breaks only between its parts
+          ? meta.split(" · ").map((p, i) => <Fragment key={i}>{i > 0 && " · "}<span className="insp-sec-part">{p}</span></Fragment>)
+          : meta}</span>}
       </summary>
       <div className="insp-sec-body" ref={body}>{children}</div>
     </details>

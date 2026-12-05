@@ -1,4 +1,5 @@
 // "Raw" shape of flow.yaml (see src/agent_flow_studio/builder/spec.py). The server validates everything.
+import type { CliModels } from "./modelSource.ts";
 
 export interface ArtifactRaw {
   name: string;
@@ -236,6 +237,8 @@ export interface Catalog {
   providers?: ProviderInfo[];
   default_model?: string | null;  // what a flow with no model runs on; null: the Claude CLI default
   default_from?: "workspace" | "studio" | "env" | null;  // where default_model comes from
+  /** This machine's Claude Code: the model of a session with no model, and each alias's. */
+  cli_models?: CliModels | null;
   mock: boolean;
   connections: Record<string, { type: string; environment: string; description: string; access: string;
     actions_only?: boolean; actions?: Record<string, { access: string; description: string; params?: string[] }> }>;
@@ -276,7 +279,7 @@ export interface SkillsOut {
 
 /** The studio's settings on this machine (`~/.agent-flow-studio/settings.yaml`). */
 export interface StudioSettings { model: string | null; skills_off: string[] }
-export interface StudioSettingsOut { settings: StudioSettings; file: string; env_model: string | null; models: string[] }
+export interface StudioSettingsOut { settings: StudioSettings; file: string; env_model: string | null; models: string[]; cli_models?: CliModels | null }
 
 export interface WorkspaceSpecRaw {
   version?: number;
