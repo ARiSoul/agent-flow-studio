@@ -103,8 +103,10 @@ def test_a_provider_added_from_the_model_field_reaches_the_model_picker(page):
     expect(window).to_contain_text("The key is not set")
     window.get_by_role("button", name="Close").click()
     expect(window).to_be_hidden()
-    expect(page.locator("datalist#models option[value='e2e/gpt-5']")).to_have_count(1)
     model_field = page.get_by_role("combobox", name="Model")
+    model_field.click()  # the list says the provider of its models
+    expect(page.get_by_role("listbox").get_by_role("option", name="e2e/gpt-5")).to_contain_text("e2e · gateway")
+    model_field.press("Escape")
     model_field.fill("e2e/gpt-5")
     expect(page.get_by_role("button", name="Runs on e2e (gateway)")).to_be_visible()
     expect(page.get_by_text("— its key is not set")).to_be_visible()

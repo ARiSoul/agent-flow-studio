@@ -9,7 +9,7 @@ import { type Props } from "./inspectorPanels/shared";
 export function Inspector(p: Props) {
   const { t } = useI18n();
   const { doc, sel } = p;
-  let title = t("insp.flow"), body: ReactNode = <FlowPanel doc={doc} catalog={p.catalog} update={p.update} openProviders={p.openProviders} />;
+  let title = t("insp.flow"), body: ReactNode = <FlowPanel doc={doc} catalog={p.catalog} update={p.update} openProviders={p.openProviders} flows={(p.flows ?? []).filter((f) => f !== doc.spec.name)} />;
   if (sel?.kind === "node" && sel.id in doc.spec.agents) {
     title = t("insp.agent");
     body = <AgentPanel key={sel.id} id={sel.id} {...p} />;
@@ -41,11 +41,6 @@ export function Inspector(p: Props) {
         </>}
       </div>
       <div className="panel-body">{body}</div>
-      <datalist id="models">{p.catalog.models.map((m) => {
-        const pv = m.includes("/") ? (p.catalog.providers ?? []).find((x) => x.name === m.split("/", 1)[0]) : undefined;
-        return <option key={m} value={m} label={pv ? `${pv.title ?? pv.name} · ${pv.kind}` : undefined} />;
-      })}</datalist>
-      <datalist id="afs-flows">{(p.flows ?? []).filter((f) => f !== doc.spec.name).map((f) => <option key={f} value={f} />)}</datalist>
     </aside>
   );
 }

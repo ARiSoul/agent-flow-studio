@@ -146,7 +146,8 @@ def build_server(studio: Studio) -> Any:
     server = MCPServer(name="agent-flow-studio", instructions=(
         "Agent Flow Studio runs agent flows. List the flows, read a flow's inputs, start a run "
         "with the inputs filled from the conversation, then follow it. Give the person the run "
-        "link: gates and write approvals are decided by the person in the studio, never here."))
+        "link: gates, write approvals and agents' questions are answered by the person in the "
+        "studio, never here."))
 
     @server.tool(description="The flows of the studio (name, title, valid) with a link to each.")
     def list_flows() -> list[dict[str, Any]]:

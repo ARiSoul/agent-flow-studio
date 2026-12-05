@@ -14,6 +14,9 @@ from .config import settings
 if TYPE_CHECKING:
     from .policy import WritePolicy
 
+ASK_TOOL = "mcp__io__ask_person"  # the hook waits for the answer and gives it to the tool
+NOTE_TOOL = "mcp__io__note_assumption"
+
 IO_PREFIX = ("mcp__io__", "mcp__preview__", "mcp__context__")  # their `agent` argument must be the calling agent
 DELEGATION_TOOL = "Agent"
 # "Task" is the old name, still accepted as an alias by the CLI.
@@ -70,6 +73,14 @@ def make_guard(allowed: Iterable[str], per_agent: Mapping[str, Iterable[str]] | 
             why = await policy.check(name, agent, input_data.get("tool_input") or {})
             if why:
                 return _deny(f"{name}: {why}")
+            args = input_data.get("tool_input") or {}
+            if name == ASK_TOOL:  # waits here (like an approval): a tool call has a time limit
+                answer = await policy.ask(agent, args)
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                               "permissionDecision": "allow",
+                                               "updatedInput": {**args, "answer": answer}}}
+            if name == NOTE_TOOL:
+                policy.note(agent, args)
         return {}
 
     return guard_and_audit
@@ -85,6 +96,11 @@ def _audit_input(name: str, data: Any) -> Any:
         return out
     if name in ("mcp__context__search", "mcp__context__source"):  # the words are not kept: how many
         return {k: v for k, v in data.items() if k != "words"} | {"words": len(data.get("words") or [])}
+    if name in (ASK_TOOL, NOTE_TOOL):  # what the agent asked or decided: sizes only (no PII)
+        return {k: (len(str(v)) if k in ("question", "options", "why", "decision", "evidence",
+                                          "answer") else v) for k, v in data.items()}
+    if name == "mcp__context__skill_search":
+        return {k: v for k, v in data.items() if k != "query"} | {"query": len(str(data.get("query") or ""))}
     if name == "mcp__connections__http_write" and "body" in data:
         return {**data, "body": str(data["body"])[:500]}
     return data

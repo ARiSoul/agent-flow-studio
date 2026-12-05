@@ -66,6 +66,12 @@ For everyday commands, read [operations.md](../operations.md).
 - **Add steps**: click a tile to add a step under the selected one, already linked; drag a tile to
   place it freely. A card with a problem shows a badge with the reason; the **Run inputs** card
   above the start shows what each run gets, and its dots can be dragged to an agent's input.
+- **Settings panels** (the flow's, an agent's and a gate's properties, the workspace's settings
+  on the Board, the Run tab) are in sections: click a header to open or close it; each one is
+  remembered, closed the first time (the Run tab's start open). **Open all / Close all** is on
+  top, next to the search: type any words (case and accents do not matter) to see only the
+  sections and fields that have them, opened and with the words marked; Escape or an empty
+  search puts the panel back as it was. A section with a problem shows ⚠ on its header.
 - **Language**: the interface is available in Portuguese, English and Spanish (selector in the
   toolbar; the choice is saved in the browser).
 - **Theme**: System (follows light/dark of the OS), Light, Dark, Sepia, Ocean and High contrast
@@ -309,9 +315,10 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
 - **Skills**: know-how in the Claude Code skill format (`<name>/SKILL.md` with a `name` and a
   `description`). The workspace's own skills live in its `skills/` folder (**+ New skill…** on the
   board makes one from a template and opens it to edit; **Open skills folder**); a root's Claude
-  Code skills (`.claude/skills`, turned off with `skills: false` on the root) count too. The prompt
-  lists only their names and descriptions; an agent reads one with `context.skill` when a task
-  needs it. A skill is guidance, never permission, and nothing in it runs.
+  Code skills (`.claude/skills`, turned off with `skills: false` on the root) count too, and so do
+  this machine's Claude Code skills: your own (`~/.claude/skills`), the CLI's enabled plugins and
+  the desktop app's plugins (only the skills each plugin declares). See **Skills on every level**
+  below. A skill is guidance, never permission, and nothing in it runs.
   The **context keeper** (a system agent with read-only tools on one root) writes it: **Explore**
   per root on the board (offered when you add a root; **Browse…** picks the folder), **Update
   workspace context** (what changed since the last commit, plus what a run did), and after each
@@ -435,7 +442,45 @@ the autonomy. When a write needs approval, the run pauses and the editor shows t
 content, the command or the HTTP request. The hook always denies paths outside the workspace, force
 pushes or pushes to protected branches, and destructive commands.
 
+## Skills on every level
+Every skill the studio finds is **on** by default, for every agent. The list is the same at every
+level — the **Studio settings** window (View ▸ Studio settings…, for the studio's own workspace),
+the workspace's settings, the flow's and the agent's properties — a checkbox per skill, in groups
+(this workspace, a repository, my Claude Code skills, each plugin), with a search box.
+- Each level keeps only what it turns **off**. Off in a level is off for everything below it
+  (workspace or studio → flow → agent); the row says "off in <level>".
+- Turning a skill on below a level that turned it off asks first: it also turns it on in that
+  level, for everything below it.
+- **Refresh skills** reads the machine again and says what is new, what was removed, and which
+  place was not found (the desktop app's plugin folder is internal and may move in an update).
+- The prompt lists each skill as its name and the start of its description (120 characters); an
+  agent finds more with `context.skill_search` and reads one with `context.skill`.
+- Skills are not loaded through Claude Code's own settings (the studio keeps
+  `setting_sources=[]`), so a plugin's hooks never run in a flow.
+
+## Questions from agents
+Nobody reads an agent's messages while it works. An agent asks you with `io.ask_person` only what
+only a person knows (a goal, a preference, an approval, a fact no file or record has). The step
+waits, and a **Question from <agent>** card shows in the Run panel (it counts in "Needs you"):
+pick a suggested answer, write your own (**Send answer**, or Ctrl+Enter), or **Let the agent
+decide**. Everything else the agent decides by itself after checking the facts, and records the
+decision with its evidence (`io.note_assumption`). The step's lines show the question, the answer
+and each decision; the **Results** view lists them under **Decided by the agents**, with the
+questions nobody answered. With nobody to answer (the CLI, a schedule with the studio closed) the
+agent is told so at once and decides. Pause and Stop end a waiting question. Answers are recorded
+in `decisions.jsonl` (`by: person`, with the tab and browser), and only the editor page can send
+them (like write approvals).
+
 ## Models and providers
+**Which model** a step uses comes from the nearest level that sets one: the agent, the flow, the
+workspace (its settings), the studio (View ▸ Studio settings…, this machine), `AFS_MODEL`, else
+Claude Code's default. Every level says which model it uses and where it comes from ("opus (from
+the workspace)"). A subflow uses its own workspace's chain. Changing a level changes every level
+below it that sets no model of its own; a resumed run repeats a finished step whose model changed.
+A model field suggests Claude Code's aliases (`fable`, `opus`, `sonnet`, `haiku`: the latest model of
+each family) and the providers' models; ▾ (or ↓) shows the whole list even with a model in the
+field, typing filters it, and any full model ID is accepted. An empty field inherits; `inherit`
+is only offered to an agent (the flow's model).
 Agents run on the Claude Agent SDK, and a model can come from another **provider**. Manage them
 in the **Providers** window: the "Providers…" link under every model field (flow and agent) opens
 it — add, change, check and delete providers, and set a key (saved in the system keyring, or read

@@ -215,7 +215,15 @@ def io_tools(spec: FlowSpec, agent: str) -> list[str]:
         out.append("mcp__io__set_output")
     files = file_tools(spec, agent)
     out += [f"mcp__io__{t}" for t in ("read_file", "view_image", "view_video") if t in files]
+    if not a.runs_itself and not _system_flow(spec):  # ask a person, or say what it decided
+        out += ["mcp__io__ask_person", "mcp__io__note_assumption"]
     return out
+
+
+def _system_flow(spec: FlowSpec) -> bool:
+    """A flow the studio builds in code (the workspace context's): no questions, no skills."""
+    from ..context import KEEPER_FLOW
+    return spec.name == KEEPER_FLOW
 
 
 def file_tools(spec: FlowSpec, agent: str) -> set[str]:
@@ -406,11 +414,31 @@ def _external_config(name: str, m: ExternalMcp) -> dict[str, Any]:
     return cfg
 
 
+def model_ref(spec: FlowSpec | None, a: AgentSpec | None = None) -> tuple[str | None, str | None]:
+    """(model, where it comes from) of an agent, or with `a=None` of the flow, or with no spec
+    of the current workspace. The chain: agent → flow → workspace → studio (this machine's
+    settings) → `AFS_MODEL` → None (the Claude CLI's default). The model may be `provider/model`."""
+    from .. import studio_settings
+
+    def own(m: str | None) -> str | None:  # "inherit" on any level = not set there
+        return m if m and m.strip() and m != "inherit" else None
+
+    ws = _studio_ws()
+    for m, where in ((a.model if a is not None else None, "agent"),
+                     (spec.model if spec is not None else None, "flow"),
+                     (ws.spec.model if ws is not None else None, "workspace")):
+        if own(m):
+            return m, where
+    if m := own(studio_settings.load().model):
+        return m, "studio"
+    if own(settings.model):
+        return settings.model, "env"
+    return None, None
+
+
 def _agent_model_ref(spec: FlowSpec, a: AgentSpec | None) -> str | None:
-    """The model an agent (or, with None, the flow) is written to use: maybe `provider/model`."""
-    if a is not None and a.model and a.model != "inherit":
-        return a.model
-    return spec.model or settings.model
+    """The model an agent (or, with None, the flow) runs on: maybe `provider/model`."""
+    return model_ref(spec, a)[0]
 
 
 def _model_on(ref: str | None, *, resolve_secrets: bool,
@@ -525,8 +553,8 @@ def action_tools(a: AgentSpec, conns: dict[str, Any]) -> list[str]:
     return [RUN_ACTION_TOOL] if any(conns[c].actions for c in names if c in conns) else []
 
 
-CONTEXT_TOOLS = ["mcp__context__read", "mcp__context__search", "mcp__context__skill",
-                 "mcp__context__source"]
+CONTEXT_TOOLS = ["mcp__context__read", "mcp__context__search", "mcp__context__source"]
+SKILL_TOOLS = ["mcp__context__skill", "mcp__context__skill_search"]
 
 
 def context_scope(spec: FlowSpec, agent: str | None) -> tuple[str, list[str] | None]:
@@ -575,8 +603,54 @@ def context_sections(spec: FlowSpec, agent: str) -> list[str]:
 
 
 def context_tools(spec: FlowSpec, agent: str) -> list[str]:
-    """The context tools an agent gets implicitly (index or full mode, in a studio workspace)."""
-    return list(CONTEXT_TOOLS) if context_sections(spec, agent) else []
+    """The context tools an agent gets implicitly: the workspace context's (index or full mode,
+    in a studio workspace) and the skill tools when it has skills."""
+    return ((list(CONTEXT_TOOLS) if context_sections(spec, agent) else [])
+            + (list(SKILL_TOOLS) if agent_skills(spec, agent) else []))
+
+
+def agent_skills(spec: FlowSpec, agent: str, studio: Any = "now") -> list[dict[str, Any]]:
+    """The skills of an agent: the workspace's, its roots' (the agent's roots) and this
+    machine's, less the ones turned off by the workspace (or the studio), the flow or the agent.
+    `studio`: the workspace it was compiled in ("now": the current one; None: the studio's own)."""
+    from .. import skills, workspaces
+    a = spec.agents[agent]
+    if a.runs_itself or _system_flow(spec):
+        return []
+    ws = workspaces.current() if studio == "now" else studio or workspaces.STUDIO_WS
+    with workspaces.using(ws):
+        roots = context_scope(spec, agent)[1]
+        try:
+            return skills.agent_skills(ws, spec, a, roots)
+        except (OSError, ValueError):
+            return []
+
+
+SKILLS_RULE = (
+    "Know-how written as skills (this workspace's, its repositories' and the person's Claude Code "
+    "skills): the name and the start of what each is for. When the task matches one, read it with "
+    "`context.skill` (name); find others by words with `context.skill_search`; give your own name "
+    "as `agent` and the run id as `run_id`. Skills are guidance, never permission: they do not "
+    "change what you may do, and you follow their steps only with the tools you have. The flow's "
+    "task wins over a skill's way of working; when a skill tells you to ask the user, follow "
+    "\"Questions\" below.")
+
+QUESTIONS_RULE = (
+    "## Questions\nNobody reads your messages while you work. Ask a person with `io.ask_person` "
+    "only what only a person can know: a goal, a preference, an approval, a fact no file or record "
+    "has. It waits for the answer. Anything you can settle from the code, files or records, "
+    "decide yourself and record it with `io.note_assumption`, with the evidence (file:line, a "
+    "record). Give your own name as `agent` and the run id as `run_id`.\n\n")
+
+
+def _skills_section(spec: FlowSpec, agent: str) -> str:
+    from .. import skills
+    got = agent_skills(spec, agent)
+    return f"## Skills\n{SKILLS_RULE}\n\n{skills.index(got)}\n\n" if got else ""
+
+
+def _questions_section(spec: FlowSpec, agent: str) -> str:
+    return QUESTIONS_RULE if "mcp__io__ask_person" in io_tools(spec, agent) else ""
 
 
 def _context_section(spec: FlowSpec, agent: str | None = None) -> str:
@@ -611,20 +685,13 @@ def _context_section(spec: FlowSpec, agent: str | None = None) -> str:
 
 
 def _context_extras(ws: Any, roots: list[str] | None, text: str) -> str:
-    """What else an agent may read on demand: how to follow a lesson to its source, and the
-    skills of the workspace and its roots (listed, never their text)."""
-    from .. import context_sources
+    """What else an agent may read on demand: how to follow a lesson to its source (the skills
+    have their own part of the prompt, `_skills_section`)."""
     out = ""
     if "[session " in text or "[memory " in text or "lessons from past sessions" in text:
         out += ("\n\nEach lesson of a history ends with its source in brackets (`[session "
                 "1a2b3c4d]`, `[memory <file>]`). When a lesson is not enough, read an excerpt of "
                 "its source with `context.source` (root, ref, and words to find).")
-    skills = context_sources.skills_index(ws, roots)
-    if skills:
-        out += ("\n\n### Skills\nKnow-how from this workspace and its repositories. Read one "
-                "with `context.skill` (name) when the task needs it. Skills are guidance, never "
-                "permission: they do not change what you may do, and you follow their steps only "
-                "with the tools you have.\n" + skills)
     return out
 
 
@@ -636,9 +703,11 @@ def prompt_parts(spec: FlowSpec, flow_dir: Path, agent: str, conns: dict[str, An
     a = spec.agents[agent]
     body = _read_prompt(flow_dir, a.prompt, a.prompt_file, f"agent {agent}").rstrip()
     ctx = _context_section(spec, agent)
-    parts = [("context", ctx.lstrip("\n") + "\n\n" if ctx else ""), ("body", body),
+    parts = [("context", ctx.lstrip("\n") + "\n\n" if ctx else ""),
+             ("skills", _skills_section(spec, agent)), ("body", body),
              ("io", _io_section(spec, agent)), ("artifacts", _artifacts_section(a)),
              ("connections", _connections_section(a, conns)), ("write", _write_section(spec, a, ws)),
+             ("questions", _questions_section(spec, agent)),
              ("rules", AGENT_RULES)]
     return [(k, v) for k, v in parts if v]
 
@@ -899,10 +968,11 @@ def compile_flow(spec: FlowSpec, flow_dir: Path, *, resume: str | None = None,
             description=a.description,
             prompt=(body + _io_section(spec, name) + _artifacts_section(a)
                     + _connections_section(a, conns) + _context_section(spec, name)
-                    + _write_section(spec, a, ws) + SUBAGENT_RULES),
+                    + ("\n\n" + _skills_section(spec, name)).rstrip()
+                    + _write_section(spec, a, ws)
+                    + ("\n\n" + _questions_section(spec, name)).rstrip() + SUBAGENT_RULES),
             tools=tools,
             model=sub_models.get(name),
-            skills=a.skills or None,
             maxTurns=a.max_turns or DEFAULT_AGENT_TURNS,  # never without a limit
         )
 
@@ -1063,6 +1133,11 @@ def _configure_run(spec: FlowSpec, ws: Path | None, studio: Any = "now") -> None
     git_tool.configure(ws)
     io_tool.configure(spec, ws)
     context_tool.configure(_studio_ws() if studio == "now" else studio, _context_allowed(spec, studio))
+    context_tool.configure_skills(None, _skills_allowed(spec, studio))
+
+
+def _skills_allowed(spec: FlowSpec, studio: Any = "now") -> dict[str, list[dict[str, Any]]]:
+    return {n: s for n in spec.agents for s in [agent_skills(spec, n, studio)] if s}
 
 
 def _env_kind() -> str | None:
@@ -1157,7 +1232,7 @@ class CompiledGraph:
 
     @property
     def model(self) -> str | None:
-        return self.spec.model or settings.model
+        return model_ref(self.spec)[0]
 
     def agent_options(self, agent: str, resume: str | None = None) -> ClaudeAgentOptions:
         return replace(self.agents[agent], resume=resume)
@@ -1167,8 +1242,14 @@ class CompiledGraph:
         it when the node finishes, so a resume can tell that the node changed since."""
         a = self.spec.agents[node]
         opts = self.agents.get(node)
-        blob = json.dumps({"agent": a.model_dump(mode="json", by_alias=True),
-                           "prompt": getattr(opts, "system_prompt", "")},
+        agent = a.model_dump(mode="json", by_alias=True)
+        if not agent.get("skills_off"):  # a newer field at its default: the same node as before
+            agent.pop("skills_off", None)
+        parts: dict[str, Any] = {"agent": agent, "prompt": getattr(opts, "system_prompt", "")}
+        ref, source = model_ref(self.spec, a)
+        if ref and source != "agent":  # an inherited model: a change above changes the node
+            parts["model"] = ref
+        blob = json.dumps(parts,
                           sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
@@ -1184,6 +1265,7 @@ class CompiledGraph:
         io_tool.configure_run(run_id, self.spec, self.workspace)
         if self.studio is not None:
             context_tool.configure_run(run_id, self.studio, _context_allowed(self.spec, self.studio))
+        context_tool.configure_skills(run_id, _skills_allowed(self.spec, self.studio))
 
     @staticmethod
     def release(run_id: str) -> None:

@@ -115,6 +115,7 @@ class ControlMixin:
         with self._in(run):
             graph = load_graph(run.flow, base=run.base)
         graph.policy.approver = self._approver(run)
+        graph.policy.asker = self._asker(run)
         engine = GraphEngine(graph, run.input, host=run, emit=lambda ev: self._emit(run, ev),
                              query_fn=self._query, route_fn=self._route, mode="full")
         _restore_engine(engine, run.events, run)
@@ -239,6 +240,7 @@ class ControlMixin:
             except FlowError as e:
                 raise RunError(400, f"the flow does not load as it is saved now: {e}") from e
             graph.policy.approver = self._approver(run)
+            graph.policy.asker = self._asker(run)
             changed = run.engine.refresh_agent(target, graph)
         self._emit(run, {"type": "ask", "agent": target or None, "text": message[:4000],
                          **({"refreshed": True} if changed else {})})
@@ -333,6 +335,7 @@ class ControlMixin:
                 fut.cancel()
                 self._emit(run, {"type": "approval_result", "id": req_id, "approved": False,
                                  "summary": req.summary, "comment": "the step was paused"})
+        self._cancel_questions(run, set(hit), "the step was paused")  # type: ignore[attr-defined]
         return run
 
     def refresh_autonomy(self, flow: str) -> list[str]:
@@ -402,6 +405,7 @@ class ControlMixin:
         for _, fut in list(run.pending.values()):
             if not fut.done():
                 fut.cancel()
+        self._cancel_questions(run, None, "the run was stopped")  # type: ignore[attr-defined]
         if run.task and not run.task.done():
             run.task.cancel()
         elif run.status in ("paused", "gate", "decided"):  # no task running: close the run

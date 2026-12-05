@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from .builder.catalog import NATIVE_TOOLS, WRITE_TOOLS
+from .hooks import ASK_TOOL, NOTE_TOOL  # noqa: F401  (the names live with the hook)
+from .tools.ask import NOBODY
 
 CONN_WRITE_TOOL = "mcp__connections__http_write"
 CONN_READ_TOOL = "mcp__connections__http_get"
@@ -37,13 +39,33 @@ _DENY_BASH = [
     (r"\bgit\s+config\s+--global\b", "changing the global git config"),
     # the studio's own API (approvals, gate decisions) or its address file: an agent never
     # decides for the person, even in `auto`
-    ((r"x-flow-(editor|tab)|/api/runs/\S*/(approvals|decision)\b|"
+    ((r"x-flow-(editor|tab)|/api/runs/\S*/(approvals|decision|questions)\b|"
       r"\.agent-flow-studio[\\/]+studio\.json"), "calling the studio's own API"),
 ]
 # a Git Bash (MSYS) path such as /g/repos/x: on Windows the file tools need G:/repos/x
 _MSYS = re.compile(r"^/([A-Za-z])(/|$)")
 
 Approver = Callable[["ApprovalRequest"], Awaitable[tuple[bool, str]]]
+
+
+@dataclass
+class QuestionRequest:
+    agent: str | None
+    question: str
+    options: list[str]
+    why: str
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+
+
+class Asker:
+    """Where an agent's questions go (the Run panel) and where its assumptions are shown. The
+    runner gives one per run; `ask` returns the person's answer, `DECIDE`, or None (nobody)."""
+
+    async def ask(self, req: QuestionRequest) -> str | None:
+        return None
+
+    def note(self, agent: str | None, decision: str, evidence: str) -> None:
+        return None
 
 
 @dataclass
@@ -99,6 +121,7 @@ class WritePolicy:
     connection_actions: dict[str, dict[str, str]] = field(default_factory=dict)
     actions_only: set[str] = field(default_factory=set)
     approver: Approver | None = None
+    asker: Asker | None = None  # questions to a person (None: nobody can answer)
     # Step-by-step tests (the editor runner sets these fields before each segment):
     delegation_limit: int | None = None  # number of delegations allowed in this segment
     delegation_only: frozenset[str] | None = None  # allowed subagents (None = all)
@@ -182,6 +205,22 @@ class WritePolicy:
         if tool not in WRITE_TOOLS:
             return None
         return await self._approve(tool, agent, args, env)
+
+    async def ask(self, agent: str | None, args: Mapping[str, Any]) -> str:
+        """The answer to an agent's question (`ask_person`): the person's words, `DECIDE` when
+        the person lets the agent decide, or `NOBODY` when nobody can answer."""
+        opts = args.get("options") or []
+        req = QuestionRequest(agent, str(args.get("question") or "")[:2000],
+                              [str(o)[:200] for o in opts if str(o).strip()][:8]
+                              if isinstance(opts, list) else [],
+                              str(args.get("why") or "")[:1000])
+        got = await self.asker.ask(req) if self.asker is not None else None
+        return NOBODY if got is None else got
+
+    def note(self, agent: str | None, args: Mapping[str, Any]) -> None:
+        if self.asker is not None:
+            self.asker.note(agent, str(args.get("decision") or "")[:2000],
+                            str(args.get("evidence") or "")[:2000])
 
     async def _action(self, agent: str | None, args: Mapping[str, Any]) -> str | None:
         """run_action: the action must be declared on the connector; read actions need the

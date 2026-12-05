@@ -1,7 +1,7 @@
 import type {
   FlowError, AgentRaw, BoardFlow, Catalog, ChatSummary, ContextSources, CopyItem, CopyPlan, CopyResult, Doc, FlowSummary, FlowTemplate,
   HandoffRun, LibraryAgent, RunIO, SavedChat, SavedCommand, WorkspaceDetail, WorkspaceItem, WorkspaceNow,
-  WorkspaceContext, WorkspaceSpecRaw,
+  WorkspaceContext, WorkspaceSpecRaw, StudioSettings, StudioSettingsOut, SkillsOut,
   Validation,
 } from "./types";
 import type { ServerParam } from "./i18n/server";
@@ -181,6 +181,16 @@ export const api = {
       method: "DELETE",
       headers: MUTATE,
     }).then((r) => r.data),
+  // ---- the studio's settings on this machine (default model, skills off in the studio workspace)
+  studioSettings: () => call<StudioSettingsOut>("/api/studio-settings").then((r) => r.data),
+  saveStudioSettings: (body: Partial<StudioSettings>) =>
+    call<StudioSettingsOut>("/api/studio-settings", { method: "PUT", headers: MUTATE, body: JSON.stringify(body) })
+      .then((r) => { if (r.status === 422) throw msgError(r.data); return r.data; }),
+  // ---- skills: the workspace's, its roots' and this machine's (level "studio": the studio's own)
+  skills: (level = "") => call<SkillsOut>(`/api/skills${level ? `?level=${level}` : ""}`).then((r) => r.data),
+  refreshSkills: (level = "") =>
+    call<SkillsOut>(`/api/skills/refresh${level ? `?level=${level}` : ""}`, { method: "POST", headers: MUTATE })
+      .then((r) => r.data),
   // ---- studio workspaces
   workspaces: () => call<{ workspaces: WorkspaceItem[]; current: WorkspaceNow }>("/api/workspaces").then((r) => r.data),
   workspace: (name: string) => call<WorkspaceDetail>(`/api/workspaces/${encodeURIComponent(name)}`).then((r) => r.data),

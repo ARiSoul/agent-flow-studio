@@ -13,7 +13,7 @@ from .library import _TITLE, AGENT_ID, MAX_PROMPT, LibraryError, check, spec_yam
 from .spec import SLUG
 
 # the agent fields an assistant may give (the prompt goes apart)
-FIELDS = ("description", "tools", "model", "max_turns", "skills", "writes", "inputs", "outputs",
+FIELDS = ("description", "tools", "model", "max_turns", "writes", "inputs", "outputs",
           "icon", "autonomy")
 
 

@@ -162,6 +162,7 @@ def test_a_placeholder_prompt_is_a_warning(page):
     badge = page.locator(".react-flow__node[data-id='step_1'] .node-issue")
     expect(badge).to_have_attribute("aria-label", re.compile("placeholder prompt"))
     page.locator(".react-flow__node[data-id='step_1']").click()
+    page.locator("details.insp-sec > summary", has_text="What it does").click()
     page.locator("aside.right [data-guide='prompt'] textarea").fill("Count the words of the input.")
     expect(page.locator(".tb-status")).to_have_attribute("data-status", "ok")
     assert page.errors == []

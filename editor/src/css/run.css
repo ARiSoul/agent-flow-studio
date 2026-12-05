@@ -358,7 +358,7 @@ button.small.warn { color: var(--human); border-color: var(--human); }
 .ws-preview input:last-child { flex: 0 1 160px; }
 .exec-modes { display: grid; gap: 6px; margin: 2px 0 8px; }
 .exec-modes > div { border-left: 3px solid var(--border); padding: 4px 8px; border-radius: 4px; }
-.exec-modes > div.on { border-left-color: var(--accent); background: var(--panel-2); }
+.exec-modes > div.on { background: var(--panel-2); }
 .plain-set { border: 0; padding: 0; margin: 0; min-width: 0; }
 .prov-key { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 4px; }
 .prov-key .field button { margin-top: 4px; align-self: flex-start; }
@@ -461,3 +461,14 @@ button[aria-disabled="true"] { color: var(--muted); border-color: var(--border);
 .rp-to-results { align-self: flex-start; margin-top: 8px; }
 .rp-no-results { margin: 8px 0; }
 .rp-step-more { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+
+/* an agent's question (io.ask_person) and what the agents decided by themselves */
+.rp-question { font-size: 13px; }
+.rp-question p:first-child { margin-top: 0; }
+.rp-q-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 6px 24px; }
+.rp-assume { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rp-assume li { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: baseline;
+  border-left: 2px solid var(--human); padding-left: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.rp-assume .rp-evidence { grid-column: 2; }
+.rp-assume-q { border-left-color: var(--bad); }
+.rp-q-options button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }

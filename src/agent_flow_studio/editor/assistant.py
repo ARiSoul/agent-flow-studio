@@ -27,7 +27,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from ..builder.catalog import BUILTIN_TOOLS, CONTRACTS
+from ..builder.catalog import BUILTIN_TOOLS, CONTRACTS, MODELS
 from ..builder.compile import DISALLOWED
 from ..builder.library import LibraryError, agent_data, copy_into, list_agents, refresh_copy
 from ..builder.library_proposal import propose as propose_agent
@@ -141,7 +141,7 @@ def catalog_info() -> dict[str, Any]:
     return {
         "tools": {t.id: t.description for t in BUILTIN_TOOLS.values()},
         "contracts": {c: _contract_fields(c) for c in CONTRACTS},
-        "models": ["inherit", "sonnet", "opus", "haiku"]
+        "models": MODELS
         + [f"{pv['name']}/{m}" for pv in provider_summary() if not pv.get("error")
            for m in pv["models"]],
         "providers": [{k: pv.get(k) for k in ("name", "kind", "title", "key", "priced")}
@@ -266,7 +266,7 @@ class Draft:
               "child's stop message)}}}; the child must be graph mode without human gates; "
               "declare the typed outputs too (see view_workspace for the other flows).",
               _schema({"name": _STR, "description": _STR, "prompt": _STR, "tools": _STRS,
-                       "model": _STR, "max_turns": {"type": "integer"}, "skills": _STRS,
+                       "model": _STR, "max_turns": {"type": "integer"},
                        "reads": _STRS, "writes": _WRITES, "connections": _STRS,
                        "write_connections": _STRS, "inputs": _AGENT_INPUTS, "outputs": _IOMAP,
                        "join": {"type": "string", "enum": ["all", "any"]},
@@ -288,7 +288,7 @@ class Draft:
             if a.get("action") or a.get("subflow"):  # the studio runs it: no prompt or tools
                 ag.pop("prompt", None)
                 d.prompts.pop(ag.pop("prompt_file", "") or "", None)
-                for k in ("tools", "model", "max_turns", "skills", "connections"):
+                for k in ("tools", "model", "max_turns", "connections"):
                     ag.pop(k, None)
                 a = {k: v for k, v in a.items() if k not in ("prompt", "tools", "connections")}
             elif new:
@@ -311,7 +311,7 @@ class Draft:
                 if not a["write_connections"]:
                     tools = [t for t in tools if t != "connections.http_write"]
                 a = {**a, "tools": tools}
-            for k in ("description", "tools", "model", "max_turns", "skills", "reads", "writes",
+            for k in ("description", "tools", "model", "max_turns", "reads", "writes",
                       "connections", "write_connections", "autonomy", "inputs", "outputs", "join",
                       "max_runs", "icon", "action", "subflow"):
                 if k in a:
@@ -520,7 +520,7 @@ class Draft:
               "inputs have no 'from'.",
               _schema({"id": _STR, "title": _STR, "from_agent": _STR, "from_library": _STR,
                        "description": _STR, "prompt": _STR, "tools": _STRS, "model": _STR,
-                       "max_turns": {"type": "integer"}, "skills": _STRS, "writes": _WRITES,
+                       "max_turns": {"type": "integer"}, "writes": _WRITES,
                        "inputs": _AGENT_INPUTS, "outputs": _IOMAP, "icon": _ICON,
                        "autonomy": {"type": "string", "enum": ["approve", "approve_prod"]}},
                       ["id"]))

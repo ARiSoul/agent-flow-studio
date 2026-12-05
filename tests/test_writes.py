@@ -61,7 +61,7 @@ def test_compile_enables_native_tools_in_workspace(ws: Path, tmp_path: Path):
     assert set(cf.options.tools) == {"Agent", "Read", "Edit", "Write", "Bash", "Grep"}
     assert cf.options.cwd == str(ws.resolve())
     assert "Bash" not in cf.options.disallowed_tools and "WebFetch" in cf.options.disallowed_tools
-    assert cf.agent_tools["coder"] == ["Read", "Edit", "Write", "Bash", "Grep"]
+    assert cf.agent_tools["coder"] == ["Read", "Edit", "Write", "Bash", "Grep", "mcp__io__ask_person", "mcp__io__note_assumption"]
     assert "## Writes" in cf.options.agents["coder"].prompt
     assert cf.options.permission_mode == "dontAsk" and cf.options.setting_sources == []
 

@@ -245,7 +245,8 @@ class HistoryMixin:
             except ValueError:
                 pass
             since = next((e.get("ts") for e in reversed(r.events)
-                          if e.get("type") in ("gate", "end", "agent_done", "approval")), None)
+                          if e.get("type") in ("gate", "end", "agent_done", "approval",
+                                               "question")), None)
             item["since"] = since
             if r.status == "gate" and r.gate and r.gate.get("kind") == "human":
                 out.append(item | {"kind": "gate",
@@ -256,6 +257,7 @@ class HistoryMixin:
                 if not fut.done():
                     out.append(item | {"kind": "approval", "dismissed": False,
                                        "label": str(getattr(info, "summary", ""))[:120]})
+            out += [item | q for q in self._questions_waiting(r)]  # type: ignore[attr-defined]
         known = {r.id for r in self.runs.values()}
         out += [g for g in self._saved_gates(here) if g["run"] not in known]
         for x in out:
@@ -482,6 +484,7 @@ class HistoryMixin:
             with workspaces.using(ws, env):
                 graph = load_graph(flow, base=base)
             graph.policy.approver = self._approver(run)
+            graph.policy.asker = self._asker(run)
             run.engine = GraphEngine(graph, run_input, host=run,
                                      emit=lambda ev: self._emit(run, ev), query_fn=self._query,
                                      route_fn=self._route, mode=run.mode, target=run.target)

@@ -45,6 +45,11 @@ export function line(e: Ev, i18n: Pick<I18n, "t" | "tOr" | "tn">, self = true): 
     case "decided": return { kind: "flow", cls: "edge", text: t(e.to ? "run.ev.decided" : "run.ev.decidedNone", { node: String(e.node), to: String(e.to ?? "") }) };
     case "approval": return { kind: "flow", cls: "gate", text: t("run.ev.approval", { agent: String(e.agent), summary: String(e.summary) }) };
     case "approval_result": return { kind: e.approved ? "flow" : "errors", cls: e.approved ? "ok" : "err", text: `${t(e.approved ? "run.ev.approved" : "run.ev.rejected")}: ${e.summary}${e.comment ? ` — ${e.comment}` : ""}` };
+    case "question": return { kind: "flow", cls: "gate", text: t("run.ev.question", { who, question: String(e.question ?? "") }) };
+    case "answer": return e.by === "person" ? { kind: "flow", cls: "you", text: t("run.ev.answered", { answer: String(e.answer ?? "") }) }
+      : e.by === "agent" ? { kind: "flow", cls: "info", text: t("run.ev.letDecide") }
+      : { kind: "flow", cls: "gate", text: `${t("run.ev.noAnswer")}${e.note ? ` (${e.note})` : ""}` };
+    case "assumption": return { kind: "flow", cls: "assume", text: `${t("run.ev.assumption", { who, decision: String(e.decision ?? "") })}${e.evidence ? ` · ${t("run.ev.evidence", { evidence: String(e.evidence) })}` : ""}` };
     case "resume": return { kind: "flow", cls: "info", text: t("run.ev.resume", { keep: ((e.reuse as string[]) ?? []).join(", ") || "—", redo: ((e.redo as string[]) ?? []).join(", ") || "—" }) };
     case "continue": return { kind: "flow", cls: "info", text: t(e.how === "full" ? "run.ev.continueFull" : e.how === "auto" ? "run.ev.continueAuto" : "run.ev.continueStep") };
     case "ask": return { kind: "text", cls: "you", text: `${t("run.ev.ask", { who: e.agent ? String(e.agent) : t("run.askFlow") })}\n${e.text}` };
@@ -121,3 +126,13 @@ export function logOffset(seconds: number): string {
 /** The width of the time column, in characters (monospace): the longest time shown, so a time
  * never covers the start of its line (a 10 px monospace digit is about 6 px wide). */
 export const timeWidth = (times: string[]) => Math.max(6, ...times.map((x) => x.length)) + 1;
+
+/** What the agents decided by themselves (`assumption` events), and the questions that ended
+ * without a person's answer (nobody watched, the step was paused or the run stopped). */
+export type AgentDecisions = { assumptions: Ev[]; unanswered: Ev[] };
+
+export function agentDecisions(events: Ev[]): AgentDecisions {
+  const byNobody = new Set(events.filter((e) => e.type === "answer" && e.by === "nobody").map((e) => e.id));
+  return { assumptions: events.filter((e) => e.type === "assumption" && !e.sub),
+    unanswered: events.filter((e) => e.type === "question" && !e.sub && byNobody.has(e.id)) };
+}

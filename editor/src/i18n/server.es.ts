@@ -47,6 +47,7 @@ export const serverEs: Record<string, string> = {
   "spec.action_param_reason": "agente {agent}, parámetro {name}: {reason}",
   "compile.connector_missing": "agente {agents}: conector(es) no configurado(s) en esta máquina: {connectors}",
   "compile.connector_read_only": "agente {agent}: el conector {connector} es solo de lectura (access: read)",
+  "validate.skills_old": "agente {agent}: `skills` ya no se usa; todas las skills están activas salvo que el workspace, el flujo o el agente las desactive",
   "validate.input_unused": "el input `{name}` del flujo no se usa: ningún agente tiene `inputs: {{{name}: {{from: input.{name}}}}}` y la tarea no lo nombra, así que ningún agente lo recibe",
   "compile.http_tool_unused": "agente {agent}: {tool} se rechaza en sus conectores (los sitios web y los conectores con 'solo estas acciones' se usan a través de run_action): quítalo",
   "compile.input_invalid": "{label} no válido: {value}",

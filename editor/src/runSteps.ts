@@ -45,6 +45,8 @@ export interface Step {
   retries: number;
   /** It is answering the person ("ask for more" after the run): running, but not a new attempt. */
   asking?: boolean;
+  /** The id of the question the step waits on (its agent asked the person). */
+  question?: string;
   /** A temporary error was not retried because the attempt had asked to write. */
   wroteNoRetry?: boolean;
   /** The time of its last event (a step that runs with no event for long may be stuck). */
@@ -125,7 +127,7 @@ export function stepsOf(spec: FlowRaw, events: Ev[]): Step[] {
     if (e.type === "end") {  // a stop cancels a running node without an agent_done event
       for (const s of Object.values(steps)) {
         if (s.state === "running" && s.asking) { s.state = "done"; s.asking = false; s.live = undefined; continue; }  // its work stays
-        if (s.state === "running") finish(s, "interrupted", e.ts);
+        if (s.state === "running" || (s.state === "waiting" && s.question)) { s.question = undefined; finish(s, "interrupted", e.ts); }
         if (s.state === "retrying") { s.state = "failed"; s.retry = undefined; }
       }
       continue;
@@ -181,6 +183,9 @@ export function stepsOf(spec: FlowRaw, events: Ev[]): Step[] {
       }
       case "outputs": s.outputs = Array.isArray(e.names) ? e.names.map(String) : []; break;
       case "skipped": s.state = "skipped"; break;
+      // an agent's question: the step waits for the person until the answer (or the end)
+      case "question": if (s.state === "running") { s.state = "waiting"; s.question = String(e.id ?? ""); } break;
+      case "answer": if (s.question && s.question === e.id) { s.question = undefined; if (s.state === "waiting") s.state = "running"; } break;
       case "gate": begin(s, e.ts, s.kind === "stop" ? "done" : "waiting"); if (s.kind === "stop") finish(s, "done", e.ts); break;
       case "decision": finish(s, "done", e.ts); break;
       case "decided": begin(s, e.ts); finish(s, "done", e.ts); break;
@@ -220,6 +225,7 @@ export const CONTEXT_NODE = "__workspace_context";
 /** State of each node from the events (for the canvas). In graph mode several agents run at once. */
 export function traceOf(events: Ev[]): Record<string, NodeRun> {
   const s: Record<string, NodeRun> = {};
+  const asking = new Set<string>();  // agents waiting for the answer to their question
   let graph = false;
   for (const e of events) {
     if (e.sub) continue;  // inside a subflow: not a node of this canvas
@@ -233,13 +239,15 @@ export function traceOf(events: Ev[]): Record<string, NodeRun> {
     if (e.type === "agent_done" && a) s[a] = e.error ? "error" : "done";
     if (e.type === "retry" && a) s[a] = "active";  // it runs again by itself
     if (e.type === "paused" && a) s[a] = "stopped";  // paused by the person: goes on later
+    if (e.type === "question" && a && s[a] === "active") { s[a] = "gate"; asking.add(a); }  // it waits for the person's answer
+    if (e.type === "answer" && a && asking.has(a)) { asking.delete(a); if (s[a] === "gate") s[a] = "active"; }
     if (e.type === "agent_blocked" && a) delete s[a];  // denied by step-by-step mode
     if (e.type === "skipped" && e.node) s[e.node as string] = "skipped";
     if (e.type === "gate") s[e.gate as string] = "gate";
     if (e.type === "decision") s[e.gate as string] = "done";
     if (e.type === "decided" && e.node) s[e.node as string] = "done";  // a decision node
     // a stop cancels a running agent without an agent_done event: it would look "running" forever
-    if (e.type === "end") for (const k of Object.keys(s)) if (s[k] === "active") s[k] = "stopped";
+    if (e.type === "end") for (const k of Object.keys(s)) if (s[k] === "active" || (s[k] === "gate" && asking.has(k))) s[k] = "stopped";
     if (e.type === "continue" || e.type === "decision") {  // a resumed run starts agents again
       for (const k of Object.keys(s)) if (s[k] === "stopped") delete s[k];
     }

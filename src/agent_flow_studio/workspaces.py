@@ -104,6 +104,8 @@ class WorkspaceSpec(_Strict):
     environments: dict[str, Environment] = Field(default_factory=dict)
     default_environment: str | None = None
     preview: Preview | None = None  # the web app the person runs locally (game, site)
+    model: str | None = None  # default model of its flows (agent → flow → workspace → studio)
+    skills_off: list[str] = Field(default_factory=list)  # skills turned off for all its flows
 
     _v = field_validator("vars")(classmethod(lambda cls, v: _check_vars(v)))
 

@@ -35,7 +35,7 @@ CORE_DIR = Path(__file__).resolve().parent.parent / "agents"
 AGENT_ID = re.compile(SLUG)
 MAX_PROMPT = 100_000
 FLOW_ONLY = ("origin", "join", "max_runs", "prompt", "prompt_file",
-             "context_roots")  # not part of the library (roots belong to a workspace)
+             "context_roots", "skills_off")  # not in the library (roots, skills: a workspace's)
 _TITLE = re.compile(r"^[^\x00-\x1f]{1,80}$")
 
 

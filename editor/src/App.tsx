@@ -1,4 +1,5 @@
 import { EnvKindContext } from "./envKind";
+import { reveal } from "./Section";
 import { BuildGuide, guideHidden, setGuideHidden } from "./BuildGuide";
 import { localizeServer } from "./i18n/server";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
@@ -8,6 +9,7 @@ import { api } from "./api";
 import { Chat } from "./Chat";
 import { Connections } from "./Connections";
 import { Providers } from "./Providers";
+import { StudioWindow } from "./StudioWindow";
 import { openSchedules, Schedules } from "./Schedules";
 import { useScheduleAttention, useScheduleNotices } from "./ScheduleCards";
 import { ContextMenu, type MenuState } from "./ContextMenu";
@@ -88,6 +90,7 @@ function Editor() {
   const [assistBusy, setAssistBusy] = useState(false);
   const [showConns, setShowConns] = useState(false);
   const [showProviders, setShowProviders] = useState<{ focus?: string } | null>(null);
+  const [showStudio, setShowStudio] = useState(false);
   const [showSched, setShowSched] = useState<{ flow?: string; inputs?: Record<string, unknown> } | null>(null);
   const [showLibrary, setShowLibrary] = useState(false);
   const [runReq, setRunReq] = useState<RunRequest | null>(null);
@@ -266,10 +269,12 @@ function Editor() {
     const sched = (e: Event) => setShowSched((e as CustomEvent).detail ?? {});
     window.addEventListener("afs:open-connectors", open);
     const board = () => setView("board");
+    const studio = () => setShowStudio(true);
+    window.addEventListener("afs:open-studio", studio);
     window.addEventListener("afs:open-schedules", sched);
     window.addEventListener("afs:open-board", board);
     return () => { window.removeEventListener("afs:open-connectors", open); window.removeEventListener("afs:open-schedules", sched);
-      window.removeEventListener("afs:open-board", board); };
+      window.removeEventListener("afs:open-board", board); window.removeEventListener("afs:open-studio", studio); };
   }, []);
 
   // a short notice when a scheduled run ends (as its schedule's "Tell me" says)
@@ -344,15 +349,18 @@ function Editor() {
         api.catalog().then(setCatalog).catch(() => undefined);
         if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
       }} />}
+    {showStudio && <StudioWindow flash={flash} onClose={() => {
+        setShowStudio(false);
+        api.catalog().then(setCatalog).catch(() => undefined);  // "(from the studio)" labels
+      }} />}
     {showSched && <Schedules flow={showSched.flow} prefill={showSched.inputs} onClose={() => setShowSched(null)}
       onOpenFlow={async (name) => {
         setShowSched(null);
         if (name !== current && !(await confirmDiscard())) return;
         setCurrent(name); setView("flow"); setSel(null); setRight("props");
-        setTimeout(() => {  // the Advanced part of Flow properties, at its autonomy
-          const sec = document.querySelector<HTMLDetailsElement>("details.insp-sec[data-sec='advanced']");
-          if (sec && !sec.open) sec.querySelector("summary")?.click();
-          setTimeout(() => { const el = document.getElementById("flow-autonomy"); el?.scrollIntoView({ block: "center" }); el?.focus(); }, 60);
+        setTimeout(() => {  // the Writing part of Flow properties, at its autonomy
+          const el = document.getElementById("flow-autonomy");
+          reveal(el, "center"); el?.focus();
         }, 300);
       }} />}
   </>;
@@ -538,7 +546,7 @@ function Editor() {
                 const body = document.querySelector<HTMLElement>("aside.right .right-body:not([hidden])");
                 const at = field === "action" ? body?.querySelector<HTMLElement>("select")
                   : body?.querySelector<HTMLElement>(`[data-guide="${field}"]`);
-                at?.scrollIntoView({ block: "nearest" });
+                reveal(at);  // its section opens
                 document.scrollingElement?.scrollTo(0, 0);  // only the panel scrolls, never the page
                 (at?.matches("select") ? at : at?.querySelector<HTMLElement>("textarea")
                   ?? at?.querySelector<HTMLElement>("input, select, button"))?.focus();
@@ -597,9 +605,7 @@ function Editor() {
               setSel(null); setRight("props");
               setTimeout(() => {
                 const el = document.getElementById("flow-retry");
-                const fold = el?.closest("details");  // its folded section opens first
-                if (fold && !fold.open) fold.open = true;
-                el?.scrollIntoView({ block: "center" });
+                reveal(el, "center");  // its section opens first
                 el?.querySelector<HTMLElement>("input")?.focus();
               }, 60);
             }}

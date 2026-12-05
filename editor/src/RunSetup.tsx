@@ -1,6 +1,7 @@
 // The New run view: what to run (a mode, and a step or a saved run when the mode needs one), the
 // run id and the inputs; Run stays at the bottom. "Run from step" shows, from the server, the
 // state of each step in the saved run and what the new run keeps and runs again.
+import { SearchScope, Sec } from "./Section";
 import { useProd } from "./envKind";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
@@ -35,7 +36,7 @@ export const post = <T,>(url: string, body?: unknown): Promise<T> => ra.call<T>(
 
 /** A run waiting in the queue (GET /api/runs-queue), and what happened to the ones that left it. */
 /** What keeps a queued run from starting: the run that goes, or a run that waits for the person. */
-export type Hold = { kind: "running" | "gate" | "paused" | "approval"; input: string; flow: string; title?: string; label?: string; since?: number | null };
+export type Hold = { kind: "running" | "gate" | "paused" | "approval" | "question"; input: string; flow: string; title?: string; label?: string; since?: number | null };
 export type Queued = { id: string; flow: string; name: string; mode: string; queued: number; place: number; held_by: Hold[] };
 export type QueueLog = { id: string; flow: string; name: string; ts: number; started?: string; input?: string; error?: string };
 
@@ -319,9 +320,13 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
     ? [...Object.keys(spec.agents), ...Object.entries(spec.gates ?? {}).filter(([, g]) => g.kind === "human").map(([n]) => n)]
     : Object.keys(spec.agents);
   const baseInfo = bases.find((p) => p.input === baseRun);
+  const hasInputs = (typed && !agentLike && Object.keys(spec.inputs ?? {}).length > 0) || mode === "agent"
+    || (agentLike && !!target && targetInputs.length > 0);
   return (
     <>
       <div className="rp-body" onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && canStart) { e.preventDefault(); start(); } }}>
+        <SearchScope scope="run">
+        <Sec id="run.what" title={t("rp.whatToRun")} defaultOpen meta={t(`rp.mode.${mode}`)}>
         <div className="field">
           <label className="field-label" htmlFor="rp-mode">{t("rp.whatToRun")}</label>
           <select id="rp-mode" value={mode} aria-describedby="rp-mode-hint"
@@ -378,11 +383,14 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
             <input id="rp-input" placeholder={t("run.inputPlaceholder", { label })} value={input}
               onChange={(e) => setInput(e.target.value)} />
           </div>))}
+        </Sec>
 
         {note && <p className="small warn-text" role="status">{note}</p>}
+        {hasInputs && <Sec id="run.inputs" defaultOpen
+          title={agentLike && target ? t("run.form.agentInputs", { agent: target }) : t("rp.secInputs")}>
         {typed && !agentLike && Object.keys(spec.inputs ?? {}).length > 0 && (
           <fieldset className="rp-inputs">
-            <legend>{t("run.form.inputs")}</legend>
+            <legend className="sr-only">{t("run.form.inputs")}</legend>
             {Object.entries(spec.inputs ?? {}).filter(([n]) => !hiddenIn.has(n)).map(([n, x]) => (
               <ValueField key={n} name={n} t={x} value={values[n] ?? formValue(x, x.default)}
                 error={fieldErr[n]}
@@ -402,7 +410,7 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
           </div>)}
         {agentLike && target && targetInputs.length > 0 && (
           <fieldset className="rp-inputs">
-            <legend>{t("run.form.agentInputs", { agent: target })}</legend>
+            <legend className="sr-only">{t("run.form.agentInputs", { agent: target })}</legend>
             {mode === "from" && <div className="rp-choice" role="radiogroup" aria-label={t("run.form.agentInputs", { agent: target })}>
               <label className="small"><input type="radio" name="from-inputs" checked={inputChoice === "saved"}
                 disabled={!haveSaved} onChange={() => setInputChoice("saved")} /> {t("run.fromSaved")}</label>
@@ -432,6 +440,8 @@ export function SetupView({ flow, doc, dirty, mock, running, past, openRun, pref
           <p className={`small ${missing.length ? "field-err" : "muted"}`}>
             {missing.length ? t("run.missingInputs", { input: baseRun || t("rp.newEmptyRun"), names: missing.join(", ") })
               : t("run.presentInputs", { names: needs.join(", ") })}</p>)}
+        </Sec>}
+        </SearchScope>
       </div>
       <div className="rp-foot">
         {usesExtensionTools(spec) && (

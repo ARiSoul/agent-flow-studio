@@ -72,6 +72,10 @@ def _connection_files(tmp_path, monkeypatch):
     monkeypatch.setenv("AFS_NOTIFY_OFF", "1")  # no desktop notification from a test
     monkeypatch.setenv("AFS_SYSTEM_TASKS_OFF", "1")  # never a real Task Scheduler task
     monkeypatch.setenv("AFS_STUDIO_FILE", str(tmp_path / "studio.json"))
+    monkeypatch.setenv("AFS_SETTINGS_FILE", str(tmp_path / "settings.yaml"))
+    monkeypatch.setenv("AFS_SKILLS_CACHE", str(tmp_path / "skills.json"))
+    monkeypatch.setenv("AFS_CLAUDE_HOME", str(tmp_path / "claude-home"))
+    monkeypatch.setenv("AFS_CLAUDE_APP_DATA", str(tmp_path / "claude-app"))
     monkeypatch.setenv("AFS_PUBLIC_CONNECTIONS_FILE", str(tmp_path / "connections.public.yaml"))
 
 

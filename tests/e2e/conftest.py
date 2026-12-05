@@ -95,6 +95,11 @@ class FakeModel:
         self.fail: dict[str, int] = {}
         # agent -> how many extra lines it says before it works (a log long enough to scroll)
         self.chatter: dict[str, int] = {}
+        # agent -> (question, options): the agent asks the person (io.ask_person) through the real
+        # guard hook, which waits for the answer in the Run panel; the answer lands in `answers`,
+        # and the agent records what it decided with io.note_assumption
+        self.asks: dict[str, tuple[str, list[str]]] = {}
+        self.answers: list[str] = []
 
     async def __call__(self, prompt: str, options: Any):
         found = AGENT.search(prompt)
@@ -115,6 +120,19 @@ class FakeModel:
             return
         if self.slow.get(agent) and not options.resume:
             await asyncio.sleep(self.slow[agent])
+        if agent in self.asks:
+            question, picks = self.asks[agent]
+            guard = options.hooks["PreToolUse"][0].hooks[0]
+            out = await guard({"tool_name": "mcp__io__ask_person", "agent_type": agent,
+                               "session_id": sid, "tool_input": {
+                                   "run_id": rid, "agent": agent, "question": question,
+                                   "options": picks}}, "q1", {})
+            answer = out["hookSpecificOutput"]["updatedInput"]["answer"]
+            self.answers.append(answer)
+            await guard({"tool_name": "mcp__io__note_assumption", "agent_type": agent,
+                         "session_id": sid, "tool_input": {
+                             "run_id": rid, "agent": agent, "decision": "the report is for engineers",
+                             "evidence": "README.md:1"}}, "n1", {})
         if agent in self.writes:
             path, content = self.writes[agent]
             guard = options.hooks["PreToolUse"][0].hooks[0]

@@ -265,6 +265,7 @@ class ContextMixin:
         spec = FlowSpec.model_validate(spec_data)
         compiled = compile_graph(spec, Path(context.__file__).parent)
         compiled.policy.approver = self._approver(run)
+        compiled.policy.asker = self._asker(run)
         io_tool.save_flow_inputs(child, {k: v for k, v in values.items() if v})
         engine = GraphEngine(compiled, child, host=run, query_fn=self._query, route_fn=self._route,
                              emit=lambda e: self._emit(run, {**e, "sub": tag}))

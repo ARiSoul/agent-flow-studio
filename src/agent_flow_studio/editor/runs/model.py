@@ -80,6 +80,8 @@ class Run:
     priced: bool = True  # orchestrator mode: False on a gateway provider (cost unknown)
     pending: dict[str, tuple[ApprovalRequest, asyncio.Future[tuple[bool, str]]]] = field(
         default_factory=dict)
+    # an agent's questions that wait for the person (io.ask_person): id → (request, answer)
+    questions: dict[str, tuple[Any, asyncio.Future[str]]] = field(default_factory=dict)
     engine: GraphEngine | None = None  # graph mode: the engine state (continue/decide resume it)
     workspace: str = "studio"  # the studio workspace and environment of the run (all its life)
     environment: str | None = None
@@ -92,7 +94,8 @@ class Run:
                "workspace": self.workspace, "environment": self.environment,
                "session_id": self.session_id, "gate": self.gate, "cost": round(self.cost, 4),
                "started": self.started, "events": len(self.events),
-               "pending_approvals": list(self.pending), "mode": self.mode,
+               "pending_approvals": list(self.pending), "questions": list(self.questions),
+               "mode": self.mode,
                "target": self.target, "done_agents": sorted(self.done_agents)}
         if self.status == "decided" and self.holding:  # until when a change of decision holds it
             out["held_until"] = self.holding + HOLD_FOR

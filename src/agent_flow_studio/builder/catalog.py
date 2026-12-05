@@ -14,6 +14,11 @@ from pydantic import TypeAdapter
 from ..extensions import LOADED
 from ..registry import _GROUPS, MCP_SERVERS
 
+# The Claude Code CLI's model aliases (`claude --help`: "an alias for the latest model"), most
+# capable first; any full model ID or `provider/model` is also accepted. "inherit" = an agent
+# uses the flow's model.
+MODELS = ["inherit", "fable", "opus", "sonnet", "haiku"]
+
 
 @dataclass(frozen=True)
 class ToolInfo:

@@ -23,6 +23,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 STUDIO_TAG = "agent-flow-studio"
 STUDIO_PREFIXES = ("You are the agent `", "Run the flow for ", "[Flow open in the editor",
                    "[Workspace open in the Board")
@@ -204,12 +206,31 @@ def list_sessions(folder: str, learned: dict[str, float] | None = None) -> list[
     return out
 
 
+class _NoAliases(yaml.SafeLoader):
+    """safe_load without anchors/aliases: a small header cannot expand into a huge one."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:  # type: ignore[override]
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("aliases are not allowed")
+        return super().compose_node(parent, index)
+
+
 def _frontmatter(text: str) -> dict[str, str]:
+    """The `---` header of a SKILL.md or memory note: YAML (folded `>` and quoted values
+    included); a header that is not valid YAML is read one `key: value` line at a time."""
     if not text.startswith("---"):
         return {}
     end = text.find("\n---", 3)
+    head = text[3:max(0, end)]
+    try:
+        data = yaml.load(head, Loader=_NoAliases)
+    except yaml.YAMLError:
+        data = None
+    if isinstance(data, dict):
+        return {str(k): ("" if v is None else str(v).strip()) for k, v in data.items()
+                if isinstance(v, (str, int, float, bool)) or v is None}
     out = {}
-    for line in text[3:max(0, end)].splitlines():
+    for line in head.splitlines():
         k, sep, v = line.partition(":")
         if sep and not line.startswith((" ", "\t")):
             out[k.strip()] = v.strip()

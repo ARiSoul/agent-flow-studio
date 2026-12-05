@@ -334,6 +334,40 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   API `/api/providers` (GET, PUT/DELETE `{name}`, PUT `{name}/key` = keyring value or env name,
   POST `{name}/test` = `GET /v1/models`, nothing generated); editor `Providers.tsx`, opened from
   every model field (`openProviders`); the assistant's `view_catalog` lists the providers.
+- **Model chain** (`compile.model_ref(spec, agent) -> (ref, source)`): agent → flow → workspace
+  (`WorkspaceSpec.model`) → studio (`studio_settings.py`: `~/.agent-flow-studio/settings.yaml`,
+  `AFS_SETTINGS_FILE`; `GET/PUT /api/studio-settings`, editor `StudioWindow.tsx` from View) →
+  `AFS_MODEL` → the CLI default. `/api/catalog` gives `default_model`/`default_from`; editor
+  `modelSource.ts` says "<model> (from <level>)". `CompiledGraph.fingerprint` hashes an inherited
+  model. Library and assistant models stay their own. The aliases are `catalog.MODELS` (the
+  CLI's: `fable`, `opus`, `sonnet`, `haiku`, plus `inherit` = unset on any level). Model and
+  flow-name fields use `ComboInput.tsx` (every option when opened, filtered only after typing),
+  never a native `<datalist>`.
+- **Skills** (`skills.py`): the machine's skills — `~/.claude/skills` (`~/name`), enabled CLI
+  plugins (`installed_plugins.json`) and desktop-app plugins (`%LOCALAPPDATA%/Claude-Data/*/rpm/**/
+  plugin_*`, newest copy; undocumented, Refresh reports a missing folder), each plugin only with
+  the skills its plugin.json/marketplace.json declare (`plugin:name`) — cached in
+  `~/.agent-flow-studio/skills.json` (`AFS_SKILLS_CACHE`, `AFS_CLAUDE_HOME`, `AFS_CLAUDE_APP_DATA`),
+  plus the workspace's and roots' (`context_sources.list_skills`). All on by default; off lists
+  `skills_off` on the studio (studio workspace only) or workspace, flow and agent; off above = off
+  below (`skills.agent_skills`). The prompt's "## Skills" lists name + 120 chars
+  (`skills.index`); `context.skill` / `context.skill_search` read and search the agent's list
+  (`configure_skills` per run). Never loaded through the SDK's `skills`/`plugins` (they set
+  `setting_sources` or load hooks: rule 7). `/api/skills`, `/api/skills/refresh`
+  (`editor/api/skills.py`); editor `SkillsList.tsx` (one list for every level; turning one on
+  under an off parent asks `skillsState.alsoOn`), `useSkills.ts`, `SkillsRefresh.tsx`,
+  `inspectorPanels/SkillsSec.tsx`. Old `AgentSpec.skills` = warning `validate.skills_old`.
+  Frontmatter is YAML without aliases (`claude_sessions._frontmatter`).
+- **Questions** (`tools/ask.py`, MCP `io`): `ask_person` (only what only a person knows) and
+  `note_assumption` (a decision + evidence, `io/_assumptions.jsonl`), given to every model agent
+  except the studio's own flows (`compile._system_flow`); prompt part "## Questions". The guard
+  hook waits for the answer (`policy.ask` → the run's `Asker`; a tool call has a time limit, a hook
+  wait none) and passes it as `updatedInput.answer`; no asker → `NOBODY`, "let the agent decide" →
+  `DECIDE`. Runner `editor/runs/questions.py`: events `question`/`answer` (`by` person · agent ·
+  nobody)/`assumption`, `waiting()` kind `question`, pause/stop cancel, headless answers nobody;
+  `POST /api/runs/{id}/questions/{qid}` (`person_only`; Bash to it is denied). Editor: the
+  RunAttention card, `runLines` lines, Results "Decided by the agents" (`runLines.agentDecisions`).
+  E2E: `tests/e2e/test_questions_e2e.py`, `test_inherit_e2e.py` (`FakeModel.asks`).
 - `extensions.py`: loads `extensions/<name>/` (TOOL_GROUPS, CONTRACTS, REPORTS).
 - Frontend in `editor/` (Vite + React + @xyflow/react, i18n in `editor/src/i18n/`) → build in
   `src/agent_flow_studio/editor/static/`. `App.tsx` is the Editor (state, canvas handlers, layout)
@@ -386,7 +420,12 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   click adds under the selected step (`freeSpot`) and links it (in between plain successors; after
   a human gate on "approve"). Problems show as `.node-issue` badges (`spec.unreachable` is one
   message per step). Flows with typed inputs show a "Run inputs" card (`@inputs`, `inputsBox`).
-  Run form: "Save and run", Start off with problems. Properties panels are grouped (`Sec`).
+  Run form: "Save and run", Start off with problems. Settings panels (properties of flow/agent/gate, workspace settings, the Run tab) are all
+  in sections: `Section.tsx` (`Sec`: a `<details>` card with a banner header, remembered in
+  `afs.insp.<id>`, closed by default; `SearchScope`: the search on top (sticky, with the node's head),
+  filters the sections' items by every word with `sectionSearch.ts`, opens them only for the
+  search, marks words with the CSS Custom Highlight API, never changes React's DOM; `reveal(el)`
+  opens the folds around an element before a link jumps to it). E2E: `tests/e2e/test_sections_e2e.py`.
   E2E: `tests/e2e/test_build_e2e.py`.
 
 ## Conventions

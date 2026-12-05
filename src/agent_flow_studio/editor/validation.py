@@ -98,13 +98,22 @@ def _check(raw: dict[str, Any], prompts: dict[str, str]) -> dict[str, Any]:
             cf = compile_flow(spec, Path(tmp), resolve_secrets=False, configure_artifacts=False)
     except FlowError as e:
         return {"ok": False, "errors": _structured(e, raw)}
-    warnings = unused_inputs(spec, prompts)
+    warnings = unused_inputs(spec, prompts) + old_skills(spec)
     large = orchestrator_limit(spec)
     if large:
         warnings.append(_entry("execution", large, []))
     return {"ok": True, "errors": [], "warnings": warnings, "spec": spec,
             "flow_section": flow_section(spec),
             "allowed_tools": [t for t in cf.options.allowed_tools if t != "Agent"]}
+
+
+def old_skills(spec: FlowSpec) -> list[dict[str, Any]]:
+    """Warnings: the old `skills` list of an agent (names loaded by Claude Code) does nothing now;
+    every skill is on unless a level turns it off (`skills_off`)."""
+    return [_entry(f"agents.{n}.skills", msg(
+        "validate.skills_old", "agent {agent}: `skills` is no longer used; every skill is on "
+        "unless the workspace, the flow or the agent turns it off", agent=n), [n])
+        for n, a in spec.agents.items() if a.skills]
 
 
 def unused_inputs(spec: FlowSpec, prompts: dict[str, str]) -> list[dict[str, Any]]:

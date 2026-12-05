@@ -259,7 +259,7 @@ def test_compile_gives_io_tools_and_prompt_section():
     s, d = load_spec(PARALLEL / "flow.yaml")
     cf = compile_flow(s, d, resolve_secrets=False, configure_artifacts=False)
     assert cf.agent_tools["planner"] == ["mcp__io__get_inputs", "mcp__io__set_output",
-                                         "mcp__io__read_file"]
+                                         "mcp__io__read_file", "mcp__io__ask_person", "mcp__io__note_assumption"]
     assert "mcp__io__read_file" not in cf.agent_tools["writer"]
     assert "io" in cf.options.mcp_servers
     prompt = cf.options.agents["planner"].prompt

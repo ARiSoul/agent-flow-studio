@@ -1,6 +1,6 @@
 // What the Run panel asks the server to do with runs: start, queue, open, stop, resume, continue,
-// decide at a gate, approve a write, ask for more, retry a step now or cancel its retry, dismiss a
-// waiting run. No React here, so it is tested with a fake fetch.
+// decide at a gate, approve a write, answer an agent's question, ask for more, retry a step now or
+// cancel its retry, dismiss a waiting run. No React here, so it is tested with a fake fetch.
 import { TAB } from "./tab.ts";
 
 /** The headers of every request that changes something (the server checks X-Flow-Editor). */
@@ -44,6 +44,9 @@ export function runApi(f: typeof fetch = (...a) => fetch(...a)) {
       call<T>(`/api/runs/${id}/decision`, "POST", { decision, comment }),
     approveWrite: (id: string, approval: string, ok: boolean, comment: string) =>
       call(`/api/runs/${id}/approvals/${enc(approval)}`, "POST", { approve: ok, comment }),
+    /** The answer to an agent's question, or `decide`: the agent decides by itself. */
+    answerQuestion: (id: string, question: string, answer: string, decide: boolean) =>
+      call(`/api/runs/${id}/questions/${enc(question)}`, "POST", { answer, decide }),
     ask: <T>(id: string, message: string, agent: string) => call<T>(`/api/runs/${id}/ask`, "POST", { message, agent }),
     /** A step that waits to run again after a temporary error: now, or cancel the retry. */
     retry: <T>(id: string, node: string | null, action: "now" | "cancel") => call<T>(`/api/runs/${id}/retry`, "POST", { node, action }),

@@ -7,7 +7,11 @@ import { AgentInputsEditor, IOListEditor } from "../IOEditors";
 import { artifactOwners, renameNode, SLUG, nodeNames } from "../model";
 import { useI18n } from "../i18n";
 import type { AgentRaw, ArtifactRaw, Catalog, Doc, FlowRaw } from "../types";
-import { AUTONOMY, ModelNote, PromptEditor, Sec, type Props, csv } from "./shared";
+import { AUTONOMY, ModelNote, PromptEditor, Sec, type Props } from "./shared";
+import { agentModel, flowModel, modelOptions, modelWords } from "../modelSource.ts";
+import { ComboInput } from "../ComboInput";
+import { AgentSkills } from "./SkillsSec";
+import { SearchScope } from "../Section";
 
 function ToolPicker({ agent, spec, catalog, set }: {
   agent: AgentRaw; spec: FlowRaw; catalog: Catalog; set: (tools: string[]) => void;
@@ -102,17 +106,10 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
   };
   const plain = !a.action && !a.subflow;  // a model agent (not an action or subflow node)
   // the model it runs on, in the words of its card ("default"), and where it comes from
-  const modelText = a.model && a.model !== "inherit" ? a.model
-    : `${doc.spec.model || catalog.default_model || t("insp.modelDefaultShort")} (${t("insp.modelFromFlow")})`;
-  /** The summary line's links: open (if folded) and show a part of the panel. */
-  const openSec = (e: { currentTarget: HTMLElement }, name: string) => {
-    const body = e.currentTarget.closest(".right-body");
-    const at = body?.querySelector<HTMLElement>(`[data-sec="${name}"]`);
-    const fold = at?.closest("details") ?? (at instanceof HTMLDetailsElement ? at : null);
-    if (fold && !fold.open) fold.open = true;
-    at?.scrollIntoView({ block: "nearest" });
-    document.scrollingElement?.scrollTo(0, 0);
-  };
+  const model = agentModel(a.model, doc.spec.model, catalog);
+  const modelText = modelWords(model, t, "agent");
+  const above = flowModel(doc.spec.model, catalog);  // the source is in the section's header
+  const inherited = above.name ?? modelWords(above, t, "agent");
   const connList = (write: boolean) => {
     const pool = write ? Object.entries(catalog.connections).filter(([, i]) => i.access === "write").map(([n]) => n)
       : Object.keys(catalog.connections);
@@ -145,8 +142,7 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
         })}
       </div>);
   };
-  return (
-    <>
+  const head = <>
       <div className="insp-head">
         {/* the icon: a button with a small picker (the grid no longer fills the panel) */}
         <details className="icon-pop">
@@ -181,6 +177,12 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
           <button className="small btn-run" onClick={() => testAgent(id)} title={t("insp.testAgentTitle")}>{t("insp.testAgent")}</button>
           <button className="small btn-run" onClick={() => testAgent(`until:${id}`)} title={t("insp.runUntilTitle")}>{t("insp.runUntil")}</button>
         </div>)}
+  </>;
+  const nIn = Object.keys(a.inputs ?? {}).length, nOut = Object.keys(a.outputs ?? {}).length;
+  return (
+    <SearchScope scope="agent" head={head}>
+      <Sec id="agent.what" title={t("insp.secWhat")} meta={a.action ? t("insp.whatAction", { name: `${a.action.connector}.${a.action.name}` })
+        : a.subflow ? t("insp.whatSubflow", { name: a.subflow.flow }) : (a.prompt_file ?? `prompts/${id}.md`)}>
       {library && (
         <div className="lib-line small">
           {a.origin
@@ -190,14 +192,6 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
           {a.origin && <button className="link small" onClick={() => library.detach(id)}>{t("lib.detach")}</button>}
           <button className="link small" onClick={() => library.save(id)}>{t("lib.save")}</button>
         </div>)}
-
-      {plain && (
-        <p className="insp-summary small">
-          <button className="link small" onClick={(e) => openSec(e, "model")}>{t("insp.sumModel", { model: modelText })}</button>
-          {" · "}<button className="link small" onClick={(e) => openSec(e, "connectors")}>{tn("insp.sumTools", (a.tools ?? []).length)}</button>
-          {" · "}<button className="link small" onClick={(e) => openSec(e, "connectors")}>{tn("insp.sumConnectors", (a.connections ?? []).length + (a.write_connections ?? []).length)}</button>
-        </p>)}
-      <h3 className="insp-section">{t("insp.secWhat")}</h3>
       <Field label={t("insp.description")} hint={t(doc.spec.execution === "graph" ? "insp.descriptionHintGraph" : "insp.descriptionHint")}>
         <textarea rows={2} value={a.description} onChange={(e) => setA((x) => { x.description = e.target.value; })} />
       </Field>
@@ -212,8 +206,10 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
             <span className="field-hint auto-outputs">{t("agent.autoOutputs", { outputs: Object.entries(a.outputs ?? {})
               .map(([n, o]) => `${n} (${o.type ?? "text"})`).join(", ") })}</span>)}
         </Field></div>}
+      </Sec>
 
-      <h3 className="insp-section">{t("insp.secData")}</h3>
+      <Sec id="agent.data" anchor="data" title={t("insp.secData")}
+        meta={`${tn("insp.nInputs", nIn)} · ${tn("insp.nOutputs", nOut)}`}>
       <span className="field-label">{t("io.inputs")}</span>
       <p className="muted small">{t("io.agentInputsHint")}</p>
       <AgentInputsEditor id={id} doc={doc} update={update} focus={focus} />
@@ -222,21 +218,25 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
         <p className="muted small">{t("io.agentOutputsHint")}</p>
         <IOListEditor root={id} doc={doc} catalog={catalog} update={update} />
       </div>
+      </Sec>
 
       {plain && <>
-        <h3 className="insp-section" data-sec="connectors">{t("insp.secConnectors")}</h3>
+        <Sec id="agent.connectors" anchor="connectors" title={t("insp.secConnectors")}
+          meta={`${tn("insp.sumTools", (a.tools ?? []).length)} · ${tn("insp.sumConnectors", (a.connections ?? []).length + (a.write_connections ?? []).length)}`}>
         <Field label={t("insp.connectors")} hint={t("insp.connectorsHint")}>{connList(false)}</Field>
         <Field label={t("insp.writeConnectors")} hint={t("insp.writeConnectorsHint")}>{connList(true)}</Field>
         <Field label={t("insp.tools")} hint={t("insp.toolsHint")}>
           <ToolPicker agent={a} spec={spec} catalog={catalog} set={(t) => setA((x) => { x.tools = t; })} />
         </Field>
+        </Sec>
 
         <Sec id="model" title={t("insp.secModel")} meta={modelText} anchor="model">
           <div className="grid2">
             <Field label={t("insp.model")}>
-              <input list="models" value={a.model ?? ""} placeholder={t("insp.modelFromFlow")}
-                onChange={(e) => setA((x) => { x.model = e.target.value || undefined; })} />
-              <ModelNote model={a.model && a.model !== "inherit" ? a.model : doc.spec.model} catalog={catalog} open={openProviders} />
+              <ComboInput value={a.model ?? ""} placeholder={inherited}
+                options={modelOptions(catalog.models, catalog.providers, true)}
+                onChange={(v) => setA((x) => { x.model = v || undefined; })} />
+              <ModelNote model={model.name} catalog={catalog} open={openProviders} />
             </Field>
             <Field label={t("insp.agentMaxTurns")} hint={t("insp.agentMaxTurnsHint")}>
               <input type="number" min={1} max={200} value={a.max_turns ?? ""} placeholder="40"
@@ -249,7 +249,9 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
       </>}
 
       <Sec id="advanced" title={t("insp.secAdvanced")}
-        meta={a.context ? t("ctx.advancedMeta", { mode: t(`ctx.modeShort.${a.context}`) }) : undefined}>
+        meta={[plain ? t(`autonomy.${a.autonomy ?? spec.autonomy ?? "approve"}`)
+            : spec.execution === "graph" && t("insp.maxRunsMeta", { n: a.max_runs ?? 3 }),
+          a.context && t("ctx.advancedMeta", { mode: t(`ctx.modeShort.${a.context}`) })].filter(Boolean).join(" · ") || undefined}>
         <label className="check">
           <input type="checkbox" checked={spec.start === id} disabled={spec.start === id}
             onChange={() => update((d) => { d.spec.start = id; })} />
@@ -299,12 +301,10 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
           <Field label={t("insp.writes")} hint={t("insp.writesHint")}>
             <WritesEditor writes={a.writes ?? []} catalog={catalog} set={(w) => setA((x) => { x.writes = w; })} />
           </Field>
-          <Field label={t("insp.skills")} hint={t("insp.skillsHint")}>
-            <input value={(a.skills ?? []).join(", ")} onChange={(e) => setA((x) => { x.skills = csv(e.target.value); })} />
-          </Field>
         </>}
       </Sec>
-    </>
+      {plain && <AgentSkills id={id} doc={doc} update={update} />}
+    </SearchScope>
   );
 }
 

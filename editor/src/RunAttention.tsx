@@ -1,7 +1,7 @@
-// What a run needs from the person, at the top of the Current view: sign in again, approve a
-// write, a step that runs again after a temporary error (now, or cancel), decide at a human gate
-// (what you approve, your comment, Approve · Send answer · Reject, Stop in the card's ⋯), continue
-// a paused run, update the workspace context. Every card has one shell (`Card`): a left border
+// What a run needs from the person, at the top of the Current view: sign in again, answer an
+// agent's question (its options, your words, or "let the agent decide"), approve a write, a step
+// that runs again after a temporary error (now, or cancel), decide at a human gate (what you
+// approve, your comment, Approve · Send answer · Reject, Stop in the card's ⋯), continue a paused run, update the workspace context. Every card has one shell (`Card`): a left border
 // whose color says what it is (--human: your decision; --bad: something failed; --accent: paused),
 // one header row (icon, title, meta), one line of what is asked, then its buttons.
 import { useState, type ReactNode, type RefObject } from "react";
@@ -72,11 +72,13 @@ function Fade({ children }: { children: ReactNode }) {
   return <div className="rp-fade">{children}</div>;
 }
 
-export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, retrying, onRetry, onRetrySetting, retryPolicy, turn, onChange, changingFrom, onKeep, gate, waitedSince, now, gateOutputs, typeOf,
+export function Attention({ refEl, authErr, pending, questions = [], onQuestion, notes, setNotes, onAnswer, retrying, onRetry, onRetrySetting, retryPolicy, turn, onChange, changingFrom, onKeep, gate, waitedSince, now, gateOutputs, typeOf,
   note, setNote, answered = 0, onDecide, onStop, paused, pausedUntil, pausedAfter, pausedAgents, onContinue, ctxSuggest, onContext, onShow, changed, onChanges, runInput }: {
   refEl: RefObject<HTMLElement>;
   authErr?: Ev; pending: Ev[]; notes: Record<string, string>; setNotes: (f: (n: Record<string, string>) => Record<string, string>) => void;
   onAnswer: (id: string, ok: boolean) => void;
+  /** An agent's questions waiting for the person, and the answer (null: let the agent decide). */
+  questions?: Ev[]; onQuestion?: (id: string, answer: string | null) => void;
   /** Steps that failed with a temporary error and run again by themselves soon. */
   retrying: Step[]; onRetry: (node: string, action: "now" | "cancel") => void;
   onRetrySetting?: () => void;
@@ -111,7 +113,7 @@ export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, 
   const i18n = useI18n();
   const { t } = i18n;
   const [help, setHelp] = useState(false);
-  const count = (authErr ? 1 : 0) + pending.length + retrying.length + (turn ? 1 : 0) + (gate ? 1 : 0)
+  const count = (authErr ? 1 : 0) + pending.length + questions.length + retrying.length + (turn ? 1 : 0) + (gate ? 1 : 0)
     + (paused ? 1 : 0) + (ctxSuggest ? 1 : 0);
   if (!count) return null;
   const stopRun = <button className="danger-text small" onClick={onStop}>{t("rp.stopRun")}</button>;
@@ -131,6 +133,38 @@ export function Attention({ refEl, authErr, pending, notes, setNotes, onAnswer, 
           <details className="rp-card-details"><summary>{t("run.auth.detail")}</summary>
             <pre className="mono art-view">{String(authErr.message ?? authErr.text ?? "")}</pre></details>
         </Card>)}
+
+      {questions.map((q) => {
+        const id = q.id as string, agent = String(q.agent);
+        const text = notes[id] ?? "";
+        const options = Array.isArray(q.options) ? (q.options as unknown[]).map(String) : [];
+        const send = () => text.trim() && onQuestion?.(id, text.trim());
+        return (
+          <Card key={id} tone="decide" icon={<span className="rp-gate-icon">?</span>} label={t("rp.qTitle", { agent })}
+            title={t("rp.qTitle", { agent })} ask={t("rp.qAsk", { agent })}
+            meta={q.ts ? t("rp.qWaited", { t: duration(Math.max(0, now / 1000 - Number(q.ts))) || "0 s" }) : undefined}>
+            <div className="rp-card-section rp-question">
+              <Markdown text={String(q.question ?? "")} />
+              {q.why ? <p className="rp-card-note">{t("rp.qWhy", { why: String(q.why) })}</p> : null}
+            </div>
+            {options.length > 0 && (
+              <div className="rp-q-options" role="group" aria-label={t("rp.qOptions")}>
+                {options.map((o) => <button key={o} className="small" title={t("rp.qPickTitle")}
+                  aria-pressed={text.trim() === o} onClick={() => setNotes((n) => ({ ...n, [id]: o }))}>{o}</button>)}
+              </div>)}
+            <GrowingTextarea minRows={2} value={text} aria-label={t("rp.qAnswerLabel")}
+              placeholder={options.length ? t("rp.qAnswerOther") : t("rp.qAnswerLabel")}
+              onChange={(e) => { const v = e.target.value; setNotes((n) => ({ ...n, [id]: v })); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } }} />
+            <div className="rp-card-actions">
+              <button className="primary small" aria-disabled={!text.trim()} onClick={send}
+                title={text.trim() ? undefined : t("rp.qNeedsText")}>{t("rp.qSend")}</button>
+              <span className="grow" />
+              <button className="small" title={t("rp.qDecideTitle")} onClick={() => onQuestion?.(id, null)}>{t("rp.qDecide")}</button>
+            </div>
+            <p className="rp-card-note">{t("rp.qWaits")}</p>
+          </Card>);
+      })}
 
       {pending.map((p) => {
         const id = p.id as string;

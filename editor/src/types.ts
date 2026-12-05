@@ -45,7 +45,8 @@ export interface AgentRaw {
   prompt_file?: string | null;
   tools?: string[];
   model?: string | null;
-  skills?: string[];
+  skills?: string[];  // old: replaced by skills_off
+  skills_off?: string[];  // skills turned off for this agent
   max_turns?: number | null;
   reads?: string[];
   writes?: ArtifactRaw[];
@@ -163,6 +164,7 @@ export interface FlowRaw {
   title: string;
   description?: string;
   model?: string | null;
+  skills_off?: string[];  // skills turned off for all its agents
   max_turns?: number;
   execution?: "orchestrator" | "graph";
   max_parallel?: number;
@@ -232,7 +234,8 @@ export interface Catalog {
   models: string[];
   /** Model providers of this machine (providers.yaml): models are `name/model`. No secrets. */
   providers?: ProviderInfo[];
-  default_model?: string | null;  // the studio's model (AFS_MODEL); null: the Claude CLI default
+  default_model?: string | null;  // what a flow with no model runs on; null: the Claude CLI default
+  default_from?: "workspace" | "studio" | "env" | null;  // where default_model comes from
   mock: boolean;
   connections: Record<string, { type: string; environment: string; description: string; access: string;
     actions_only?: boolean; actions?: Record<string, { access: string; description: string; params?: string[] }> }>;
@@ -262,6 +265,19 @@ export interface WorkspaceItem {
   default_environment: string | null;
 }
 
+/** Skills an agent of the workspace could have, and the top level's off list (`/api/skills`). */
+export interface SkillsOut {
+  skills: import("./skillsState.ts").SkillInfo[];
+  top: { level: "studio" | "workspace"; name: string; off: string[] };
+  built?: number | null;
+  sources: { kind: string; path: string; found: boolean }[];
+  refresh?: { count: number; added: string[]; removed: string[]; missing_sources: { kind: string; path: string }[] };
+}
+
+/** The studio's settings on this machine (`~/.agent-flow-studio/settings.yaml`). */
+export interface StudioSettings { model: string | null; skills_off: string[] }
+export interface StudioSettingsOut { settings: StudioSettings; file: string; env_model: string | null; models: string[] }
+
 export interface WorkspaceSpecRaw {
   version?: number;
   name: string;
@@ -273,6 +289,8 @@ export interface WorkspaceSpecRaw {
   default_environment?: string | null;
   /** The web app the person runs locally (a game, a site): the Run panel shows it. */
   preview?: { url: string; start?: string } | null;
+  model?: string | null;  // the default model of its flows
+  skills_off?: string[];  // skills turned off for all its flows
 }
 
 export interface WorkspaceDetail {

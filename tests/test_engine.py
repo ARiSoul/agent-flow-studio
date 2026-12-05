@@ -572,7 +572,8 @@ def test_compile_agent_is_one_closed_session():
     spec, d = load_spec(FIX / "parallel/flow.yaml")
     o = compile_agent(spec, d, "planner", resolve_secrets=False)
     assert o.tools == [] and o.agents is None
-    assert o.allowed_tools == ["mcp__io__get_inputs", "mcp__io__set_output", "mcp__io__read_file"]
+    assert o.allowed_tools == ["mcp__io__get_inputs", "mcp__io__set_output", "mcp__io__read_file",
+                               "mcp__io__ask_person", "mcp__io__note_assumption"]
     assert set(o.mcp_servers) == {"io"}
     assert "Agent" in o.disallowed_tools and "Task" in o.disallowed_tools
     assert o.permission_mode == "dontAsk" and o.setting_sources == []

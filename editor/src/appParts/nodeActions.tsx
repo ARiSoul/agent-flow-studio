@@ -52,7 +52,7 @@ export function useNodeActions(c: Pick<EditorCtx, "catalog" | "clip" | "dialog" 
   };
   /** The model of an agent in its context menu: the flow's (none set), a short name, or any ID. */
   const modelGrid = (id: string, current?: string | null): MenuItem => {
-    const names = catalog?.models ?? ["inherit", "sonnet", "opus", "haiku"];
+    const names = catalog?.models ?? ["inherit", "fable", "opus", "sonnet", "haiku"];
     const own = current && current !== "inherit" ? current : null;
     const other = own && !names.includes(own) ? own : null;
     const pick = (m: string | null) => update((d) => { d.spec.agents[id].model = m ?? undefined; });
