@@ -5,7 +5,21 @@ update "Current state" and "Next steps", add a line to the "Log" (date, machine/
 terms — no emails —, what was done) and commit + push.
 
 ## Where we stopped (2026-12-05, home machine / account B)
-Branch `inherited-model-skills-questions` (one PR, not committed yet when this was written).
+PR #2 (`inherited-model-skills-questions`) is merged into main. After it, on branch
+`assistants-read-files`:
+- **The assistants read the workspace's files** (flow, workspace and Agent library assistants):
+  `editor/ws_files.py` gives `list_files`, `search_files`, `read_file` over the roots and the
+  workspace's folder (the studio folder in the studio workspace). Decisions taken with the person:
+  roots + workspace folder; listings/searches skip only `.git` and `.claude/worktrees` (8 copies
+  of a roadmap were found in a real workspace; node_modules stays in); secret files
+  refused and secret-like text masked, emails/phones kept; reads in pieces of 40 000 characters,
+  at most 100 search results. Why: the workspace assistant could not read a project's backlog
+  file (it only had the context keeper's summary).
+- The secret filter (`connections.model._SECRET_LIKE`) now also catches `sk-…` / `sk-ant-…` /
+  `sk-proj-…` keys (also for connector texts and the masks that use it).
+- **Not tried with the real model.**
+
+What was in PR #2:
 - **Default model inherited down**: agent → flow → workspace (`model` in its settings) → studio
   (View ▸ Studio settings…, `~/.agent-flow-studio/settings.yaml`) → `AFS_MODEL` → Claude Code's.
   Every level says the model and where it comes from ("opus (from the workspace)"; the canvas
@@ -919,3 +933,4 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-02 · home machine (account B) · PR #1 merged; the E2E `test_the_card_menu_from_the_keyboard_duplicates_a_flow` failed once in CI (the board draws a card again and it loses the focus): it now focuses again until the focus holds (0 failures in 15 runs).
 - 2026-12-04 · work machine (account A) · Markdown viewer: a code fence inside a list item (unindented code) no longer breaks the rest of the output (`markdownParse.ts`, 2 tests).
 - 2026-12-05 · home machine (account B) · Default model inherited (workspace, studio), skills of the machine on every level with on/off inheritance, agents ask the person or record what they decided. Model fields list every model with a value set; `fable` added. Settings panels in collapsible sections with a search.
+- 2026-12-05 · home machine (account B) · PR #2 merged. The three assistants can list, search and read the workspace's files (read-only, secrets refused/masked); `sk-` keys masked.

@@ -165,6 +165,13 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   read-only without secrets; the done event carries `proposals`, the editor's cards apply them;
   chat history key `@workspace`; `propose_flow` fills a short spec with `fill_defaults` and
   returns all problems as JSON with where they are, and refuses a flow with `warnings`).
+  All three assistants also get `ws_files.file_tools()` (`list_files`, `search_files`,
+  `read_file`): read-only over the current workspace's roots + its folder (`workspace`), or the
+  studio folder (`studio`) in the studio workspace; path = `<folder>/<relative path>`, resolved
+  and kept inside (links out refused); listings/searches skip only `.git` and
+  `.claude/worktrees` (`ws_files.skipped`; still readable by path), a file is found once; `secret_file` names (`.env*` except
+  examples, keys, credential files) refused; text masked with `claude_sessions.mask`; pieces of
+  `PIECE`; the audit keeps only the length of a search query.
   `validation.unused_inputs` gives the `warnings` of a validation (a flow input no agent declares
   and the task does not name; editor: ⚠ in the Problems tab, not an error). Both assistants stream through
   `assistant.stream`: `turn` events (n of `MAX_TURNS` = 60) and, at the limit, a `done` with

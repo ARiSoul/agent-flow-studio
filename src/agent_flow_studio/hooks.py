@@ -99,7 +99,7 @@ def _audit_input(name: str, data: Any) -> Any:
     if name in (ASK_TOOL, NOTE_TOOL):  # what the agent asked or decided: sizes only (no PII)
         return {k: (len(str(v)) if k in ("question", "options", "why", "decision", "evidence",
                                           "answer") else v) for k, v in data.items()}
-    if name == "mcp__context__skill_search":
+    if name == "mcp__context__skill_search" or name.endswith("__search_files"):
         return {k: v for k, v in data.items() if k != "query"} | {"query": len(str(data.get("query") or ""))}
     if name == "mcp__connections__http_write" and "body" in data:
         return {**data, "body": str(data["body"])[:500]}

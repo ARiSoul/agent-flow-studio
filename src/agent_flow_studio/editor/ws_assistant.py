@@ -43,6 +43,7 @@ from .assistant import (
     with_command,
 )
 from .validation import _validate
+from .ws_files import file_tools
 from .yaml_io import spec_to_data
 
 SERVER = "workspace_builder"
@@ -362,7 +363,7 @@ class Proposals:
                                               "Connectors window" if needs else "") + ".")
 
         return [view_workspace, view_context, view_flows, view_flow, view_connectors,
-                view_catalog, propose_workspace_change, propose_flow, propose_connector]
+                view_catalog, propose_workspace_change, propose_flow, propose_connector, *file_tools()]
 
 
 READ_ONLY_TOOLS = {"view_workspace", "view_context", "view_flows", "view_flow",

@@ -38,6 +38,7 @@ from ..hooks import DELEGATION_TOOLS, make_guard, make_hooks
 from ..providers import summary as provider_summary
 from ..tools.common import err, ok
 from .validation import _validate
+from .ws_files import file_tools
 
 SERVER = "flow_builder"
 PROMPT = (Path(__file__).parent / "assistant.md").read_text(encoding="utf-8")
@@ -574,7 +575,7 @@ class Draft:
         return [view_flow, view_catalog, view_prompt, update_flow, set_agent, set_gate,
                 add_edge, remove_edge, rename_node, remove_node, set_orchestrator_prompt,
                 set_mcp, view_library, add_library_agent, update_from_library,
-                propose_library_agent, view_workspace, validate]
+                propose_library_agent, view_workspace, validate, *file_tools()]
 
 
 READ_ONLY_TOOLS = {"view_flow", "view_catalog", "view_prompt", "view_library", "view_workspace",
