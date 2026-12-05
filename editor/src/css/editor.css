@@ -79,6 +79,7 @@ button.primary:disabled, button.primary[aria-disabled="true"] { background: var(
 .node-model { margin: 2px 0; line-height: 16px; }
 .node-model-text { font-size: 11px; color: var(--muted); }
 .node-model-text.from-agent, .node-model-text.from-flow { color: var(--text); }
+.node-model-from { color: var(--muted); font-style: italic; }
 .port-tag { font-size: 10px; line-height: 14px; }
 .port-tag.t-text, .port-tag.t-url, .port-tag.t-path { color: var(--accent); background: var(--accent-soft); }
 .port-tag.t-markdown { color: var(--ok); background: var(--ok-soft); }

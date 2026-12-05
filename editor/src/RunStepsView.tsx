@@ -11,7 +11,7 @@ import { Clamp, clock, fullTime, MoreMenu, oneLine, useCopy } from "./RunParts";
 import { count, duration, groups, shortModel, toolOutcome, usd, type Ev, type Step, type StepState, charsToTokens, promptTokens, timeSplit } from "./runSteps";
 import type { FlowRaw } from "./types";
 
-const ICON: Record<StepState, string> = { pending: "○", running: "●", retrying: "⟳", paused: "⏸", done: "✓", failed: "✗", waiting: "⏸", skipped: "–", interrupted: "■" };
+const ICON: Record<StepState, string> = { pending: "○", running: "●", retrying: "⟳", paused: "⏸", done: "✓", failed: "✗", waiting: "?", skipped: "–", interrupted: "■" };
 
 /** What a step received: each input with where it comes from and its value (undefined: none saved). */
 export type StepInput = { name: string; from?: string; value: unknown };
@@ -20,9 +20,10 @@ export type ToolCall = { tool: string; input: string; result: string; result_siz
 
 /** How many of a step's last lines show before "Show all". */
 const STEP_LINES = 8;
-/** A line that always shows in a step, even outside its last lines: an approval, a failure, a gate. */
+/** A line that always shows in a step, even outside its last lines: an approval, a question and its
+ * answer, an assumption, a failure, a gate. */
 const keyLine = (e: Ev, cls: string, bad: boolean) => bad || /(err|gate)/.test(cls)
-  || ["approval", "approval_result", "tool_error", "error", "retry", "paused"].includes(e.type);
+  || ["approval", "approval_result", "question", "answer", "assumption", "tool_error", "error", "retry", "paused"].includes(e.type);
 
 export function StepsList({ spec, steps, events, span, now, running, reveal, focus, graph, askable, model, inputsOf, promptOf,
   onToolCall, onCanvas, onRunFrom, onAsk, onOutput, onLink, onClaude, onPause, onLog }: {

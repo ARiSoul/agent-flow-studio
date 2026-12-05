@@ -63,7 +63,8 @@ def test_options():
     assert o.tools == ["Agent"]
     assert "Agent" in o.allowed_tools
     assert set(o.allowed_tools) == {"mcp__artifacts__read_artifact", "mcp__artifacts__save_artifact",
-                              "Agent", "mcp__flow_control__reach_gate"}
+                              "Agent", "mcp__flow_control__reach_gate",
+                              "mcp__io__ask_person", "mcp__io__note_assumption"}
     assert "flow_control" in o.mcp_servers
     assert o.permission_mode == "dontAsk"
     assert o.setting_sources == []

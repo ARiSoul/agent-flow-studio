@@ -156,7 +156,7 @@ class Proposals:
               "chat and saves. The location is the form's. Library inputs have no 'from'.",
               _schema({"id": _STR, "title": _STR, "base": _STR, "description": _STR,
                        "prompt": _STR, "tools": _STRS, "model": _STR,
-                       "max_turns": {"type": "integer"}, "skills": _STRS, "writes": _WRITES,
+                       "max_turns": {"type": "integer"}, "writes": _WRITES,
                        "inputs": _AGENT_INPUTS, "outputs": _IOMAP, "icon": _ICON,
                        "autonomy": {"type": "string", "enum": ["approve", "approve_prod"]}},
                       ["id"]))

@@ -20,6 +20,7 @@ from ..runner import (
 )
 from .common import (
     SLUG_RE,
+    AnswerBody,
     ApprovalBody,
     AskBody,
     ContinueBody,
@@ -240,6 +241,13 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     async def approve_write(run_id: str, approval_id: str, body: ApprovalBody,
                             request: Request) -> dict[str, Any]:
         return _run_call(runner.approve, run_id, approval_id, body.approve, body.comment,
+                         client_of(request))
+
+    @app.post("/api/runs/{run_id}/questions/{question_id}",
+              dependencies=[Depends(csrf), Depends(person_only)])
+    async def answer_question(run_id: str, question_id: str, body: AnswerBody,
+                              request: Request) -> dict[str, Any]:
+        return _run_call(runner.answer_question, run_id, question_id, body.answer, body.decide,
                          client_of(request))
 
     @app.post("/api/runs/{run_id}/decision/hold",

@@ -177,7 +177,7 @@ def flow(accept: list[str]) -> FlowSpec:
 ])
 def test_tools_follow_the_accepted_files(accept, tools, tmp_path):
     spec = flow(accept)
-    got = {t.removeprefix("mcp__io__") for t in io_tools(spec, "eye")} - {"get_inputs"}
+    got = {t.removeprefix("mcp__io__") for t in io_tools(spec, "eye")} - {"get_inputs", "ask_person", "note_assumption"}
     assert got == tools
     o = compile_agent(spec, tmp_path, "eye")
     for t in ("read_file", "view_image", "view_video"):

@@ -6,10 +6,11 @@ import { renameNode, SLUG, nodeNames, uniqueName } from "../model";
 import { useI18n } from "../i18n";
 import { localizeParam, localizeServer } from "../i18n/server";
 import type { Doc, GateRaw, Validation } from "../types";
-import { type Props, type Update } from "./shared";
+import { Sec, type Props, type Update } from "./shared";
+import { SearchScope } from "../Section";
 
 export function GatePanel({ id, doc, update, select, val }: { id: string } & Omit<Props, "sel" | "remove" | "catalog">) {
-  const { t, lang } = useI18n();
+  const { t, tn, lang } = useI18n();
   const g = doc.spec.gates![id];
   const mine = (x: { params?: Record<string, unknown> }) => x.params?.gate === `'${id}'`;
   const errs = val?.errors ?? [];
@@ -18,8 +19,9 @@ export function GatePanel({ id, doc, update, select, val }: { id: string } & Omi
     .map((x) => (x.code === "spec.message_reason" ? localizeParam(x.params?.reason, lang) : null) ?? localizeServer(x, x.msg, lang));
   const decErrors = errs.filter((x) => mine(x) && x.code?.startsWith("spec.decision_")).map((x) => localizeServer(x, x.msg, lang));
   const setMessage = (v: string) => update((d) => { const x = d.spec.gates![id]; if (v) x.message = v; else delete x.message; });
+  const nBranches = (doc.spec.edges ?? []).filter((e) => e.from === id).length;
   return (
-    <>
+    <SearchScope scope="gate" head={
       <Field label={t("insp.name")}>
         <CommitInput value={id} pattern={SLUG} onCommit={(v) => {
           if (nodeNames(doc.spec).includes(v)) return t("insp.nameTaken");
@@ -27,7 +29,8 @@ export function GatePanel({ id, doc, update, select, val }: { id: string } & Omi
           select({ kind: "node", id: v });
           return null;
         }} />
-      </Field>
+      </Field>}>
+      <Sec id="gate.basics" title={t("insp.secGate")} meta={t(`node.${g.kind}`)}>
       <Field label={t("insp.gateKind")} hint={t("insp.gateKindHint")}>
         <select value={g.kind} onChange={(e) => update((d) => { d.spec.gates![id].kind = e.target.value as GateRaw["kind"]; })}>
           <option value="human">{t("node.human")}</option>
@@ -52,10 +55,13 @@ export function GatePanel({ id, doc, update, select, val }: { id: string } & Omi
                 onClick={() => setMessage(`${g.message ?? ""}{${r}}`)}>{r}</button>))}
           </div>
         </div>)}
+      </Sec>
       {g.kind === "decision" && (
-        <BranchesEditor id={id} doc={doc} update={update} select={select} val={val} />)}
+        <Sec id="gate.branches" title={t("insp.secBranches")} meta={tn("insp.nBranches", nBranches)}>
+          <BranchesEditor id={id} doc={doc} update={update} select={select} val={val} />
+        </Sec>)}
       {decErrors.map((m, k) => <span key={k} className="field-err">{m}</span>)}
-    </>
+    </SearchScope>
   );
 }
 

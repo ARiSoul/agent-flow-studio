@@ -4,6 +4,43 @@ Hand-over file between machines/accounts. **When you start:** read this. **When 
 update "Current state" and "Next steps", add a line to the "Log" (date, machine/account in generic
 terms — no emails —, what was done) and commit + push.
 
+## Where we stopped (2026-12-05, home machine / account B)
+Branch `inherited-model-skills-questions` (one PR, not committed yet when this was written).
+- **Default model inherited down**: agent → flow → workspace (`model` in its settings) → studio
+  (View ▸ Studio settings…, `~/.agent-flow-studio/settings.yaml`) → `AFS_MODEL` → Claude Code's.
+  Every level says the model and where it comes from ("opus (from the workspace)"; the canvas
+  adds "· studio"). Subflows use their own workspace's chain; library/assistant models unchanged.
+- **Skills on every level**: the machine's Claude Code skills (personal, enabled CLI plugins,
+  the desktop app's plugins) plus the workspace's and roots'. All on by default; each level keeps
+  what it turns off; off above = off below; turning one on below asks to turn it on above. One
+  list component (`SkillsList.tsx`) in the Studio window, workspace settings, flow and agent panels.
+  Prompt: name + 120 chars, `context.skill_search` to find more. Refresh reports new/removed
+  skills and folders not found. Measured here: 157 skills (each plugin only with the skills its
+  plugin.json / marketplace.json declares — before that fix the studio counted 182, with 19
+  repeated); SKILL.md headers are now read as YAML (57 folded/quoted descriptions were wrong).
+- **Agents ask, or decide and say so**: `io.ask_person` (only what only a person knows; the hook
+  waits like a write approval; a "Question from <agent>" card; the step says "waiting for you")
+  and `io.note_assumption` (decision + evidence; Results "Decided by the agents", first). No one
+  to answer (CLI, headless schedule): the agent is told at once and decides.
+- Reviews (designer, end user): 8–9/10 on the first round; their main points were applied (window
+  padding, one way to save per part, plain confirm copy, placeholders = the model name only,
+  a suggested answer fills the box instead of sending, the decided group first, the step waiting).
+  **Not tried with the real model.**
+- **Settings panels in sections**: flow/agent/gate properties, the Board's workspace settings and
+  the Run tab use `Section.tsx` — cards with a banner header (accent bar, bold title, short state),
+  closed by default and remembered (Run tab open), Open all / Close all, a search on top that
+  shows only matching sections/fields (no case/accents), opens them for the search only and marks
+  the words. Decisions taken with the person (left banner, independent sections, filter-and-open
+  search on every panel, all closed the first time, only the node's name/buttons + search fixed;
+  the library line is in "O que faz", the name hint shows while editing). Every header has a
+  short state; a section with a field error gets a red bar, ⚠ and a screen-reader text. Reviews:
+  designer 9.5→10 (last point applied), end user 10.
+- **Model fields** (agent, flow, workspace, studio) and the flow input's "source flow" use one
+  `ComboInput` (`comboShown.ts`): the native `<datalist>` showed only the options matching the
+  field's text, so another model needed the field cleared. The list now has `fable` (the CLI's
+  alias; `MODELS` lives once in `builder/catalog.py`), and `inherit` on the flow, workspace or
+  studio means "not set" (before, it went to the CLI as a model name).
+
 ## Where we stopped (2026-12-02, work machine / account A)
 After pulling here: `pip install -e ".[dev,web]"`, `npm install`, `npm run build`; all tests pass
 (781 Python with the local extension, 53 editor). Then, from real use of a PBI flow:
@@ -66,7 +103,8 @@ After pulling here: `pip install -e ".[dev,web]"`, `npm install`, `npm run build
     wait in the PreToolUse hook for the approval**: the 5–60 s "slow Bash" are mostly approval
     waits (they match the 4–60 s in decisions.jsonl). Measure again with `auto`.
   - `Read`/`Grep` with a Git Bash path (`/g/repos/...`) are refused as "path outside the
-    workspace" (the policy resolves it as `G:\gepos\...`); after Bash the model sees `/g/...`
+    workspace" (the policy resolves it as `G:\g
+epos\...`); after Bash the model sees `/g/...`
     paths, so it falls back to Bash. Windows paths and relative paths pass.
   - **Done (home machine):** (a) each write approval says `by: person` and `client` (tab id
     from `editor/src/tab.ts` + browser) in decisions.jsonl, gate decisions say `client`;
@@ -880,3 +918,4 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-02 · home machine (account B) · Run panel: Results view, log times that never cover the text, the waiting card whole, long steps folded.
 - 2026-12-02 · home machine (account B) · PR #1 merged; the E2E `test_the_card_menu_from_the_keyboard_duplicates_a_flow` failed once in CI (the board draws a card again and it loses the focus): it now focuses again until the focus holds (0 failures in 15 runs).
 - 2026-12-04 · work machine (account A) · Markdown viewer: a code fence inside a list item (unindented code) no longer breaks the rest of the output (`markdownParse.ts`, 2 tests).
+- 2026-12-05 · home machine (account B) · Default model inherited (workspace, studio), skills of the machine on every level with on/off inheritance, agents ask the person or record what they decided. Model fields list every model with a value set; `fable` added. Settings panels in collapsible sections with a search.

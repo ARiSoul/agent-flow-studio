@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n";
 import { Markdown } from "./Markdown";
 import { Clamp, download, fileUrl, mediaOf, MoreMenu, oneLine, pretty, useCopy, type RunFile } from "./RunParts";
+import { type AgentDecisions } from "./runLines";
 import { kb } from "./runSteps";
 
 export type Shown = { title: string; value: unknown; md: boolean; media?: { kind: "image" | "video" | "text"; url: string };
@@ -24,7 +25,7 @@ export function useRunFiles(input: string | undefined, key: unknown): RunFile[] 
   return files;
 }
 
-export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, arts, runDir, highlight, onShow, onFile, onFolder, onStep }: {
+export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, arts, runDir, highlight, onShow, onFile, onFolder, onStep, decided }: {
   /** The run folder's name (for the URLs of its files) and the files to preview. */
   run: string; files: RunFile[];
   outputs: [string, Record<string, unknown>][]; lastOut?: string; done: boolean;
@@ -35,6 +36,7 @@ export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, ar
   /** An output to bring into view (a link from a step): its nonce changes each time. */
   highlight: { agent: string; name: string; nonce: number } | null;
   onShow: (s: Shown) => void; onFile: (name: string) => void; onFolder: () => void; onStep: (node: string) => void;
+  decided?: AgentDecisions;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -54,13 +56,32 @@ export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, ar
   const total = outputs.reduce((k, [, o]) => k + Object.keys(o).length, 0);
   const save = (key: string, v: unknown, isMd: boolean) =>
     download(`${key}${isMd ? ".md" : typeof v === "string" ? ".txt" : ".json"}`, pretty(v), isMd ? "text/markdown" : "application/json");
-  if (!total && !arts.length && !files.length) return null;
+  const assumptions = decided?.assumptions ?? [], unanswered = decided?.unanswered ?? [];
+  if (!total && !arts.length && !files.length && !assumptions.length && !unanswered.length) return null;
   const show = (f: RunFile) => onShow({ title: f.path.split("/").pop() ?? f.path, value: f.path, md: false,
     media: f.kind === "other" ? undefined : { kind: f.kind, url: fileUrl(run, f.path) } });
   const images = files.filter((f) => f.kind === "image");
   const others = files.filter((f) => f.kind !== "image");
   return (
     <section className="rp-results" aria-label={t("rp.results")}>
+      {assumptions.length + unanswered.length > 0 && (
+        <details open>
+          <summary>{t("rp.assumptions", { n: String(assumptions.length + unanswered.length) })}</summary>
+          <p className="small muted">{t("rp.assumptionsHint")}</p>
+          <ul className="rp-assume">
+            {unanswered.map((q) => (
+              <li key={`q${q.i}`} className="rp-assume-q">
+                <button className="link small mono rp-node" onClick={() => onStep(String(q.agent))}>{String(q.agent)}</button>
+                <span>{t("rp.unanswered", { question: String(q.question ?? "") })}</span>
+              </li>))}
+            {assumptions.map((a) => (
+              <li key={`a${a.i}`}>
+                <button className="link small mono rp-node" onClick={() => onStep(String(a.agent))}>{String(a.agent)}</button>
+                <span>{String(a.decision ?? "")}</span>
+                {a.evidence ? <span className="small muted rp-evidence">{t("run.ev.evidence", { evidence: String(a.evidence) })}</span> : null}
+              </li>))}
+          </ul>
+        </details>)}
       {final && finalPick && (
         <div className="rp-final-box">
           <div className="row small">

@@ -10,7 +10,7 @@ import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import ValidationError
 
-from ... import claude_sessions, context, workspaces
+from ... import claude_sessions, context, providers, workspaces
 from ... import context_sources as ctx_sources
 from ...builder.compile import flow_locations
 from ...builder.library import LibraryError
@@ -386,6 +386,11 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         except (MsgError, ValidationError) as e:
             raise HTTPException(422, _structured(e, data) if isinstance(e, ValidationError)
                                 else {"msg": str(e)}) from e
+        if ws.spec.model:  # an unknown provider prefix is refused here, not at the first run
+            try:
+                providers.split(ws.spec.model, providers.load())
+            except providers.ProviderError as e:
+                raise HTTPException(422, {"msg": str(e)}) from e
         workspaces.save(ws)
         # a root that only changed its name keeps its explored context
         renamed = context.follow_renames(ws, before)

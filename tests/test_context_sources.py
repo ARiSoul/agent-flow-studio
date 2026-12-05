@@ -58,7 +58,7 @@ def test_skills_are_listed_never_their_text(skills):
     spec = FlowSpec.model_validate({**FLOW, "workspace": {"root": "docs"}})
     with workspaces.using(skills):
         prompt = compile_agent(spec, skills.folder, "coder").system_prompt
-        assert "### Skills" in prompt and "`docs/style`" in prompt and "Tag it" not in prompt
+        assert "## Skills" in prompt and "`docs/style`" in prompt and "Tag it" not in prompt
         assert "mcp__context__skill" in compile_agent(spec, skills.folder, "coder").allowed_tools
 
 
@@ -73,8 +73,16 @@ def test_a_skill_is_read_in_pieces_and_stays_in_its_folder(skills):
         context_sources.read_skill(skills, "docs/style", ["app"])
 
 
+def _configure_skills(ws_, root: str, run_id: str | None = None) -> None:
+    """The skills of `coder` in a flow on that root, as a run sets them."""
+    from agent_flow_studio.builder.compile import _skills_allowed
+    spec = FlowSpec.model_validate({**FLOW, "workspace": {"root": root}})
+    with workspaces.using(ws_):
+        ctx_tool.configure_skills(run_id, _skills_allowed(spec))
+
+
 def test_the_skill_tool_follows_the_agent_scope(skills):
-    ctx_tool.configure(skills, {"coder": ["notes", "app", "app.history"]})
+    _configure_skills(skills, "app")
     try:
         bad, part = _call(ctx_tool.skill, run_id="r", agent="coder", name="release")
         assert not bad and "Tag it" in part["text"]
@@ -82,7 +90,7 @@ def test_the_skill_tool_follows_the_agent_scope(skills):
         assert bad and "for you" in msg
         assert ctx_tool.taken("r", "coder")["calls"] == 1
     finally:
-        ctx_tool.configure(None, None)
+        ctx_tool.configure_skills(None, {})
         ctx_tool.release_run("r")
 
 
@@ -319,7 +327,7 @@ TOKEN_LIKE = "token ghp_" + "b" * 36
 
 
 def test_a_step_says_which_skills_it_read(skills):
-    ctx_tool.configure(skills, {"coder": ["notes", "docs", "docs.history"]})
+    _configure_skills(skills, "docs")
     try:
         _call(ctx_tool.skill, run_id="skills-run", agent="coder", name="docs/style")
         _call(ctx_tool.skill, run_id="skills-run", agent="coder", name="docs/style", file="words.txt")
@@ -328,5 +336,5 @@ def test_a_step_says_which_skills_it_read(skills):
         assert took["calls"] == 3 and took["skills"] == ["docs/style", "release"]
         assert "skills" not in ctx_tool.taken("skills-run", "coder")
     finally:
-        ctx_tool.configure(None, None)
+        ctx_tool.configure_skills(None, {})
         ctx_tool.release_run("r")

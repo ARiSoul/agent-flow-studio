@@ -30,6 +30,10 @@ _DETAIL_KEYS: dict[str, tuple[str, ...]] = {
     "Write": ("file_path",),
     "Bash": ("command",),
     "git": ("args",),
+    "skill": ("name",),
+    "ask_person": ("question",),
+    "note_assumption": ("decision",),
+    "skill_search": ("query",),
 }
 
 

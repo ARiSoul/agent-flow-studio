@@ -43,11 +43,12 @@ def test_minimal_flow_compiles(tmp_path: Path):
     spec = FlowSpec.model_validate(MINIMAL)
     cf = compile_flow(spec, tmp_path)
     assert set(cf.options.agents) == {"a", "b"}
-    assert sorted(cf.options.mcp_servers) == ["artifacts", "flow_control"]
+    assert sorted(cf.options.mcp_servers) == ["artifacts", "flow_control", "io"]  # io: questions
     assert "mcp__flow_control__reach_gate" in cf.options.allowed_tools
     assert all("reach_gate" not in t for ts in cf.agent_tools.values() for t in ts)
     assert "(gate `ok`)" in cf.options.system_prompt and "reach_gate" in cf.options.system_prompt
-    assert cf.agent_tools["b"] == ["mcp__artifacts__read_artifact"]
+    assert cf.agent_tools["b"] == ["mcp__artifacts__read_artifact", "mcp__io__ask_person",
+                                   "mcp__io__note_assumption"]
     assert "STOP and ask for human approval: **Approve**" in cf.options.system_prompt
     assert cf.task("INC1") == "Do INC1."
     with pytest.raises(FlowError):

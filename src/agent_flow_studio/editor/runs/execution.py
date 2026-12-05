@@ -76,6 +76,7 @@ class ExecutionMixin:
         policy = compiled.policy
         assert policy is not None
         policy.approver = self._approver(run)
+        policy.asker = self._asker(run)
         run.policy = policy
         run.priced = compiled.priced
         if run.mode == "agent":

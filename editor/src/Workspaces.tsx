@@ -8,6 +8,12 @@ import { useDialog } from "./Dialog";
 import { FolderBrowser } from "./FolderBrowser";
 import { useI18n } from "./i18n";
 import { localizeServer } from "./i18n/server";
+import { aboveWorkspace, modelOptions, modelWords, type ModelOf } from "./modelSource.ts";
+import { ComboInput } from "./ComboInput";
+import { Sec } from "./Section";
+import { SkillsList } from "./SkillsList";
+import { SkillsRefresh } from "./SkillsRefresh";
+import { useSkills } from "./useSkills";
 import type { CopyItem, CopyPlan, WorkspaceItem, WorkspaceNow, WorkspaceSpecRaw } from "./types";
 
 const WS_NAME = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -226,6 +232,22 @@ export function WorkspaceBar({ current, beforeSwitch, onEnv, flash }: {
   );
 }
 
+/** The workspace's skills (the top level of its flows): saved at once, apart from the form. */
+function WsSkills() {
+  const { t } = useI18n();
+  const sk = useSkills();
+  return (
+    <Sec id="ws.skills" title={t("ws.secSkillsOn")}
+      meta={sk.data ? t("skills.countOn", { on: String(sk.data.skills.filter((x) => !sk.data!.top.off.includes(x.name)).length), all: String(sk.data.skills.length) }) : undefined}>
+      <p className="muted small">{t("skills.workspaceHint")}</p>
+      <SkillsRefresh refresh={sk.refresh} data={sk.data} />
+      {sk.data ? <SkillsList skills={sk.data.skills} off={sk.data.top.off} parents={[]}
+        label={t("skills.of", { level: t("skills.levelWorkspace", { name: sk.data.top.name }) })}
+        onChange={(off) => sk.setTopOff(off)} />
+        : <p className="muted small">{sk.error ?? t("app.loading")}</p>}
+    </Sec>);
+}
+
 /** Roots, variables and environments of a workspace (the side panel of the board). */
 export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flash: (text: string, bad?: boolean) => void;
   onSaved: () => void }) {
@@ -247,6 +269,12 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
     setPlace({ where: w.where, folder: w.folder });
   }).catch((e) => setErr(String(e))), [name]);
   useEffect(() => { load(); }, [load]);
+  const [above, setAbove] = useState<ModelOf | null>(null);  // the studio's model, AFS_MODEL or Claude Code's
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => {
+    api.studioSettings().then((s) => { setAbove(aboveWorkspace(s.settings.model, s.env_model)); setModels(s.models); })
+      .catch(() => {});
+  }, []);
   if (!spec) return <p className="muted small">{err ?? t("app.loading")}</p>;
   const dirty = JSON.stringify(spec) !== saved;
   const set = (fn: (s: WorkspaceSpecRaw) => void) => setSpec((s) => { const n = structuredClone(s!); fn(n); return n; });
@@ -269,6 +297,7 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
     try {
       const w = await api.updateWorkspace(name, { title: spec.title, description: spec.description, roots: spec.roots,
         vars: spec.vars, environments: spec.environments, default_environment: spec.default_environment ?? null,
+        model: spec.model?.trim() || null,
         preview: spec.preview?.url ? spec.preview : null });
       if (w.spec) { setSpec(w.spec); setSaved(JSON.stringify(w.spec)); }
       setRoots(w.roots ?? {});
@@ -320,12 +349,27 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
   const pickedEnvs = envs.filter((e) => picked.has(`env:${e}`));
   return (
     <div className="ws-settings">
+      <h3 className="sx-group">{t("sx.groupWorkspace")}</h3>
+      <Sec id="ws.basics" title={t("insp.secBasics")} meta={spec.model || undefined}>
       <label className="field"><span className="field-label">{t("ws.title")}</span>
         <input value={spec.title ?? ""} onChange={(e) => set((s) => { s.title = e.target.value; })} /></label>
       <label className="field"><span className="field-label">{t("insp.description")}</span>
         <textarea rows={2} value={spec.description ?? ""} onChange={(e) => set((s) => { s.description = e.target.value; })} /></label>
+      <label className="field"><span className="field-label">{t("ws.model")}</span>
+        <ComboInput value={spec.model ?? ""} placeholder={above ? modelWords(above, t, "workspace") : ""}
+          options={modelOptions(models)} onChange={(v) => set((s) => { s.model = v || null; })} />
+        <span className="field-hint">{t("ws.modelHint")}</span></label>
+      <details className="ws-place">
+        <summary className="small">{t("ws.keptIn")}</summary>
+        <span className="field-label">{t(place.where === "repo" ? "ws.placeRepo" : "ws.placeLocal")}</span>
+        <code className="path" title={(place.where === "repo" ? home : place.folder) ?? ""}>{shortPath(place.where === "repo" ? home : place.folder)}</code>
+        <span className="muted small" title={place.folder ?? ""}>{t("ws.placeFiles", { folder: shortPath(place.folder) })}</span>
+      </details>
+      </Sec>
 
-      <h3>{t("ws.roots")}</h3>
+      <WsSkills />
+
+      <Sec id="ws.roots" title={t("ws.roots")} meta={String(Object.keys(spec.roots).length)}>
       <p className="muted small">{t("ws.rootsHint")}</p>
       <table className="ws-table ws-roots"><tbody>
         {Object.entries(spec.roots).flatMap(([k, r]) => [
@@ -347,8 +391,9 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
         ])}
       </tbody></table>
       <button className="small" onClick={() => set((s) => { s.roots[uniq(Object.keys(s.roots), "root")] = { path: "." }; })}>{t("ws.addRoot")}</button>
+      </Sec>
 
-      <h3>{t("ws.environments")}</h3>
+      <Sec id="ws.envs" title={t("ws.environments")} meta={envs.join(", ")}>
       <p className="muted small">{t("ws.environmentsHint")}</p>
       <table className="ws-table"><tbody>
         {envs.map((e) => (
@@ -366,8 +411,9 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
           </tr>))}
       </tbody></table>
       <button className="small" onClick={() => set((s) => { s.environments[uniq(Object.keys(s.environments), "env")] = { kind: "dev", vars: {} }; })}>{t("ws.addEnv")}</button>
+      </Sec>
 
-      <h3>{t("ws.preview")}</h3>
+      <Sec id="ws.preview" title={t("ws.preview")} meta={spec.preview?.url || t("insp.none")}>
       <p className="muted small">{t("ws.previewHint")}</p>
       <div className="row ws-preview">
         <input className="mono grow" value={spec.preview?.url ?? ""} placeholder="http://localhost:5173/" aria-label={t("ws.previewUrl")}
@@ -376,8 +422,9 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
           title={t("ws.previewStartTitle")}
           onChange={(e) => set((s) => { s.preview = { ...(s.preview ?? { url: "" }), start: e.target.value }; })} />
       </div>
+      </Sec>
 
-      <h3>{t("ws.vars")}</h3>
+      <Sec id="ws.vars" title={t("ws.vars")} meta={String(allVars.length)}>
       <p className="muted small">{t("ws.varsHint")}</p>
       <div className="ws-table-wrap"><table className="ws-table vars">
         <thead><tr><th /><th>{t("ws.name")}</th><th>{t("ws.base")}</th>{envs.map((e) => <th key={e}>{e}</th>)}<th /></tr></thead>
@@ -398,14 +445,9 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
       </table></div>
       <button className="small" onClick={() => set((s) => { s.vars[uniq(allVars, "var")] = "value"; })}>{t("ws.addVar")}</button>
       <p className="muted small">{t("ws.noSecrets")}</p>
-      <details className="ws-place">
-        <summary className="small">{t("ws.keptIn")}</summary>
-        <span className="field-label">{t(place.where === "repo" ? "ws.placeRepo" : "ws.placeLocal")}</span>
-        <code className="path" title={(place.where === "repo" ? home : place.folder) ?? ""}>{shortPath(place.where === "repo" ? home : place.folder)}</code>
-        <span className="muted small" title={place.folder ?? ""}>{t("ws.placeFiles", { folder: shortPath(place.folder) })}</span>
-      </details>
-      {err && <p className="field-err">{err}</p>}
-      <div className="row">
+      </Sec>
+      <div className="row ws-save-bar">
+        {err && <p className="field-err grow">{err}</p>}
         <button className="primary" disabled={!dirty} onClick={save}>{dirty ? t("app.save") : t("app.saved")}</button>
         <button disabled={dirty || (!pickedVars.length && !pickedEnvs.length)} title={dirty ? t("ws.saveFirst") : undefined}
           onClick={() => acts.copyTo({ kind: "vars", vars: pickedVars, environments: pickedEnvs },

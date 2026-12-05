@@ -103,12 +103,12 @@ textarea.grow { resize: vertical; min-height: 3em; max-height: 70vh; overflow-y:
   cursor: pointer; font-size: 12px; }
 .fb-item:hover, .fb-item:focus-visible { background: var(--accent-soft); }
 /* workspace context: the board block, the system node, the Run panel card */
-.ctx-panel { border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 6px; }
+.ctx-panel { margin-bottom: 6px; }
 .ctx-panel h3 { margin: 4px 0; }
 .ctx-roots td.ok { color: var(--ok); }
 .ctx-section { margin: 4px 0; }
-.ctx-panel { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
-.ctx-skills-block { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+
+.ctx-skills-block { margin: 0; }
 .ctx-skills-title { margin: 0 0 2px; font-size: 13px; }
 .ctx-skills { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ctx-skills summary { cursor: pointer; }

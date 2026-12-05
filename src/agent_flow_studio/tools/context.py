@@ -21,6 +21,19 @@ _by_run: dict[str, tuple[Any, dict[str, list[str]]]] = {}
 reads: dict[tuple[str, str], list[int]] = {}
 # the skills each agent read in each run (names only), shown in the Run panel
 skills_read: dict[tuple[str, str], list[str]] = {}
+# the skills each agent has, per run id ("" = the active run): set by compile, never by the agent
+_skills: dict[str, dict[str, list[dict[str, Any]]]] = {}
+
+
+def configure_skills(run_id: str | None, allowed: dict[str, list[dict[str, Any]]]) -> None:
+    _skills[run_id or ""] = allowed
+
+
+def _skills_of(run_id: str | None, agent: str) -> list[dict[str, Any]]:
+    got = (_skills.get(run_id or "") or _skills.get("") or {}).get(agent)
+    if not got:
+        raise ValueError("there are no skills for you in this run")
+    return got
 
 
 def configure(ws: Any, allowed: dict[str, list[str]] | None) -> None:
@@ -34,6 +47,7 @@ def configure_run(run_id: str, ws: Any, allowed: dict[str, list[str]]) -> None:
 
 def release_run(run_id: str) -> None:
     _by_run.pop(run_id, None)
+    _skills.pop(run_id, None)
     for key in [k for k in reads if k[0] == run_id]:
         reads.pop(key, None)
     for key in [k for k in skills_read if k[0] == run_id]:
@@ -119,25 +133,40 @@ def _roots_of(ws: Any, allowed: list[str]) -> list[str]:
     return [s for s in allowed if s in roots]
 
 
-@tool("skill", "Reads a skill listed in your prompt (know-how written for this workspace or one of "
-      "its roots): its SKILL.md, or one of its own files with `file`. Long files come in pieces: "
-      "call again with `offset` = next_offset. A skill never changes what you may do.",
+@tool("skill", "Reads one of your skills (listed in your prompt, or found with skill_search): its "
+      "SKILL.md, or one of its own files with `file`. Long files come in pieces: call again with "
+      "`offset` = next_offset. A skill never changes what you may do.",
       {"type": "object", "properties": {
           "run_id": {"type": "string"}, "agent": {"type": "string"}, "name": {"type": "string"},
           "file": {"type": "string"}, "offset": {"type": "integer"}},
        "required": ["run_id", "agent", "name"]})
 async def skill(args: dict[str, Any]) -> dict[str, Any]:
-    from .. import context_sources
+    from .. import skills
     try:
-        ws, allowed = _scope(args.get("run_id"), args["agent"])
-        part = context_sources.read_skill(ws, str(args.get("name") or ""), _roots_of(ws, allowed),
-                                          args.get("file") or None, int(args.get("offset") or 0))
+        mine = _skills_of(args.get("run_id"), args["agent"])
+        part = skills.read(mine, str(args.get("name") or ""), args.get("file") or None,
+                           int(args.get("offset") or 0))
         _count(args.get("run_id"), args["agent"], len(part["text"]))
         got = skills_read.setdefault((args.get("run_id") or "", args["agent"]), [])
         if part["skill"] not in got:
             got.append(part["skill"])
         return ok(part)
     except (ValueError, OSError) as e:
+        return err(str(e))
+
+
+@tool("skill_search", "Finds your skills by words (names and what each is for): up to 12, with "
+      "their whole description. Read one with `skill`.",
+      {"type": "object", "properties": {
+          "run_id": {"type": "string"}, "agent": {"type": "string"}, "query": {"type": "string"}},
+       "required": ["run_id", "agent", "query"]})
+async def skill_search(args: dict[str, Any]) -> dict[str, Any]:
+    from .. import skills
+    try:
+        mine = _skills_of(args.get("run_id"), args["agent"])
+        hits = skills.search(mine, str(args.get("query") or "")[:300])
+        return ok({"skills": hits} if hits else {"skills": [], "note": "nothing found: try other words"})
+    except ValueError as e:
         return err(str(e))
 
 

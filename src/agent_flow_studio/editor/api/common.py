@@ -35,7 +35,6 @@ STATIC = Path(__file__).parent.parent / "static"  # editor/static (this file is 
 FLOW_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 PROMPT_PATH = re.compile(r"^prompts/[A-Za-z0-9_-]{1,60}\.md$")
 MAX_PROMPT = 100_000
-MODELS = ["inherit", "sonnet", "opus", "haiku"]
 CSRF_HEADER = "x-flow-editor"
 TAB_HEADER = "x-flow-tab"  # a random id per editor tab: who approved a write or decided a gate
 TAB_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
@@ -163,6 +162,11 @@ class DecisionBody(BaseModel):
 class ApprovalBody(BaseModel):
     approve: bool
     comment: str = Field(default="", max_length=5_000)
+
+
+class AnswerBody(BaseModel):
+    answer: str = Field(default="", max_length=5_000)
+    decide: bool = False  # the person lets the agent decide
 
 
 OAUTH_CALLBACK = "/api/oauth/callback"

@@ -153,8 +153,9 @@ class AgentSpec(_Strict):
     prompt: str | None = None
     prompt_file: str | None = None  # relative to the flow folder
     tools: list[str] = Field(default_factory=list)  # "server.tool"
-    model: str | None = None  # "inherit", "sonnet", "opus", "haiku" or full ID
-    skills: list[str] = Field(default_factory=list)
+    model: str | None = None  # a catalog.MODELS alias, a full ID or provider/model
+    skills: list[str] = Field(default_factory=list)  # old: replaced by skills_off (warning)
+    skills_off: list[str] = Field(default_factory=list)  # skills turned off for this agent
     max_turns: int | None = Field(default=None, ge=1, le=200)
     reads: list[str] = Field(default_factory=list)
     writes: list[ArtifactSpec] = Field(default_factory=list)
@@ -321,6 +322,7 @@ class FlowSpec(_Strict):
     title: str
     description: str = ""
     model: str | None = None
+    skills_off: list[str] = Field(default_factory=list)  # skills turned off for all its agents
     max_turns: int = Field(default=60, ge=1, le=500)
     execution: Literal["orchestrator", "graph"] = "orchestrator"
     max_parallel: int = Field(default=4, ge=1, le=16)  # graph: agents running at the same time

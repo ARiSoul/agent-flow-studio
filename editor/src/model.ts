@@ -237,7 +237,7 @@ function tidyIO(t: IOTypeRaw): void {
 export function tidy(doc: Doc): Doc {
   const d = clone(doc);
   for (const a of Object.values(d.spec.agents)) {
-    for (const k of ["tools", "skills", "reads", "writes", "connections", "write_connections"] as const)
+    for (const k of ["tools", "skills", "skills_off", "reads", "writes", "connections", "write_connections"] as const)
       if (Array.isArray(a[k]) && a[k]!.length === 0) delete a[k];
     if (a.model === "" || a.model === null) delete a.model;
     if (!a.autonomy) delete a.autonomy;
@@ -261,6 +261,7 @@ export function tidy(doc: Doc): Doc {
   if (!d.spec.execution || d.spec.execution === "orchestrator") delete d.spec.execution;
   if (d.spec.max_parallel === 4 || d.spec.max_parallel === null || Number.isNaN(d.spec.max_parallel)) delete d.spec.max_parallel;
   if (d.spec.model === "" || d.spec.model === null) delete d.spec.model;
+  if (Array.isArray(d.spec.skills_off) && d.spec.skills_off.length === 0) delete d.spec.skills_off;
   return d;
 }
 

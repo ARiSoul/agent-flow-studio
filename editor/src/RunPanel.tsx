@@ -22,6 +22,7 @@ import { Compare, HistoryView, type PastRun } from "./RunHistory";
 import { LogView } from "./RunLog";
 import { download, fullTime, MoreMenu, OutputViewer, pretty, StatusChip, useCopy, when } from "./RunParts";
 import { Results, useRunFiles, type Shown } from "./RunResults";
+import { agentDecisions } from "./runLines";
 import { attention as countNeeds, type Waiting } from "./attention";
 import { changedCount, ChangesView, useChanges } from "./RunChanges";
 import { PreviewView, usePreview } from "./RunPreview";
@@ -230,6 +231,23 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     }
   };
 
+  // an agent's questions (io.ask_person): the agent waits for the answer; a card hides while its
+  // answer is on the way. The answer text shares `notes` (question ids never equal approval ids).
+  const answeredQ = new Set(events.filter((e) => e.type === "answer").map((e) => e.id as string));
+  const questions = run?.status === "running" || run?.status === "gate"
+    ? events.filter((e) => e.type === "question" && !answeredQ.has(e.id as string) && !sent.has(e.id as string)) : [];
+  const answerQuestion = async (id: string, text: string | null) => {
+    if (!run || sent.has(id)) return;
+    setSent((s) => new Set(s).add(id));
+    try {
+      await ra.answerQuestion(run.id, id, text ?? "", text === null);
+      setNotes(({ [id]: _, ...rest }) => rest);
+    } catch (e) {
+      setSent((s) => { const n = new Set(s); n.delete(id); return n; });  // the card comes back
+      setRunErr(String((e as Error).message));
+    }
+  };
+
   // resume a run that ended with an error (or was stopped): keep the finished work, repeat the rest
   const [plan, setPlan] = useState<ResumePlan | null>(null);
   const [keepEdited, setKeepEdited] = useState(false);
@@ -334,7 +352,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const ctxSuggest = !running && !!run && lastEnd?.context === "suggest";
   const retrying = running ? steps.filter((s) => s.state === "retrying" && s.retry) : [];
   // changing a recorded decision is the person's own act: it does not count as waiting for them
-  const need = countNeeds(viewIn || undefined, { pending: pending.length, gate: !!gate && run?.status === "gate", paused }, waiting);
+  const need = countNeeds(viewIn || undefined, { pending: pending.length + questions.length, gate: !!gate && run?.status === "gate", paused }, waiting);
   const { counted, later } = need;
   const needHere = need.mine;
   const [schedAtt, schedReload] = useScheduleAttention();
@@ -403,10 +421,10 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   // a card that needs you: announced, and focused unless you are typing somewhere
   const attention = useRef<HTMLElement>(null);
   const [announce, setAnnounce] = useState("");
-  // the cards that need you (approvals, a gate, a pause) appear where you are reading: at the top,
+  // the cards that need you (approvals, questions, a gate, a pause) appear where you are reading: at the top,
   // or after the steps / log when you were following the run further down
   const [attEnd, setAttEnd] = useState(false);
-  const needKey = `${gate?.gate ?? ""}|${pending.map((p) => p.id).join(",")}|${paused}`;
+  const needKey = `${gate?.gate ?? ""}|${pending.map((p) => p.id).join(",")}|${questions.map((q) => q.id).join(",")}|${paused}`;
   useEffect(() => {
     if (!needHere) { followHold.current = false; return; }
     setAnnounce(gate ? t("rp.waitsFor", { label: gate.label }) : t("rp.waitingN", { n: String(needHere) }));
@@ -434,7 +452,14 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const changes = useChanges(viewIn || undefined, `${run?.status}|${stepsEnded}|${chKey}`);
   const nChanged = changedCount(changes);
   const runFiles = useRunFiles(viewIn || undefined, `${run?.status}|${stepsEnded}`);
-  const nResults = outputs.reduce((k, [, o]) => k + Object.keys(o).length, 0) + runFiles.length + arts.length;
+  // what the agents decided by themselves, and the questions nobody answered (first in the results)
+  const assumed = agentDecisions(events);
+  const nResults = outputs.reduce((k, [, o]) => k + Object.keys(o).length, 0) + runFiles.length + arts.length
+    + assumed.assumptions.length + assumed.unanswered.length;
+  // what the Results count is made of, in words ("8 outputs · 7 files · 1 decided by the agents")
+  const resultsParts = ([["rp.nOutputs", nResults - runFiles.length - arts.length - assumed.assumptions.length - assumed.unanswered.length],
+    ["rp.nFiles", runFiles.length + arts.length], ["rp.nDecided", assumed.assumptions.length + assumed.unanswered.length]] as const)
+    .filter(([, n]) => n > 0).map(([k, n]) => i18n.tn(k, n)).join(" · ");
   const showChanges = () => { setView("run"); setRunView("changes"); requestAnimationFrame(() => body.current?.querySelector(".rp-switch")?.scrollIntoView({ block: "start", behavior: "smooth" })); };
   const [reveal, setReveal] = useState<{ node: string; nonce: number } | null>(null);
   const [logOnly, setLogOnly] = useState<{ node: string; nonce: number } | null>(null);  // "Open in Log" on a step
@@ -562,8 +587,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
       { label: t("run.openFolder"), onSelect: openFolder },
       { label: t(notify ? "rp.notifyOff" : "rp.notifyOn"), onSelect: toggleNotify },
     ]} />);
-  const waitItem = (w: Waiting) => (
-    <li key={`${w.input}-${w.kind}`} className={w.stale || w.dismissed ? "muted" : undefined}>
+  const waitItem = (w: Waiting, n: number) => (
+    <li key={`${w.input}-${w.kind}-${n}`} className={w.stale || w.dismissed ? "muted" : undefined}>
       <button className="link rp-wait-open" onClick={() => openWaiting(w)} title={w.flow !== flow ? t("rp.otherFlow", { flow: w.flow }) : t("rp.review")}>
         <b>{w.title || w.input}</b>{w.label ? ` — ${w.label}` : ""}{w.flow !== flow ? ` (${w.flow})` : ""}</button>
       <span className="small muted">{w.since ? when(w.since, lang) : ""}{w.stale ? ` · ${t("rp.staleTag")}` : ""}</span>
@@ -591,7 +616,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
                 {q.held_by.length > 0 && <span className="small muted rp-held">{t("rp.heldBy")} {q.held_by.map((h, n) => (
                   <span key={`${h.input}-${h.kind}`}>{n > 0 && ", "}
                     <button className="link small" onClick={() => openWaiting({ ...h, id: null, title: h.title ?? "", label: h.label ?? "" } as Waiting)}>{h.title || h.input}</button>
-                    {" "}({t(h.kind === "running" ? "rp.holdRunning" : h.kind === "gate" ? "rp.holdGate" : h.kind === "paused" ? "rp.holdPaused" : "rp.holdWrite")}{h.since ? `, ${when(h.since, lang)}` : ""})</span>))}</span>}
+                    {" "}({t(h.kind === "running" ? "rp.holdRunning" : h.kind === "gate" ? "rp.holdGate" : h.kind === "paused" ? "rp.holdPaused" : h.kind === "question" ? "rp.holdQuestion" : "rp.holdWrite")}{h.since ? `, ${when(h.since, lang)}` : ""})</span>))}</span>}
                 <span className="row">
                   {q.held_by.length > 0 && q.held_by[0].kind !== "running" && <button className="small warn" onClick={() => startQueued(q)}>{t("rp.startAnyway")}</button>}
                   <button className="small" onClick={() => ra.unqueue(q.id).then(loadWaiting).catch((e) => setRunErr(String((e as Error).message)))}>
@@ -648,7 +673,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     </div>);
 
   const attentionCards = run && (
-    <Attention refEl={attention} authErr={authErr} pending={pending} notes={notes} setNotes={setNotes} onAnswer={answer}
+    <Attention refEl={attention} authErr={authErr} pending={pending} questions={questions} onQuestion={answerQuestion} notes={notes} setNotes={setNotes} onAnswer={answer}
         retrying={retrying} onRetry={retry} onRetrySetting={onRetrySetting} turn={changing ? null : turn} onChange={startChange}
         changingFrom={changing && turn ? { ...turn, until: run.held_until } : null} onKeep={keepDecision} retryPolicy={{ transient: spec.retry?.transient ?? 2, wait: spec.retry?.wait ?? 15 }}
         gate={gate} waitedSince={gateStep?.start} now={now} gateOutputs={gateOutputs} typeOf={typeOf}
@@ -679,7 +704,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           {t("rp.steps")} <span className="muted">{doneCount}/{steps.length}</span></button>
         <button role="radio" aria-checked={runView === "log"} className={runView === "log" ? "on" : ""} onClick={() => setRunView("log")}>
           {t("rp.log")}</button>
-        <button role="radio" aria-checked={runView === "results"} className={runView === "results" ? "on" : ""} onClick={() => setRunView("results")}>
+        <button role="radio" aria-checked={runView === "results"} className={runView === "results" ? "on" : ""} onClick={() => setRunView("results")}
+          title={resultsParts || undefined} aria-label={resultsParts ? `${t("rp.results")}: ${resultsParts}` : undefined}>
           {t("rp.results")} <span className="muted">{nResults}</span></button>
         {changes?.available && <button role="radio" aria-checked={runView === "changes"} className={runView === "changes" ? "on" : ""} onClick={() => setRunView("changes")}
           title={t("rp.chTitle")}>{t("rp.changes")} <span className="muted">{nChanged}</span></button>}
@@ -690,7 +716,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
         : runView === "changes" && changes?.available ? <ChangesView data={changes} onRefresh={() => setChKey((k) => k + 1)} />
         : runView === "results" ? (nResults > 0
         ? <Results run={viewIn} files={runFiles} outputs={outputs} lastOut={lastOut} done={run.status === "done"} typeOf={typeOf} usedBy={usedBy} arts={arts} runDir={runDir}
-            highlight={highlight} onShow={setShown} onFile={openFile} onFolder={openFolder} onStep={showStep} />
+            highlight={highlight} onShow={setShown} onFile={openFile} onFolder={openFolder} onStep={showStep} decided={assumed} />
         : <p className="muted small rp-no-results">{t(running ? "rp.noResultsYet" : "rp.noResults")}</p>)
         : runView !== "log" ? (
         <StepsList spec={spec} steps={steps} events={events} span={t0 && t1 ? [t0, t1] : null} now={now} running={running}

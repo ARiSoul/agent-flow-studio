@@ -5,6 +5,8 @@ import { AgentIcon, Icon } from "./icons";
 import { agentMinHeight, type NodeStyle } from "./model";
 import type { NodeRun } from "./RunPanel";
 import type { AgentRaw, FlowError, GateRaw, IOKind, OriginState } from "./types";
+import type { ModelOf } from "./modelSource.ts";
+import type { MessageKey } from "./i18n/en.ts";
 
 /** One typed port: an input (left, handle `in:<name>`) or an output (right, handle `out:<name>`). */
 export type Port = { name: string; type: IOKind; multiple: boolean; from?: string | null; linked?: boolean };
@@ -13,8 +15,8 @@ export type AgentNodeData = {
   ins: Port[]; outs: Port[]; style?: NodeStyle; lib?: OriginState;
   model?: AgentModel | null;  // null: the node runs no model (action, subflow)
 };
-/** The model an agent runs with, and where it comes from (its own, the flow's, the studio's). */
-export type AgentModel = { name: string | null; from: "agent" | "flow" | "studio" };
+/** The model an agent runs with, and where it comes from (its own, the flow's, above). */
+export type AgentModel = ModelOf;
 
 function ModelBadge({ model }: { model?: AgentModel | null }) {
   const { t } = useI18n();
@@ -24,6 +26,7 @@ function ModelBadge({ model }: { model?: AgentModel | null }) {
   return (
     <span className={`node-model-text from-${model.from}`} title={t(`node.modelFrom.${model.from}`, { model: name })}>
       {t("node.modelLabel", { name: short })}
+      {model.from !== "agent" && model.from !== "cli" && <span className="node-model-from"> · {t(`node.modelFromShort.${model.from}` as MessageKey)}</span>}
     </span>);
 }
 

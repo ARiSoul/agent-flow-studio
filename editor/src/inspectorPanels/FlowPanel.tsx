@@ -6,7 +6,12 @@ import { Field, NumberInput } from "../fields";
 import { IOListEditor } from "../IOEditors";
 import { isTyped, SLUG, tidy } from "../model";
 import { useI18n } from "../i18n";
-import { ScheduleLine } from "../Schedules";
+import { aboveFlow, flowModel, modelOptions, modelWords } from "../modelSource.ts";
+import { ComboInput } from "../ComboInput";
+import { FlowSkills } from "./SkillsSec";
+import { SearchScope } from "../Section";
+import { ScheduleLine, useSchedules } from "../Schedules";
+import { shortModel } from "../runSteps.ts";
 import type { Catalog, Doc, FlowRaw, McpRaw } from "../types";
 import { AUTONOMY, ModelNote, PromptEditor, Sec, type Update, VarChips, WRITE_TOOL_NAMES, csv, insertAt, kv, lines, unkv } from "./shared";
 
@@ -93,18 +98,20 @@ function McpEditor({ name, m, update }: { name: string; m: McpRaw; update: Updat
   );
 }
 
-export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; catalog: Catalog; update: Update; openProviders?: (focus?: string) => void }) {
-  const { t } = useI18n();
+export function FlowPanel({ doc, catalog, update, openProviders, flows }: { doc: Doc; catalog: Catalog; update: Update; openProviders?: (focus?: string) => void; flows?: string[] }) {
+  const { t, tn } = useI18n();
   const s = doc.spec;
   const [newMcp, setNewMcp] = useState("");
   const taskRef = useRef<HTMLTextAreaElement>(null);
   const roots = catalog.workspace?.roots ?? [];
   const set = (fn: (s: FlowRaw) => void) => update((d) => fn(d.spec));
   const reserved = new Set(catalog.servers);
+  const nInputs = Object.keys(s.inputs ?? {}).length;
+  const nMcps = Object.keys(s.mcp_servers ?? {}).length;
+  const schedules = useSchedules(s.name);
   return (
-    <>
-      <h3 className="insp-section">{t("insp.secBasics")}</h3>
-      {s.execution !== "graph" && <ConvertToGraph doc={doc} update={update} />}
+    <SearchScope scope="flow" head={s.execution !== "graph" && <ConvertToGraph doc={doc} update={update} />}>
+      <Sec id="flow.basics" title={t("insp.secBasics")} meta={t("insp.startAt", { name: s.start })}>
       <Field label={t("insp.title")}><input value={s.title} onChange={(e) => set((x) => { x.title = e.target.value; })} /></Field>
       <Field label={t("insp.description")}>
         <textarea rows={3} value={s.description ?? ""} onChange={(e) => set((x) => { x.description = e.target.value; })} />
@@ -114,7 +121,8 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
           {Object.keys(s.agents).map((a) => <option key={a}>{a}</option>)}
         </select>
       </Field>
-      <h3 className="insp-section">{t("io.flowInputs")}</h3>
+      </Sec>
+      <Sec id="flow.inputs" title={t("io.flowInputs")} meta={tn("insp.nInputs", nInputs)}>
       {isTyped(s)
         ? <p className="muted small">{t("io.flowInputsHint")}</p>
         // no inputs and no legacy input of its own: each run only gets an id (no input to fill in)
@@ -129,19 +137,26 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
                 onChange={(e) => set((x) => { x.input = { ...x.input, pattern: e.target.value }; })} /></Field>
           </div>
         </>}
-      <IOListEditor root="input" doc={doc} catalog={catalog} update={update} />
-      <Field label={t("sched.title")}><ScheduleLine flow={s.name} /></Field>
+      <IOListEditor root="input" doc={doc} catalog={catalog} update={update} flows={flows} />
+      </Sec>
+      <Sec id="flow.schedules" title={t("insp.secSchedules")} meta={schedules.length ? tn("insp.nSchedules", schedules.length) : t("insp.none")}>
+      <ScheduleLine flow={s.name} />
         <details className="field schedule">
           <summary className="field-label">{t("insp.schedule")}</summary>
           <span className="field-hint">{t("insp.scheduleHint")}</span>
           <code className="schedule-cmd">agent-flow-studio &lt;run-id&gt; --flow {s.name}</code>
         </details>
-      <Sec id="flow.run" title={t("insp.secRun")} meta={s.model || t("insp.modelDefault")}>
+      </Sec>
+      <Sec id="flow.run" title={t("insp.secRun")} meta={(() => {  // the model when a level sets one; else the field says the default
+          const m = flowModel(s.model, catalog).name;
+          return m ? shortModel(m) : s.execution === "graph" ? t("insp.nParallel", { n: s.max_parallel ?? 4 }) : undefined;
+        })()}>
       <div className="grid2">
         <Field label={t("insp.model")}>
-          <input list="models" value={s.model ?? ""} placeholder={t("insp.modelDefault")}
-          onChange={(e) => set((x) => { x.model = e.target.value || undefined; })} />
-          <ModelNote model={s.model} catalog={catalog} open={openProviders} /></Field>
+          <ComboInput value={s.model ?? ""} placeholder={aboveFlow(catalog).name ?? modelWords(aboveFlow(catalog), t, "flow")}
+            options={modelOptions(catalog.models, catalog.providers)}
+            onChange={(v) => set((x) => { x.model = v || undefined; })} />
+          <ModelNote model={flowModel(s.model, catalog).name} catalog={catalog} open={openProviders} /></Field>
         <Field label={t("insp.maxTurns")}><input type="number" min={1} max={500} value={s.max_turns ?? 60}
           onChange={(e) => set((x) => { x.max_turns = Number(e.target.value) || undefined; })} /></Field>
       </div>
@@ -192,8 +207,8 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
           pick={(d) => (d.spec.orchestrator = d.spec.orchestrator ?? {})} catalog={catalog} />
       </Field>
       </Sec>
-      <Sec id="flow.advanced" anchor="advanced" title={t("insp.secAdvanced")}>
-      {catalog.workspace && catalog.workspace.name !== "studio" && <>
+      {catalog.workspace && catalog.workspace.name !== "studio" && <Sec id="flow.context" title={t("ctx.mode")}
+        meta={t(`ctx.modeShort.${s.context ?? "index"}`)}>
         <Field label={t("ctx.mode")} hint={`${t(`ctx.modeHint.${s.context ?? "index"}`)}${(s.context ?? "index") === "index" ? ` ${t("ctx.modeIndexTool")}` : ""}`}>
           <select value={s.context ?? "index"} onChange={(e) => set((x) => {
             const v = e.target.value as "none" | "index" | "full";
@@ -211,8 +226,8 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
             {(["suggest", "always", "never"] as const).map((k) => <option key={k} value={k}>{t(`ctx.after.${k}`)}</option>)}
           </select>
         </Field>
-      </>}
-      <h3>{t("insp.writing")}</h3>
+      </Sec>}
+      <Sec id="flow.writing" anchor="advanced" title={t("insp.writing")} meta={t(`autonomy.${s.autonomy ?? "approve"}`)}>
       <Field label={t("insp.autonomy")} hint={t("insp.autonomyHint")}>
         <select id="flow-autonomy" value={s.autonomy ?? "approve"} onChange={(e) => set((x) => { x.autonomy = e.target.value as FlowRaw["autonomy"]; })}>
           {AUTONOMY.map((k) => <option key={k} value={k}>{t(`autonomy.${k}`)}</option>)}
@@ -261,7 +276,8 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
           </Field>
         </div>
       </>}
-      <h3>{t("insp.externalMcps")}</h3>
+      </Sec>
+      <Sec id="flow.mcps" title={t("insp.secMcps")} meta={nMcps ? tn("insp.nMcps", nMcps) : t("insp.none")}>
       <p className="muted small">{t("insp.externalMcpsHint")}</p>
       {Object.entries(s.mcp_servers ?? {}).map(([n, m]) => <McpEditor key={n} name={n} m={m} update={update} />)}
       <div className="row">
@@ -271,7 +287,8 @@ export function FlowPanel({ doc, catalog, update, openProviders }: { doc: Doc; c
           + MCP</button>
       </div>
       </Sec>
-    </>
+      <FlowSkills doc={doc} update={update} />
+    </SearchScope>
   );
 }
 

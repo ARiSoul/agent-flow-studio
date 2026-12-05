@@ -61,6 +61,7 @@ from .runs.model import (
     new_run_id,
     prepare_inputs,
 )
+from .runs.questions import QuestionsMixin
 from .runs.queue import QueueMixin
 from .runs.scheduling import ScheduleMixin
 from .runs.workspace_context import ContextMixin
@@ -70,7 +71,8 @@ __all__ = ["HOLD_FOR", "RUN_ID", "STALE_GATE", "Mode", "Run", "RunError", "Runne
            "_waited", "check_given", "error_hint", "input_visible", "list_artifacts",
            "list_run_files", "new_run_id", "prepare_inputs", "read_artifact_text", "run_file"]
 
-class Runner(QueueMixin, ScheduleMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixin):
+class Runner(QueueMixin, ScheduleMixin, HistoryMixin, ControlMixin, ExecutionMixin, ContextMixin,
+             QuestionsMixin):
     def __init__(self, base: Path | None = None, query_fn: QueryFn = query,
                  route_fn: RouteFn | None = None):
         """query_fn: SDK sessions (the orchestrator, or each agent in graph mode); route_fn: the
@@ -184,6 +186,7 @@ class Runner(QueueMixin, ScheduleMixin, HistoryMixin, ControlMixin, ExecutionMix
         if spec.execution == "graph":
             graph = load_graph(flow, base=base)
             graph.policy.approver = self._approver(run)
+            graph.policy.asker = self._asker(run)
             run.engine = GraphEngine(graph, rid, host=run, emit=lambda ev: self._emit(run, ev),
                                      query_fn=self._query, route_fn=self._route, mode=mode,
                                      target=run.target, instruction=instruction)

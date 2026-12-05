@@ -22,8 +22,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import workspaces
-from ..builder.catalog import BUILTIN_SERVERS, BUILTIN_TOOLS, CONTRACTS
-from ..builder.compile import flows_dir
+from ..builder.catalog import BUILTIN_SERVERS, BUILTIN_TOOLS, CONTRACTS, MODELS
+from ..builder.compile import flows_dir, model_ref
 from ..config import settings
 from ..providers import summary as provider_summary
 from .api import connectors as connectors_routes
@@ -31,10 +31,11 @@ from .api import flows as flows_routes
 from .api import providers as providers_routes
 from .api import runs as runs_routes
 from .api import schedules as schedules_routes
+from .api import skills as skills_routes
+from .api import studio as studio_routes
 from .api import workspaces as workspaces_routes
 from .api.common import (
     CSRF_HEADER,
-    MODELS,
     QUEUE_TICK,
     STATIC,
     Ctx,
@@ -100,7 +101,9 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
             "models": MODELS + [f"{pv['name']}/{m}" for pv in provider_summary()
                                 if not pv.get("error") for m in pv["models"]],
             "providers": provider_summary(),  # no secrets: only whether the key is set
-            "default_model": settings.model,  # agents with no model (and flows) use it; None: the CLI's
+            # what a flow with no model runs on, and where it comes from (workspace, studio,
+            # env = AFS_MODEL); None: the Claude CLI's default
+            **dict(zip(("default_model", "default_from"), model_ref(None))),
             "mock": settings.mock,
             "connections": _conn_summary(),
             # where flows, library agents and connectors can be kept: this machine or an extension
@@ -138,6 +141,8 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
     runs_routes.register(app, ctx)
     schedules_routes.register(app, ctx)
     workspaces_routes.register(app, ctx)
+    studio_routes.register(app, ctx)
+    skills_routes.register(app, ctx)
 
     if (STATIC / "index.html").is_file():
         app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")

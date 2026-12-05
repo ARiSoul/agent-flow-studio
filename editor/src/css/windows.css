@@ -90,13 +90,47 @@ textarea.bad { border-color: var(--bad); }
 .file-pick.off { opacity: .55; cursor: not-allowed; }
 .file-native:focus-visible + .file-pick, .file-pick:focus-within { outline: 2px solid var(--accent); }
 :has(> .file-native:focus-visible) > .file-pick { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* properties panels: section headers, folded sections, the icon picker beside the name */
-h3.insp-section { margin: 16px 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.insp-sec { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 6px; }
-.insp-sec > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; padding: 4px 0;
-  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.insp-sec-meta { text-transform: none; letter-spacing: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.insp-sec[open] > summary { color: var(--text); }
+/* settings panels (Section.tsx): each section is a card with a banner header (the accent bar on
+   the left, the title, its short state on the right); the body is under a line when open */
+.insp-sec { margin: 10px 0 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  scroll-margin-top: var(--sx-top, 96px); }
+.insp-sec > summary.insp-sec-head { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px 9px 9px; background: var(--panel-2); border-left: 3px solid var(--border); border-radius: 7px;
+  font-size: 14px; font-weight: 700; color: var(--text); user-select: none; }
+.insp-sec > summary.insp-sec-head::-webkit-details-marker { display: none; }
+.insp-sec > summary.insp-sec-head:hover { background: color-mix(in srgb, var(--accent-soft) 55%, var(--panel-2)); }
+.insp-sec > summary.insp-sec-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.insp-sec[open] > summary.insp-sec-head { border-bottom: 1px solid var(--border); border-left: 4px solid var(--accent); padding-left: 8px;
+  border-radius: 7px 7px 0 0; }
+/* the bar says the state: grey closed, accent open, red with a problem inside */
+.insp-sec.has-problem > summary.insp-sec-head { border-left: 4px solid var(--bad); padding-left: 8px; }
+.insp-sec-problem { color: var(--bad); }
+.insp-sec-chev::before { content: "▸"; display: inline-block; width: 14px; font-size: 12px; text-align: center; color: var(--text);
+  transition: transform .12s; }
+.insp-sec[open] > summary > .insp-sec-chev::before { transform: rotate(90deg); }
+.insp-sec-title { flex: none; }
+.insp-sec-meta { margin-left: auto; min-width: 0; font-size: 12px; font-weight: 400; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-sec-body { padding: 6px 12px 12px; }
+.insp-sec-body > .field:first-child, .insp-sec-body > :first-child { margin-top: 4px; }
+.sx-group { margin: 14px 0 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+/* the search on top of a panel (and the node's name above it) stays in view */
+.sx-top { position: sticky; top: 0; z-index: 4; background: var(--panel); padding: 6px 0 8px;
+  border-bottom: 1px solid var(--border); }
+.panel-body .sx-top { top: -4px; }
+.rp-body .sx-top { top: -10px; }
+/* the name's hint only while the name is edited: the sticky top stays short */
+.sx-top .insp-head .field-hint { display: none; }
+.sx-top .insp-head .field:focus-within .field-hint { display: block; }
+.sx-bar { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.sx-input { flex: 1; min-width: 0; }
+.sx-all { flex: none; }
+.sx-status { margin: 4px 0 0; color: var(--muted); }
+.sx-status:empty { display: none; }
+[data-sx-miss] { display: none !important; }
+::highlight(afs-search) { background-color: var(--accent); color: var(--on-accent); }
+.ws-save-bar { position: sticky; bottom: 0; z-index: 3; margin-top: 12px; padding: 8px 0; background: var(--panel);
+  border-top: 1px solid var(--border); }
 .insp-head { display: flex; align-items: flex-start; gap: 8px; }
 .insp-head > .field { flex: 1; min-width: 0; }
 .icon-pop { position: relative; margin-top: 18px; flex: none; }
@@ -145,7 +179,6 @@ html, body { overflow: hidden; }  /* the app fills the window: only its panels s
 .build-guide-names { font-size: 11px; color: var(--muted); font-weight: 400; }
 .build-guide li.optional .build-guide-mark { color: var(--muted); }
 .build-guide li.optional .build-guide-step { font-style: normal; color: var(--muted); }
-.insp-summary { margin: 6px 0 0; color: var(--muted); }
 .new-flow-note { margin: -4px 0 12px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 6px 6px 0; }
 .schedule-cmd { display: block; margin-top: 4px; padding: 4px 8px; background: var(--panel-2); border-radius: 4px; font-size: 11px; overflow-x: auto; white-space: nowrap; }
 .react-flow__node-inputs { pointer-events: all !important; }  /* its dots are dragged to inputs; a click selects nothing */
@@ -235,3 +268,29 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 }
 .modal-head button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .lib-draft-row b { font-style: italic; }
+
+/* ---- skills on/off (SkillsList.tsx: Studio window, workspace settings, flow and agent panels) */
+.skills-list { display: flex; flex-direction: column; gap: 6px; }
+.skills-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.skills-find { flex: 1; max-width: 260px; min-width: 0; }
+.skills-group { border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
+.skills-group > summary { display: flex; align-items: center; gap: 8px; padding: 6px 8px; cursor: pointer; }
+.skills-group-title { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-group > summary button.link { margin-left: 0; white-space: nowrap; }
+.skills-rows { list-style: none; margin: 0; padding: 0 8px 6px; display: flex; flex-direction: column; }
+.skills-rows li { border-top: 1px solid var(--border); }
+.skills-rows label { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr); gap: 2px 8px;
+  align-items: baseline; padding: 4px 0; cursor: pointer; }
+.skills-rows input { align-self: center; }
+.skills-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22ch; }
+.skills-desc { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skills-above { grid-column: 2 / -1; color: var(--muted); font-style: italic; }
+.skills-rows li.off .skills-name { color: var(--muted); }
+.skills-refresh { display: flex; align-items: flex-start; gap: 10px; margin: 4px 0 8px; }
+.skills-refresh > div p { margin: 2px 0; }
+.studio-win { display: flex; flex-direction: column; gap: 18px; padding: 4px 18px 8px; }
+.studio-win h3 { margin: 0 0 4px; }
+.prefs-studio { width: 100%; }
+.ws-skills { margin-top: 8px; }
+.skills-missing summary { cursor: pointer; }
+.skills-missing p { margin: 4px 0 0; overflow-wrap: anywhere; }

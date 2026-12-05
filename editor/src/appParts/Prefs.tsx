@@ -50,6 +50,9 @@ export function Prefs({ theme, setTheme, nodeStyle, setNodeStyle, panels, toggle
               <label key={p} className="check"><input type="checkbox" checked={!panels[p]} onChange={() => togglePanel(p)} />
                 <span>{t(`app.panel.${p}`)}</span><kbd>{keys}</kbd></label>))}
           </fieldset>}
+          <button type="button" className="prefs-studio" onClick={() => {
+            setOpen(false); window.dispatchEvent(new CustomEvent("afs:open-studio"));
+          }}>{t("studio.open")}</button>
         </div>)}
     </span>
   );

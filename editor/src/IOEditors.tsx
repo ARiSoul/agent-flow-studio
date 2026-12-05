@@ -1,6 +1,8 @@
 // Editors for typed values: flow inputs, agent outputs, agent inputs and edge expressions.
 import { useRef } from "react";
 import { CommitInput, Field, ListInput, NumberInput } from "./fields";
+import { ComboInput } from "./ComboInput";
+import { reveal } from "./Section";
 import { useI18n } from "./i18n";
 import {
   ancestors, flowInputs, inputKind, removeRef, renameRef, SLUG, sourceIO, uniqueKey,
@@ -52,7 +54,7 @@ function DefaultInput({ t, set }: { t: IOTypeRaw; set: (v: unknown) => void }) {
 }
 
 /** Rows of typed values: the flow inputs (root "input") or the outputs of an agent (root = agent). */
-export function IOListEditor({ root, doc, catalog, update }: { root: string; doc: Doc; catalog: Catalog; update: Update }) {
+export function IOListEditor({ root, doc, catalog, update, flows = [] }: { root: string; doc: Doc; catalog: Catalog; update: Update; flows?: string[] }) {
   const { t } = useI18n();
   const flow = root === "input";
   const items: Record<string, IOTypeRaw> = (flow ? doc.spec.inputs : doc.spec.agents[root]?.outputs) ?? {};
@@ -134,9 +136,10 @@ export function IOListEditor({ root, doc, catalog, update }: { root: string; doc
               {flow && (
                 <div className="grid2">
                   <Field label={t("io.sourceFlow")} hint={t("io.sourceHint")}>
-                    <input className="mono" list="afs-flows" value={it.source?.flow ?? ""} placeholder="feature-analysis"
-                      onChange={(e) => setOpt(name, "source", e.target.value || it.source?.output
-                        ? { flow: e.target.value, output: it.source?.output ?? "" } : null)} />
+                    <ComboInput className="mono" value={it.source?.flow ?? ""} placeholder="feature-analysis"
+                      options={flows.map((f) => ({ value: f }))}
+                      onChange={(v) => setOpt(name, "source", v || it.source?.output
+                        ? { flow: v, output: it.source?.output ?? "" } : null)} />
                   </Field>
                   <Field label={t("io.sourceOutput")}>
                     <input className="mono" value={it.source?.output ?? ""} placeholder="planner.plan"
@@ -195,7 +198,7 @@ export function AgentInputsEditor({ id, doc, update, focus }: { id: string; doc:
         const srcT = sourceIO(spec, it.from);
         return (
           <div key={name} className={`io-row${focus === name ? " hl" : ""}`}
-            ref={(el) => { if (el && focus === name) el.scrollIntoView({ block: "nearest" }); }}>
+            ref={(el) => { if (el && focus === name) reveal(el); }}>
             <div className="row">
               <CommitInput className="mono" value={name} pattern={SLUG} onCommit={(v) => {
                 if (v in items) return t("io.nameTaken");

@@ -94,7 +94,7 @@ def test_autonomy_saved_while_a_write_waits_lets_it_through(page, model, repo):
     start_dev_run(page, model)
     expect(write_card(page)).to_be_visible()
     page.get_by_role("button", name="Properties", exact=True).click()
-    open_section(page, "Advanced")
+    open_section(page, "Writes")
     page.get_by_role("combobox", name="Autonomy").select_option("auto")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator(".tb-toast")).to_contain_text("Saved to flows/dev/flow.yaml")  # the visible toast

@@ -17,6 +17,7 @@ import { localizeServer } from "./i18n/server";
 import { useTheme } from "./theme";
 import type { BoardFlow, IOKind, WorkspaceDetail, WorkspaceNow } from "./types";
 import { ContextPanel } from "./ContextPanel";
+import { SearchScope } from "./Section";
 import { useDialog } from "./Dialog";
 import { Splitter } from "./Splitter";
 import { useWorkspaceActions, WorkspaceSettings, wsErrorText } from "./Workspaces";
@@ -604,8 +605,10 @@ function BoardView({ ws, flash, onSaved, side, onSide, onConnectors, onCatalog, 
             </div>
             <div className="board-settings" hidden={tab !== "overview"}>{overview}</div>
             <div className="board-settings" hidden={tab !== "settings"}>
-              <WorkspaceSettings key={setKey} name={ws.name} flash={flash} onSaved={() => { onSaved(); setCtxKey((k) => k + 1); }} />
-              <ContextPanel key={ctxKey} flash={flash} />
+              <SearchScope scope="workspace">
+                <WorkspaceSettings key={setKey} name={ws.name} flash={flash} onSaved={() => { onSaved(); setCtxKey((k) => k + 1); }} />
+                <ContextPanel key={ctxKey} flash={flash} />
+              </SearchScope>
             </div>
             <div className="board-chat" hidden={tab !== "assistant"}>
               <Chat key={ws.name} flow="@workspace" lang={lang} onBusy={setBusy} onLibrary={() => undefined}

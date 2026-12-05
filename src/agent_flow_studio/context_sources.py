@@ -23,7 +23,7 @@ from .config import settings
 SKILLS_DIR = "skills"
 ROOT_SKILLS = Path(".claude") / "skills"
 SKILL_FILE = "SKILL.md"
-MAX_SKILLS = 40
+MAX_SKILLS = 300
 MAX_DESCRIPTION = 200
 MAX_FILE = 500_000
 PIECE = 6_000
@@ -73,7 +73,7 @@ def list_skills(ws: workspaces.Workspace, roots: list[str] | None = None) -> lis
             meta = claude_sessions._frontmatter(text)
             desc = " ".join(str(meta.get("description") or "").split())[:MAX_DESCRIPTION]
             found.append({"name": prefix + d.name, "description": masked(desc),
-                          "chars": len(text), "root": prefix[:-1] or None})
+                          "chars": len(text), "root": prefix[:-1] or None, "folder": str(d)})
             if len(found) >= MAX_SKILLS:
                 return found
     return found

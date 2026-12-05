@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { useI18n } from "./i18n";
+import { Sec } from "./Section";
 import { Markdown } from "./Markdown";
 import { LearnDialog } from "./LearnDialog";
 import { useDialog } from "./Dialog";
@@ -190,11 +191,9 @@ export function ContextPanel({ flash }: { flash: (text: string, bad?: boolean) =
     : r.commits_since ? t("ctx.behind", { n: String(r.commits_since) })
     : t("ctx.upToDate", { date: r.updated ? new Date(r.updated * 1000).toLocaleDateString(lang) : "—" });
 
+  const saved = roots.flatMap(([n]) => [n, `${n}.history`]).filter((n) => ctx.sections[n]);
   return (
     <div className="ctx-panel">
-      <h3>{t("ctx.title")}</h3>
-      <p className="muted small">{t("ctx.hint")}</p>
-      {roots.length === 0 && <p className="muted small">{t("ctx.noRoots")}</p>}
       {act && (
         <div className="ctx-progress" role="status" aria-live="polite">
           <div className="row">
@@ -212,6 +211,10 @@ export function ContextPanel({ flash }: { flash: (text: string, bad?: boolean) =
             : <span className="muted small">{t("ctx.progressStarting")}</span>}
           <span className="muted small">{t(act.mode === "learn" ? "ctx.progressHintLearn" : "ctx.progressHint")}</span>
         </div>)}
+      <h3 className="sx-group">{t("sx.groupContext")}</h3>
+      <Sec id="ws.context" title={t("ctx.title")} meta={Object.keys(drafts).length ? t("ctx.historyDraft") : undefined}>
+      <p className="muted small">{t("ctx.hint")}</p>
+      {roots.length === 0 && <p className="muted small">{t("ctx.noRoots")}</p>}
       <table className="ws-table ctx-roots"><tbody>
         {roots.map(([name, r]) => (
           <tr key={name}>
@@ -275,11 +278,15 @@ export function ContextPanel({ flash }: { flash: (text: string, bad?: boolean) =
       {ctx.chars !== undefined && ctx.limit !== undefined && (
         <p className="muted small" title={`${ctx.chars} / ${ctx.limit}`}>{t("ctx.size", {
           n: Math.round(ctx.chars / 4).toLocaleString(lang), limit: Math.round(ctx.limit / 4).toLocaleString(lang) })}</p>)}
+      </Sec>
+      <Sec id="ws.notes" title={t("ctx.notes")} meta={(ctx.sections.notes ?? "").trim() ? undefined : t("insp.empty")}>
       <label className="field"><span className="field-label">{t("ctx.notes")}</span>
         <textarea rows={3} value={notes} placeholder={t("ctx.notesPlaceholder")} onChange={(e) => setNotes(e.target.value)} />
         <span className="field-hint">{t("ctx.notesHint")}</span></label>
       <button className="small" disabled={notes === (ctx.sections.notes ?? "")} onClick={() => save("notes", notes)}>{t("app.save")}</button>
-      {roots.flatMap(([n]) => [n, `${n}.history`]).filter((n) => ctx.sections[n]).map((n) => (
+      </Sec>
+      {saved.length > 0 && <Sec id="ws.ctxSections" title={t("ws.secContext")} meta={String(saved.length)}>
+      {saved.map((n) => (
         <details key={n} className="ctx-section">
           <summary className="small"><b>{n.endsWith(".history") ? t("ctx.historyOf", { root: n.slice(0, -8) }) : n}</b></summary>
           {edit[n] === undefined
@@ -293,8 +300,9 @@ export function ContextPanel({ flash }: { flash: (text: string, bad?: boolean) =
               </div>
             </>}
         </details>))}
+      </Sec>}
+      <Sec id="ws.ownSkills" title={t("ws.secOwnSkills")} meta={String(ctx.skills?.length ?? 0)}>
       <div className="ctx-skills-block">
-        <h4 className="ctx-skills-title">{t("ctx.skills")}{ctx.skills?.length ? ` (${ctx.skills.length})` : ""}</h4>
         <p className="muted small">{t("ctx.skillsHint")}</p>
         <div className="row">
           <button className="small" onClick={newSkill}>+ {t("ctx.skillNew")}</button>
@@ -326,6 +334,7 @@ export function ContextPanel({ flash }: { flash: (text: string, bad?: boolean) =
             </details></li>))}</ul>
           : <p className="muted small">{t("ctx.skillsNone")}</p>}
       </div>
+      </Sec>
       {learn && <LearnDialog root={learn} onClose={() => setLearn(null)}
         onStart={(sessions, memory) => startLearn(learn, sessions, memory)} />}
     </div>

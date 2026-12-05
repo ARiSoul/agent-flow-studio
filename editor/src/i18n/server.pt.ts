@@ -47,6 +47,7 @@ export const serverPt: Record<string, string> = {
   "spec.action_param_reason": "agente {agent}, parâmetro {name}: {reason}",
   "compile.connector_missing": "agente {agents}: conector(es) não configurado(s) nesta máquina: {connectors}",
   "compile.connector_read_only": "agente {agent}: o conector {connector} é só de leitura (access: read)",
+  "validate.skills_old": "agente {agent}: `skills` já não é usado; todas as skills estão ligadas, salvo se o workspace, o fluxo ou o agente as desligar",
   "validate.input_unused": "o input `{name}` do flow não é usado: nenhum agente tem `inputs: {{{name}: {{from: input.{name}}}}}` e a tarefa não o nomeia, por isso nenhum agente o recebe",
   "compile.http_tool_unused": "agente {agent}: {tool} é recusado nos conectores dele (os sites e os conectores com 'só estas ações' usam-se através de run_action): remove-o",
   "compile.input_invalid": "{label} inválido: {value}",
