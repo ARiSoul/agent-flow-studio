@@ -5,6 +5,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 export type MenuItem =
   | { kind?: "item"; label: string; onSelect: () => void; disabled?: boolean; danger?: boolean;
       hint?: string; title?: string;
+      /** One of a set of choices: a radio item, marked when it is the current one. */
+      checked?: boolean;
+      /** A short mark before the label (not read aloud). */
+      icon?: string;
       /** A short reason shown under the label (a disabled item says why; it has no tooltip on hover). */
       note?: string }
   | { kind: "sep" }
@@ -80,9 +84,12 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
           </div>
         </div>);
         return (
-          <button key={k} type="button" role="menuitem" tabIndex={-1} disabled={it.disabled} title={it.title}
-            aria-disabled={it.disabled} className={`ctx-item${it.danger ? " danger" : ""}`}
+          <button key={k} type="button" role={it.checked === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={it.checked} tabIndex={-1} disabled={it.disabled} title={it.title}
+            aria-disabled={it.disabled} className={`ctx-item${it.danger ? " danger" : ""}${it.checked ? " on" : ""}`}
             onClick={() => !it.disabled && run(it.onSelect)}>
+            {it.checked !== undefined && <span className="ctx-check" aria-hidden="true">{it.checked ? "✓" : ""}</span>}
+            {it.icon && <span className="ctx-icon" aria-hidden="true">{it.icon}</span>}
             <span>{it.label}</span>{it.hint && <kbd>{it.hint}</kbd>}
             {it.note && <small className="ctx-note">{it.note}</small>}
           </button>);

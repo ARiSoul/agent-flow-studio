@@ -345,6 +345,10 @@ class FlowSpec(_Strict):
     context: ContextMode = "index"
     context_update: Literal["suggest", "always", "never"] = "suggest"
     layout: dict[str, Position] = Field(default_factory=dict)  # positions in the editor
+    # how the editor's Arrange lays the steps out (none = top to bottom): `horizontal` = left to
+    # right, `rows` = left to right in rows that break at the visible right edge; the two
+    # horizontal ones also put the step links on the nodes' sides
+    arrange: Literal["vertical", "horizontal", "rows"] | None = None
 
 
     @model_validator(mode="before")

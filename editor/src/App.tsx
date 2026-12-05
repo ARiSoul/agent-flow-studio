@@ -4,7 +4,8 @@ import { BuildGuide, guideHidden, setGuideHidden } from "./BuildGuide";
 import { localizeServer } from "./i18n/server";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { clampSize, DEFAULT_SIZES, loadSizes, saveSizes, Splitter, type PanelSizes } from "./Splitter";
-import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
+import { ArrangeCtx, ARRANGE_ICON } from "./arrange.ts";
 import { api } from "./api";
 import { Chat } from "./Chat";
 import { Connections } from "./Connections";
@@ -125,6 +126,10 @@ function Editor() {
   useEffect(() => {
     document.title = `${dirty ? "• " : ""}${current ? `${current} — ` : ""}Agent Flow Studio`;
   }, [dirty, current]);
+  // the "saved" note goes as soon as the flow has changes again (it would say saved and not saved);
+  // other notes stay (an edit's own note comes with the change)
+  const savedNote = useRef<string | null>(null);
+  useEffect(() => { if (dirty) setMsg((m) => (m && m.text === savedNote.current ? null : m)); }, [dirty]);
   const flash = useCallback((text: string, bad = false) => {
     setMsg({ text, bad }); setTimeout(() => setMsg(null), bad ? 8000 : 4000);
   }, []);
@@ -254,8 +259,9 @@ function Editor() {
       setVal(r);
       if (r.saved) {
         setSaved(JSON.stringify(doc));
-        flash(r.with_problems ? t("app.savedWithProblems", { name: current }) : t("app.savedTo", { name: current }),
-          !!r.with_problems);
+        const note = r.with_problems ? t("app.savedWithProblems", { name: current }) : t("app.savedTo", { name: current });
+        savedNote.current = r.with_problems ? null : note;
+        flash(note, !!r.with_problems);
         refreshFlows();
         return !r.with_problems;  // saved with problems: a run would fail, so the caller stops
       } else { setTab("problems"); togglePanel("bottom", true); flash(r.blocked_by_secret ? t("app.notSavedSecret") : t("app.notSaved"), true); }
@@ -329,7 +335,13 @@ function Editor() {
 
   const { showProps, requestRun, copyNode, pasteNode, duplicateNode, modelGrid, renameDialog, addPort } = useNodeActions(ctx);
   const { insertLibrary, updateFromLibrary, detachFromLibrary, saveToLibrary, libState } = useLibraryActions({ ...ctx, showProps });
-  const { menuAt, nodeMenu, edgeMenu, paneMenu, arrange, fromKeyboard, onCanvasKey } = useCanvasMenus({ ...ctx, addNode, addPort, copyNode, detachFromLibrary, duplicateNode, libState, modelGrid, pasteNode, renameDialog, requestRun, saveToLibrary, showProps, updateFromLibrary });
+  // the step links' handles move (top/bottom or sides) with the flow's arrange: React Flow measures
+  // the handles again, or the links would still point at the old places
+  const arrangeMode = doc?.spec.arrange ?? "vertical";
+  const arrangeNow = t("app.arrangeAs", { how: t(`arrange.${arrangeMode}`) });
+  const remeasure = useUpdateNodeInternals();
+  useEffect(() => { remeasure(nodes.map((n) => n.id)); }, [arrangeMode]); // eslint-disable-line react-hooks/exhaustive-deps -- only when it changes
+  const { menuAt, nodeMenu, edgeMenu, paneMenu, arrange, arrangeMenu, fromKeyboard, onCanvasKey } = useCanvasMenus({ ...ctx, addNode, addPort, copyNode, detachFromLibrary, duplicateNode, libState, modelGrid, pasteNode, renameDialog, requestRun, saveToLibrary, showProps, updateFromLibrary });
   const { confirmDiscard, switchFlow, createFlow, deleteFlow, moveFlow, newFlowWindow, assistGoal, clearGoal } = useFlowFiles(ctx);
   if (!catalog) return <div className="loading">{t("app.loading")}</div>;
   const currentFlow = flows.find((f) => f.name === current);
@@ -510,6 +522,7 @@ function Editor() {
       <main className={`canvas${assistBusy ? " busy" : ""}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}
         onKeyDown={onCanvasKey}>
         {doc && (
+          <ArrangeCtx.Provider value={arrangeMode}>
           <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={base}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onDelete={onDelete}
             isValidConnection={isValidConnection}
@@ -536,6 +549,7 @@ function Editor() {
             <Controls />
             <MiniMap pannable zoomable style={{ width: 160, height: 110 }} />
           </ReactFlow>
+          </ArrangeCtx.Provider>
         )}
         {doc && current && !guideHidden(current) && guideOff >= 0 && (
           <BuildGuide flow={current} doc={doc} val={val} dirty={dirty} runKey={`${runState}:${guideOff}`}
@@ -560,7 +574,13 @@ function Editor() {
             }}
             onHide={() => { setGuideHidden(current, true); setGuideOff((n) => n + 1); }} />)}
         {doc && <div className="canvas-tools" role="toolbar" aria-label={t("app.canvasTools")}>
-          <button onClick={arrange}>{t("app.arrange")}</button>
+          <span className="arrange-split" role="group" aria-label={t("app.arrange")}>
+            <button onClick={() => arrange()} aria-label={arrangeNow} title={arrangeNow}>
+              {t("app.arrange")} <span className="arrange-icon" aria-hidden="true">{ARRANGE_ICON[arrangeMode]}</span></button>
+            <button className="arrange-more" aria-haspopup="menu" aria-expanded={menu?.title === t("app.arrangeHow")}
+              aria-label={t("app.arrangeHow")} title={t("app.arrangeHow")}
+              onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); arrangeMenu(r.left, r.bottom + 4); }}>▾</button>
+          </span>
           <button className={showData ? "on" : ""} aria-pressed={showData} onClick={toggleData}
             title={t("app.dataLinksTitle")}>{t("app.dataLinks")}</button>
         </div>}

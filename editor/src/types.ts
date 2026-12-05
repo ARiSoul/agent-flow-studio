@@ -1,6 +1,10 @@
 // "Raw" shape of flow.yaml (see src/agent_flow_studio/builder/spec.py). The server validates everything.
 import type { CliModels } from "./modelSource.ts";
 
+/** How Arrange lays a flow out: top to bottom, left to right, or left to right in rows that
+ * break at the visible right edge. */
+export type Arrange = "vertical" | "horizontal" | "rows";
+
 export interface ArtifactRaw {
   name: string;
   contract?: string | null;
@@ -187,6 +191,8 @@ export interface FlowRaw {
   context?: "none" | "index" | "full";
   context_update?: "suggest" | "always" | "never";
   workspace?: WorkspaceRaw | null;
+  /** How Arrange lays the steps out (none = "vertical"); see model.autoLayout. */
+  arrange?: Arrange;
   // w, h: the size the person gave the node in cards; compact and avatar keep their own
   layout?: Record<string, { x: number; y: number; w?: number; h?: number;
     compact?: { w: number; h: number }; avatar?: { w: number; h: number } }>;

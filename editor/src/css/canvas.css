@@ -288,3 +288,7 @@
 .resize-handle::after { content: ""; position: absolute; inset: -12px; border-radius: 50%; }
 .resize-handle { width: 10px !important; height: 10px !important; }
 
+/* a menu's choice of one of a set (radio items): the mark, then the label */
+.ctx-item[role="menuitemradio"] { justify-content: flex-start; gap: 6px; }
+.ctx-check { width: 1em; flex: none; color: var(--accent); font-weight: 700; }
+.ctx-icon { width: 1.1em; flex: none; text-align: center; color: var(--muted); }
