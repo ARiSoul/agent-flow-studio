@@ -82,7 +82,10 @@ For everyday commands, read [operations.md](../operations.md).
 - **Canvas**: drag agents and gates, resize the selected node in any style (each style keeps its
   own size in the flow's layout; a small card shows less, like the compact style; right-click →
   Automatic size), link nodes, arrange, undo/redo; live validation with the same
-  rules as the runtime; only valid flows are saved (copy in `flow.yaml.bak`; delete →
+  rules as the runtime. **Arrange ▾** lays the steps out top to bottom, left to right, or left to
+  right in rows as wide as the canvas you see ("In rows"; arrange again after a resize). The
+  way is kept in the flow (`arrange`), and in the left-to-right ways the step links leave on
+  the right and enter on the left. Only valid flows are saved (copy in `flow.yaml.bak`; delete →
   `flows/.trash/`).
 - **Properties**: prompts (inline or file), tools, artifacts and contracts, model, connectors,
   autonomy, workspace, external MCPs.

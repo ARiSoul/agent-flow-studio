@@ -3,11 +3,17 @@ import { type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { type MenuItem } from "../ContextMenu";
 import { Icon, ICON_IDS } from "../icons";
 import { autoLayout, savedSize, setSavedSize } from "../model";
-import type { Selection } from "../types";
+import type { Arrange, Selection } from "../types";
+import { ARRANGES, ARRANGE_ICON } from "../arrange.ts";
+import { FIT, firstView } from "./layoutHelpers";
+import type { FlowRaw } from "../types";
 import { PALETTE, dataEdgeId, parseDataEdge } from "./shared";
 import type { useLibraryActions } from "./libraryActions";
 import type { useNodeActions } from "./nodeActions";
 import type { EditorCtx } from "./shared";
+
+const ROWS_PAD = 32;  // px between the canvas's sides and the rows
+const ROWS_TOP = 60;  // px above the first row (under the canvas tools)
 
 export function useCanvasMenus(c: Pick<EditorCtx, "addNode" | "clip" | "copyAgent" | "doc" | "kbMenu" | "library" | "nodeStyle" | "remove" | "rf" | "sel" | "setMenu" | "setSel" | "t" | "update" | "val"> & Pick<ReturnType<typeof useLibraryActions>, "detachFromLibrary" | "libState" | "saveToLibrary" | "updateFromLibrary"> & Pick<ReturnType<typeof useNodeActions>, "addPort" | "copyNode" | "duplicateNode" | "modelGrid" | "pasteNode" | "renameDialog" | "requestRun" | "showProps">) {
   const { addNode, addPort, clip, copyAgent, copyNode, detachFromLibrary, doc, duplicateNode, kbMenu, libState, library, modelGrid, nodeStyle, pasteNode, remove, renameDialog, requestRun, rf, saveToLibrary, sel, setMenu, setSel, showProps, t, update, updateFromLibrary, val } = c;
@@ -99,12 +105,44 @@ export function useCanvasMenus(c: Pick<EditorCtx, "addNode" | "clip" | "copyAgen
       { label: clip.current ? t("menu.pasteNamed", { name: clip.current.base }) : t("menu.paste"), hint: "Ctrl+V",
         disabled: !clip.current, onSelect: () => pasteNode(clip.current, at) },
       { kind: "sep" },
-      { label: t("app.arrange"), onSelect: arrange },
+      { kind: "label", label: t("app.arrange") },
+      ...arrangeItems(),
+      { kind: "sep" },
       { label: t("menu.fitView"), onSelect: () => rf.fitView({ padding: 0.15, duration: 200 }) },
       { label: t("menu.flowProperties"), onSelect: () => showProps(null) },
     ] });
   };
-  const arrange = () => { update((d) => autoLayout(d.spec, undefined, nodeStyle)); setTimeout(() => rf.fitView({ padding: 0.15, minZoom: 0.8, maxZoom: 1 }), 50); };
+  // Arrange: as the flow says (`arrange`), or in the way picked (kept in the flow). "rows" breaks at
+  // the canvas's visible right edge, at the current zoom (0.5 to 1), and shows the top-left; the
+  // other ways get the flow's first view (its start in view).
+  const arrange = (how?: Arrange) => {
+    if (!doc) return;
+    const mode = how ?? doc.spec.arrange ?? "vertical";
+    const zoom = Math.min(1, Math.max(0.5, rf.getZoom()));
+    const box = document.querySelector(".canvas")?.getBoundingClientRect();
+    const width = box ? Math.max(400, (box.width - 2 * ROWS_PAD) / zoom) : undefined;
+    let laid: FlowRaw | null = null;
+    update((d) => {
+      if (how === "vertical") delete d.spec.arrange; else if (how) d.spec.arrange = how;
+      autoLayout(d.spec, undefined, nodeStyle, width);
+      laid = d.spec;
+    });
+    setTimeout(() => {
+      if (mode === "rows") return rf.setViewport({ x: ROWS_PAD, y: ROWS_TOP, zoom }, { duration: 200 });
+      const v = laid && box ? firstView(laid, nodeStyle, box.width, box.height) : null;
+      if (v) rf.setViewport(v, { duration: 200 }); else rf.fitView(FIT);
+    }, 50);
+  };
+  /** The ways to arrange, as radio items (the flow's way marked), and where the choice is kept. */
+  const arrangeItems = (): MenuItem[] => {
+    const now = doc?.spec.arrange ?? "vertical";
+    return [
+      ...ARRANGES.map((a): MenuItem => ({ label: t(`arrange.${a}`), icon: ARRANGE_ICON[a], checked: a === now,
+        title: a === "rows" ? t("arrange.rowsTitle") : undefined, onSelect: () => arrange(a) })),
+      { kind: "label", label: t("arrange.kept") },
+    ];
+  };
+  const arrangeMenu = (x: number, y: number) => setMenu({ x, y, title: t("app.arrangeHow"), items: arrangeItems() });
   const fromKeyboard = () => Date.now() - kbMenu.current < 600;
   // Shift+F10 or the context-menu key: the menu of the focused node/link, else of the selection, else the canvas
   const onCanvasKey = (e: ReactKeyboardEvent) => {
@@ -128,5 +166,5 @@ export function useCanvasMenus(c: Pick<EditorCtx, "addNode" | "clip" | "copyAgen
     const r = document.querySelector(".canvas")?.getBoundingClientRect();
     paneMenu(r ? r.left + r.width / 2 : 200, r ? r.top + r.height / 2 : 200);
   };
-  return { menuAt, nodeMenu, edgeMenu, paneMenu, arrange, fromKeyboard, onCanvasKey };
+  return { menuAt, nodeMenu, edgeMenu, paneMenu, arrange, arrangeMenu, fromKeyboard, onCanvasKey };
 }

@@ -1,4 +1,6 @@
+import { useContext } from "react";
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflow/react";
+import { ArrangeCtx, STEP_NEAR } from "./arrange.ts";
 import { useI18n } from "./i18n";
 import { localizeServer } from "./i18n/server";
 import { AgentIcon, Icon } from "./icons";
@@ -92,6 +94,16 @@ function RunningBadge({ run }: { run?: NodeRun }) {
 
 const KitBar = ({ run }: { run?: NodeRun }) => (run === "active" ? <div className="kit-bar" aria-hidden="true" /> : null);
 
+/** The handle of a step link: on top/bottom when the flow is arranged top to bottom, on the
+ * sides when it is arranged left to right. `near`: by the node's head (an agent's sides have its
+ * data ports lower down). */
+function StepHandle({ type, near }: { type: "target" | "source"; near?: boolean }) {
+  const side = useContext(ArrangeCtx) !== "vertical";
+  const position = type === "target" ? (side ? Position.Left : Position.Top) : (side ? Position.Right : Position.Bottom);
+  return <Handle type={type} id="c" position={position} className={side ? "h-step-side" : undefined}
+    style={side && near ? { top: STEP_NEAR } : undefined} />;
+}
+
 function portTitle(p: Port, t: ReturnType<typeof useI18n>["t"], input: boolean): string {
   const typeName = `${t(`io.type.${p.type}`)}${p.multiple ? ` · ${t("io.list")}` : ""}`;
   if (!input) return `${p.name} · ${typeName}`;
@@ -177,11 +189,11 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
         {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={70} minHeight={agentMinHeight(rows, style)} />
         <div className="avatar">
-          <Handle type="target" id="c" position={Position.Top} />
+          <StepHandle type="target" near />
           <AgentIcon icon={a.icon} size={34} />
           <RunDot run={data.run} />
           <RingPorts ins={data.ins} outs={data.outs} labels={!!selected} />
-          <Handle type="source" id="c" position={Position.Bottom} />
+          <StepHandle type="source" near />
         </div>
         <div className="avatar-name" title={data.name}>{data.name}</div>
         <div className="avatar-ports">{t("node.portSummary", { i: String(data.ins.length), o: String(data.outs.length) })}</div>
@@ -200,7 +212,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
       <div className={cls} title={a.description} aria-label={label}>
         {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={140} minHeight={agentMinHeight(rows, style)} />
-        <Handle type="target" id="c" position={Position.Top} />
+        <StepHandle type="target" near />
         <div className="node-head">
           <span className="node-icon"><AgentIcon icon={a.icon} size={18} /></span>
           <span className="node-name">{data.name}</span>
@@ -214,7 +226,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
         </div>}
         <Ports ins={data.ins} outs={data.outs} compact />
         <KitBar run={data.run} />
-        <Handle type="source" id="c" position={Position.Bottom} />
+        <StepHandle type="source" near />
       </div>
     );
   }
@@ -223,7 +235,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
         {data.issue && <Issue issue={data.issue} />}
       {/* never smaller than its ports need: a hidden port would leave its data links loose */}
       <Resizer selected={!!selected} style={style} minHeight={agentMinHeight(rows, style)} />
-      <Handle type="target" id="c" position={Position.Top} />
+      <StepHandle type="target" near />
       <div className="node-head">
         <span className="node-icon"><AgentIcon icon={a.icon} size={16} /></span>
         <span className="node-name" title={data.name}>{data.name}</span>
@@ -254,7 +266,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
       </div>
       <Ports ins={data.ins} outs={data.outs} />
       <KitBar run={data.run} />
-      <Handle type="source" id="c" position={Position.Bottom} />
+      <StepHandle type="source" near />
     </div>
   );
 }
@@ -269,7 +281,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
       <div className={cls} title={g.label}>
         {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={120} minHeight={70} />
-        <Handle type="target" id="c" position={Position.Top} />
+        <StepHandle type="target" />
         <svg className="diamond" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <polygon points="50,2 98,50 50,98 2,50" />
         </svg>
@@ -279,7 +291,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
           {style === "card" && <span className="node-desc">{g.label}</span>}
         </div>
         <RunDot run={data.run} />
-        <Handle type="source" id="c" position={Position.Bottom} />
+        <StepHandle type="source" />
       </div>
     );
   }
@@ -291,10 +303,10 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
         {data.issue && <Issue issue={data.issue} />}
         <Resizer selected={!!selected} style={style} minWidth={70} minHeight={80} />
         <div className="avatar">
-          <Handle type="target" id="c" position={Position.Top} />
+          <StepHandle type="target" />
           <Icon id={icon} size={30} />
           <RunDot run={data.run} />
-          <Handle type="source" id="c" position={Position.Bottom} />
+          <StepHandle type="source" />
         </div>
         <div className="avatar-name">{data.name}</div>
       </div>
@@ -304,7 +316,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
     <div className={cls} title={style === "compact" ? g.label : undefined}>
         {data.issue && <Issue issue={data.issue} />}
       <Resizer selected={!!selected} style={style} />
-      <Handle type="target" id="c" position={Position.Top} />
+      <StepHandle type="target" />
       <div className="node-head">
         <span className="node-icon"><Icon id={icon} size={16} /></span>
         {style === "compact"
@@ -316,7 +328,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
         <div className="node-name">{data.name}</div>
         <div className="node-desc">{g.label}</div>
       </>}
-      <Handle type="source" id="c" position={Position.Bottom} />
+      <StepHandle type="source" />
     </div>
   );
 }
@@ -325,7 +337,7 @@ export function GateNode({ data, selected }: NodeProps<GateNodeT>) {
 export function ContextNode({ data }: NodeProps<Node<{ run?: string; label: string; hint: string; badge: string }>>) {
   return (
     <div className={`node system${data.run ? ` run-${data.run}` : ""}`} title={data.hint}>
-      <Handle type="target" id="c" position={Position.Top} />
+      <StepHandle type="target" />
       <div className="node-head">
         <span className="node-kind">⟳ {data.label}</span>
         <span className="badge">{data.badge}</span>

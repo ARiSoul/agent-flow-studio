@@ -252,3 +252,10 @@ button.primary:disabled, button.primary[aria-disabled="true"] { background: var(
 .board-card .ports .port-name { flex: 0 1 auto; min-width: 3ch; }
 .board-card .ports-col.out { flex: 0 0 auto; max-width: 70%; }
 .board-card .ports-col.in { flex: 1 1 0; min-width: 0; }
+/* Arrange and its choice of how (top to bottom, left to right, in rows): one joined pair */
+.canvas-tools .arrange-split { display: inline-flex; }
+.canvas-tools .arrange-split button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.canvas-tools .arrange-split .arrange-more { padding: 0 7px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.canvas-tools .arrange-split .arrange-more { min-width: 28px; }
+.canvas-tools .arrange-icon { color: var(--accent); font-weight: 700; }
+.canvas-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -403,7 +403,10 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   the right (New, Undo/Redo group, Save/✓ Saved, "Run flow" = `.btn-run` with the run state
   reported by `RunPanel.onRunState`, Connectors + Providers or one "Connections ▾" menu below
   1320 px, "View" popover `appParts/Prefs.tsx` with language, theme, node style and panels). No
-  bare unique icon in the bar. Arrange/Data links float on the canvas (`.canvas-tools`). The
+  bare unique icon in the bar. Arrange/Data links float on the canvas (`.canvas-tools`).
+  Arrange ▾ = `FlowSpec.arrange` (`vertical` default · `horizontal` · `rows`; `model.autoLayout`,
+  `inRows` cuts a left-to-right layout between columns at the visible width); the nodes' step
+  handles follow it through `ArrangeCtx` (`arrange.ts`, `StepHandle`). The
   bottom panel is collapsed to its tab bar by default (`hide-bottom`), opened by its tabs, the
   status button or a Save with errors. The sidebar is `appParts/Palette.tsx` (Add tiles,
   library, tools; collapsible). The first view is computed from the flow's layout (no React Flow

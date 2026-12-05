@@ -5,6 +5,15 @@ update "Current state" and "Next steps", add a line to the "Log" (date, machine/
 terms — no emails —, what was done) and commit + push.
 
 ## Where we stopped (2026-12-05, home machine / account B)
+
+PR #4 (exact model names, assistant tabs at the end) is merged. Then, on branch `arrange-ways`:
+- **Arrange in three ways**: Arrange ▾ on the canvas (and the canvas right-click menu) offers top
+  to bottom, left to right, and in rows as wide as the visible canvas (like lines of text).
+  Decisions taken with the person: rows break at the visible right edge, the way is kept in the
+  flow (`arrange` in flow.yaml), and in the left-to-right ways the step links go on the sides.
+  Reviewed by the designer and end user (round 1: 8/10 and 7/10; fixes applied: the start in
+  view after Arrange, the way on the button, aria-expanded and focus, a shorter rows label).
+  Tests: `editor/tests/arrange.test.ts`, `tests/e2e/test_arrange_e2e.py`.
 PR #3 (assistants read the workspace's files) is merged too. Then, on branch `real-model-names`:
 - **Every level names the exact model**, also when it is inherited: the person saw "model: default"
   on the canvas and "Claude Code default" in the panels and wanted the model itself. The CLI's
@@ -951,3 +960,4 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-05 · home machine (account B) · Default model inherited (workspace, studio), skills of the machine on every level with on/off inheritance, agents ask the person or record what they decided. Model fields list every model with a value set; `fable` added. Settings panels in collapsible sections with a search.
 - 2026-12-05 · home machine (account B) · PR #2 merged. The three assistants can list, search and read the workspace's files (read-only, secrets refused/masked); `sk-` keys masked.
 - 2026-12-05 · home machine (account B) · PR #3 merged. Every model field names the exact model, also Claude Code's default (asked from the CLI at start, no model call) and each alias's; the CLI's other models in the lists. Assistant tabs open at the end of a long conversation, with "Go to the end" when scrolled up.
+- 2026-12-05 · home machine (account B) · PR #4 merged. Arrange ▾: top to bottom, left to right, or in rows as wide as the visible canvas; kept in the flow (`arrange`); step links on the sides when left to right.

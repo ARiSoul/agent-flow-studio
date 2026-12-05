@@ -1,6 +1,6 @@
 // Pure operations on the flow (each one receives a copy and changes it).
 import dagre from "@dagrejs/dagre";
-import type { AgentInputRaw, AgentRaw, Doc, FlowRaw, GateRaw, IOKind, IOTypeRaw } from "./types";
+import type { AgentInputRaw, AgentRaw, Arrange, Doc, FlowRaw, GateRaw, IOKind, IOTypeRaw } from "./types";
 
 export const SLUG = /^[a-z][a-z0-9_]{0,39}$/;
 export const NODE_W = 280;
@@ -191,24 +191,62 @@ export function autoNodeSize(spec: FlowRaw, id: string, style: NodeStyle = "card
   return { w: NODE_W, h: a ? NODE_H + MODEL_H + rows * PORT_H + 24 : NODE_H };  // + the ports block's padding
 }
 
-/** Automatic layout (top to bottom). Only moves the given nodes (all by default). */
-export function autoLayout(spec: FlowRaw, only?: Set<string>, style: NodeStyle = "card"): void {
+export const ROWS_WIDTH = 1400;  // the width of a row when the visible width is not known
+const ROW_GAP = 110;  // between two rows of the "rows" layout
+
+/** Automatic layout, as the flow's `arrange` says: top to bottom (default), left to right, or
+ * left to right in rows no wider than `width` (the visible width of the canvas). Only moves the
+ * given nodes (all by default). */
+export function autoLayout(spec: FlowRaw, only?: Set<string>, style: NodeStyle = "card", width = ROWS_WIDTH): void {
+  const how: Arrange = spec.arrange ?? "vertical";
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "TB", nodesep: 50, ranksep: 70 });
+  g.setGraph(how === "vertical" ? { rankdir: "TB", nodesep: 50, ranksep: 70 } : { rankdir: "LR", nodesep: 40, ranksep: 80 });
   g.setDefaultEdgeLabel(() => ({}));
-  for (const n of nodeNames(spec)) {
-    const { w, h } = nodeSize(spec, n, style);
-    g.setNode(n, { width: w, height: h });
-  }
+  const size: Record<string, { w: number; h: number }> = {};
+  for (const n of nodeNames(spec)) size[n] = nodeSize(spec, n, style);
+  // left to right: every node gets the tallest node's slot and sits at its top, so the steps of a
+  // line share their top and the step links (by the head) are straight
+  const slot = how === "vertical" ? 0 : Math.max(0, ...Object.values(size).map((z) => z.h));
+  for (const n of nodeNames(spec)) g.setNode(n, { width: size[n].w, height: slot || size[n].h });
   for (const e of spec.edges ?? []) if (e.to !== spec.start) g.setEdge(e.from, e.to);
   dagre.layout(g);
-  spec.layout = spec.layout ?? {};
+  let at: Record<string, { x: number; y: number }> = {};
   for (const n of nodeNames(spec)) {
-    if (only && !only.has(n)) continue;
     const p = g.node(n);
-    const { w, h } = nodeSize(spec, n, style);
-    spec.layout[n] = { x: Math.round(p.x - w / 2), y: Math.round(p.y - h / 2) };
+    at[n] = { x: Math.round(p.x - size[n].w / 2), y: Math.round(p.y - (slot || size[n].h) / 2) };
   }
+  if (how === "rows") at = inRows(at, size, width);
+  spec.layout = spec.layout ?? {};
+  for (const n of nodeNames(spec)) if (!only || only.has(n)) spec.layout[n] = at[n];
+}
+
+/** Cuts a left-to-right layout into rows no wider than `width`, one under the other, like lines of
+ * text. A cut falls only between columns (nodes whose spans overlap stay together), so parallel
+ * steps stay side by side; a column wider than `width` gets a row of its own. */
+export function inRows(at: Record<string, { x: number; y: number }>, size: Record<string, { w: number; h: number }>,
+  width: number): Record<string, { x: number; y: number }> {
+  const names = Object.keys(at).sort((a, b) => at[a].x - at[b].x);
+  const cols: { l: number; r: number; names: string[] }[] = [];
+  for (const n of names) {
+    const l = at[n].x, r = at[n].x + size[n].w, last = cols[cols.length - 1];
+    if (last && l < last.r) { last.r = Math.max(last.r, r); last.names.push(n); }
+    else cols.push({ l, r, names: [n] });
+  }
+  const rows: { l: number; names: string[] }[] = [];
+  for (const c of cols) {
+    const row = rows[rows.length - 1];
+    if (row && c.r - row.l <= width) row.names.push(...c.names);
+    else rows.push({ l: c.l, names: [...c.names] });
+  }
+  const out: Record<string, { x: number; y: number }> = {};
+  let y = 0;
+  for (const row of rows) {
+    const top = Math.min(...row.names.map((n) => at[n].y));
+    const bottom = Math.max(...row.names.map((n) => at[n].y + size[n].h));
+    for (const n of row.names) out[n] = { x: at[n].x - row.l, y: at[n].y - top + y };
+    y += bottom - top + ROW_GAP;
+  }
+  return out;
 }
 
 /** Ensures a position for every node (the missing ones come from the automatic layout). */

@@ -29,7 +29,10 @@ export function firstView(spec: FlowRaw, style: NodeStyle, W: number, H: number)
   const fitW = (W - M) / (x1 - x0), fitH = (H - M - 56) / (y1 - y0);
   const zoom = fitW < FIT.minZoom && fitW >= WIDE_MIN ? fitW : Math.max(FIT.minZoom, Math.min(FIT.maxZoom, fitW, fitH));
   const start = spec.layout?.[spec.start];
-  const x = W / 2 - ((x0 + x1) / 2) * zoom;  // centred across (it fits at 0.8 unless it is very wide)
+  // centred across when it fits; a flow arranged left to right that is too wide shows its left
+  // end (its start), as a tall one shows its top
+  const across = (spec.arrange ?? "vertical") !== "vertical" && fitW < zoom;
+  const x = across ? M / 2 - x0 * zoom : W / 2 - ((x0 + x1) / 2) * zoom;
   const y = fitH >= zoom || !start ? 56 + (H - 56) / 2 - ((y0 + y1) / 2) * zoom : 56 - (ib ? ib.y : start.y) * zoom;
   return { x, y, zoom };
 }
