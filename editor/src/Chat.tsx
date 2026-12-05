@@ -35,6 +35,7 @@ type Event =
 const SUGGESTIONS = ["chat.suggest1", "chat.suggest2", "chat.suggest3", "chat.suggest4"] as const;
 const WS_SUGGESTIONS = ["wsa.suggest1", "wsa.suggest2", "wsa.suggest3", "wsa.suggest4"] as const;
 const LIB_SUGGESTIONS = ["lib.aSuggest1", "lib.aSuggest2", "lib.aSuggest3"] as const;
+const END_SLACK = 40;  // px from the end that still count as "at the end"
 
 /** The workspace assistant (Board): no flow draft; it proposes cards the person applies. */
 export type WorkspaceChat = {
@@ -147,7 +148,6 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
   const [cost, setCost] = useState(0);
   const [turn, setTurn] = useState<{ n: number; max: number } | null>(null);
   const abort = useRef<AbortController | null>(null);
-  const end = useRef<HTMLDivElement>(null);
   const docRef = useRef(doc);
   docRef.current = doc;
   // saved commands: a message + instructions sent with it (the active one goes with the next send)
@@ -175,11 +175,11 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
   const openChat = async (id: string) => {
     try {
       const c = await api.chat(flow, id);
-      setChatId(c.id); setTitle(c.title); setItems(c.items as Item[]); setSession(c.session_id);
+      atEnd.current = true; setAway(false); setNewer(false); setChatId(c.id); setTitle(c.title); setItems(c.items as Item[]); setSession(c.session_id);
       setCost(c.cost); setActive(null);
     } catch (e) { push({ kind: "error", text: errorText(e, t) }); }
   };
-  const newChat = () => { setChatId(newChatId()); setTitle(""); setItems([]); setSession(null); setCost(0); };
+  const newChat = () => { atEnd.current = true; setAway(false); setNewer(false); setChatId(newChatId()); setTitle(""); setItems([]); setSession(null); setCost(0); };
   useEffect(() => {  // the flow's last conversation, if there is one
     api.chats(flow).then((cs) => { if (cs.length) openChat(cs[0].id); }).catch(() => undefined);
   }, [flow]); // eslint-disable-line react-hooks/exhaustive-deps -- once per flow (Chat is keyed by flow)
@@ -193,7 +193,37 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
       .catch((e) => push({ kind: "error", text: t("chat.notSaved", { error: errorText(e, t) }) }));
   }, [busy, items, session, cost, title, chatId, flow]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [items]);
+  // The conversation follows its end while the person reads the end. Scrolled up, it keeps their
+  // place and offers "Go to the end". A tab hidden with display:none loses its scroll (and a
+  // conversation loaded while hidden never got one), so it is set again when the tab shows.
+  const log = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const place = useRef(0);
+  const [away, setAway] = useState(false);
+  const [newer, setNewer] = useState(false);
+  const toEnd = () => { const el = log.current; if (el) el.scrollTop = el.scrollHeight; };
+  const onScroll = () => {
+    const el = log.current;
+    if (!el || !el.clientHeight) return;
+    const at = el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK;
+    atEnd.current = at; place.current = el.scrollTop;
+    setAway(!at);
+    if (at) setNewer(false);
+  };
+  useEffect(() => { if (atEnd.current) toEnd(); else setNewer(true); }, [items, busy]);
+  useEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    let shown = el.clientHeight > 0;
+    const ro = new ResizeObserver(() => {
+      const now = el.clientHeight > 0;
+      if (now && !shown) { if (atEnd.current) toEnd(); else el.scrollTop = place.current; }
+      else if (now && atEnd.current) toEnd();  // a taller message or a smaller panel
+      shown = now;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => () => abort.current?.abort(), []);
   const push = (it: Item) => setItems((p) => [...p, it]);
   const setB = (b: boolean) => { setBusy(b); onBusy(b); };
@@ -204,6 +234,7 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
     setInput("");
     const cmd = active;
     setActive(null);
+    atEnd.current = true;  // a sent message is read at the end, with its answer
     push({ kind: "user", text: msg, cmd: cmd?.name });
     pending.current = true;
     setTurn(null);
@@ -271,7 +302,7 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
 
   return (
     <div className="chat">
-      <div className="chat-log" role="log" aria-live="polite" aria-label={t("chat.logLabel")}>
+      <div ref={log} onScroll={onScroll} className="chat-log" role="log" aria-live="polite" aria-label={t("chat.logLabel")}>
         {items.length === 0 && (
           <div className="chat-empty">
             <p>{t(library ? "lib.aIntro" : workspace ? "wsa.intro" : "chat.intro")}</p>
@@ -309,7 +340,8 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
           : <div key={i} className={`chat-msg ${it.kind}`}><Rich text={it.text} /></div>)}
         {busy && <div className="chat-tool">{t("chat.thinking")}{turn
           ? ` ${t("chat.turns", { n: turn.n, max: turn.max })}` : ""}</div>}
-        <div ref={end} />
+        {away && <button type="button" className="chat-jump" onClick={() => { atEnd.current = true; toEnd(); }}>
+          ↓ {t(newer ? "chat.toEndNew" : "chat.toEnd")}</button>}
       </div>
       <div className="chat-input">
         <CommandBar commands={commands} active={active?.id ?? null} onUse={applyCommand} onManage={() => setManage(true)} />

@@ -5,6 +5,22 @@ update "Current state" and "Next steps", add a line to the "Log" (date, machine/
 terms — no emails —, what was done) and commit + push.
 
 ## Where we stopped (2026-12-05, home machine / account B)
+PR #3 (assistants read the workspace's files) is merged too. Then, on branch `real-model-names`:
+- **Every level names the exact model**, also when it is inherited: the person saw "model: default"
+  on the canvas and "Claude Code default" in the panels and wanted the model itself. The CLI's
+  initialize answer lists `default` → `claude-opus-5-5` and each alias's model (measured here:
+  1.5 s, no model call, no tokens); `cli_models.py` asks once when the editor starts and caches it.
+  Decisions taken with the person: show the exact id (`claude-opus-5-5 (from Claude Code)`), an
+  alias always with its model (`sonnet → claude-sonnet-5-5`), and the CLI's other models
+  (claude-opus-4-8…) in the model lists with their names. Model lists are at least 320 px wide.
+  Checked in the preview with the real data (canvas, agent/flow/workspace headers, placeholders,
+  the list), nothing saved.
+- **Assistant tabs open at the end of a long conversation.** A conversation loaded while its tab
+  was hidden (`hidden` = display:none) never got its scroll, so the tab opened at the top.
+  `Chat.tsx` now follows the end while the person reads it, sets it again when the tab shows
+  (ResizeObserver), keeps the place of a person who scrolled up, and offers "↓ Go to the end"
+  ("New messages" when more came). E2E `tests/e2e/test_chat_scroll_e2e.py` (fails without the fix).
+
 PR #2 (`inherited-model-skills-questions`) is merged into main. After it, on branch
 `assistants-read-files`:
 - **The assistants read the workspace's files** (flow, workspace and Agent library assistants):
@@ -934,3 +950,4 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-04 · work machine (account A) · Markdown viewer: a code fence inside a list item (unindented code) no longer breaks the rest of the output (`markdownParse.ts`, 2 tests).
 - 2026-12-05 · home machine (account B) · Default model inherited (workspace, studio), skills of the machine on every level with on/off inheritance, agents ask the person or record what they decided. Model fields list every model with a value set; `fable` added. Settings panels in collapsible sections with a search.
 - 2026-12-05 · home machine (account B) · PR #2 merged. The three assistants can list, search and read the workspace's files (read-only, secrets refused/masked); `sk-` keys masked.
+- 2026-12-05 · home machine (account B) · PR #3 merged. Every model field names the exact model, also Claude Code's default (asked from the CLI at start, no model call) and each alias's; the CLI's other models in the lists. Assistant tabs open at the end of a long conversation, with "Go to the end" when scrolled up.

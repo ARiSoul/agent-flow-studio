@@ -5,8 +5,8 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { useI18n } from "./i18n";
 import { Modal } from "./Modal";
-import { aboveWorkspace, modelOptions, modelWords } from "./modelSource.ts";
-import { ComboInput } from "./ComboInput";
+import { aboveWorkspace } from "./modelSource.ts";
+import { ModelField } from "./ModelField.tsx";
 import { SkillsList } from "./SkillsList";
 import { SkillsRefresh } from "./SkillsRefresh";
 import type { StudioSettingsOut } from "./types";
@@ -32,7 +32,8 @@ export function StudioWindow({ onClose, flash }: { onClose: () => void; flash: (
       flash(t("studio.saved"));
     } catch (e) { setErr(wsErrorText(e, lang)); }
   };
-  const below = aboveWorkspace(null, meta?.env_model ?? null);  // with no studio model
+  const cli = meta?.cli_models;
+  const below = aboveWorkspace(null, meta?.env_model ?? null, cli);  // with no studio model
   return (
     <Modal title={t("studio.title")} meta={t("studio.meta")} metaTitle={meta?.file} onClose={onClose} dirty={dirty} wide
       foot={<>
@@ -44,8 +45,8 @@ export function StudioWindow({ onClose, flash }: { onClose: () => void; flash: (
           <h3 id="studio-model">{t("studio.model")}</h3>
           <p className="muted small">{t("studio.modelHint")}</p>
           <label className="field"><span className="field-label">{t("studio.modelName")}</span>
-            <ComboInput value={model} placeholder={below.name ?? modelWords(below, t, "studio")} disabled={!meta}
-              options={modelOptions(meta?.models ?? [])} onChange={setModel} /></label>
+            <ModelField value={model} label={t("studio.modelName")} above={below} here="studio" cli={cli} disabled={!meta}
+              models={meta?.models ?? []} onChange={setModel} /></label>
           {err && <p className="bad small" role="alert">{err}</p>}
         </section>
         <section aria-labelledby="studio-skills">

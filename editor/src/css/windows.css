@@ -108,9 +108,13 @@ textarea.bad { border-color: var(--bad); }
 .insp-sec-chev::before { content: "▸"; display: inline-block; width: 14px; font-size: 12px; text-align: center; color: var(--text);
   transition: transform .12s; }
 .insp-sec[open] > summary > .insp-sec-chev::before { transform: rotate(90deg); }
-.insp-sec-title { flex: none; }
-.insp-sec-meta { margin-left: auto; min-width: 0; font-size: 12px; font-weight: 400; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-sec-title { flex: 0 1 auto; min-width: 0; }  /* a long title wraps before the state is cut */
+/* a narrow panel puts the state on two lines, never cutting a part (a model id) */
+.insp-sec-meta { margin-left: auto; flex: 0 1 auto; min-width: min-content; max-width: 55%; font-size: 12px; font-weight: 400; color: var(--muted);
+  text-align: right; line-height: 1.3; overflow: hidden; }
+/* one part longer than the room (a long path) still ends in "…" */
+.insp-sec-part { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  vertical-align: bottom; }
 .insp-sec-body { padding: 6px 12px 12px; }
 .insp-sec-body > .field:first-child, .insp-sec-body > :first-child { margin-top: 4px; }
 .sx-group { margin: 14px 0 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }

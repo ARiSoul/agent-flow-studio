@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { en } from "../src/i18n/en.ts";
 import type { MessageKey } from "../src/i18n/en.ts";
-import { agentModel, aboveWorkspace, flowModel, modelWords } from "../src/modelSource.ts";
+import { agentModel, aboveWorkspace, flowModel, modelBrief, modelOptions, modelText, modelWords } from "../src/modelSource.ts";
 import { agentDecisions, line } from "../src/runLines.ts";
 import { alsoOn, countOn, groups, isOn, matching, offAbove, setOn, type SkillInfo } from "../src/skillsState.ts";
 
@@ -27,6 +27,27 @@ test("a level says which model it uses and where it comes from", () => {
   const inherited = modelWords({ name: "opus", from: "workspace" }, t, "agent");
   assert.ok(inherited.includes("opus") && inherited !== "opus");
   assert.equal(modelWords({ name: null, from: "cli" }, t, "flow"), en["model.cliDefault"]);
+});
+
+test("every level names the exact model, also Claude Code's default and an alias's", () => {
+  const cli = { default: "claude-opus-5-5", resolve: { sonnet: "claude-sonnet-5-5", "claude-opus-4-8": "claude-opus-4-8" },
+    names: { "claude-opus-4-8": "Opus 4.8" } };
+  const cat = { default_model: null, default_from: null, cli_models: cli };
+  const m = agentModel(null, null, cat);
+  assert.deepEqual(m, { name: "claude-opus-5-5", from: "cli" });
+  assert.equal(modelWords(m, t, "agent", cli), "claude-opus-5-5 (from Claude Code)");
+  assert.deepEqual(aboveWorkspace(null, null, cli), { name: "claude-opus-5-5", from: "cli" });
+  assert.equal(modelText("sonnet", cli), "sonnet → claude-sonnet-5-5");
+  assert.equal(modelText("claude-opus-4-8", cli), "claude-opus-4-8");
+  assert.equal(modelText("gw/sonnet", cli), "gw/sonnet");  // a provider's model stays as it is
+  assert.equal(modelWords({ name: "sonnet", from: "flow" }, t, "agent", cli), "sonnet → claude-sonnet-5-5 (from the flow)");
+  assert.deepEqual(modelOptions(["inherit", "sonnet", "claude-opus-4-8", "x"], [], true, cli, "inherits claude-opus-5-5"),
+    [{ value: "inherit", label: "inherits claude-opus-5-5" }, { value: "sonnet", label: "→ claude-sonnet-5-5", sep: false },
+      // a line between the aliases and the fixed ids
+      { value: "claude-opus-4-8", label: "Opus 4.8", sep: true }, { value: "x", label: undefined, sep: false }]);
+  assert.equal(modelBrief(m, t, "agent", cli), "claude-opus-5-5 · Claude Code");
+  assert.equal(modelBrief({ name: "sonnet", from: "agent" }, t, "agent", cli), "sonnet → claude-sonnet-5-5");
+  assert.equal(modelBrief({ name: null, from: "cli" }, t, "flow", {}), en["model.cliDefault"]);
 });
 
 const SK: SkillInfo[] = [

@@ -6,12 +6,11 @@ import { Field, NumberInput } from "../fields";
 import { IOListEditor } from "../IOEditors";
 import { isTyped, SLUG, tidy } from "../model";
 import { useI18n } from "../i18n";
-import { aboveFlow, flowModel, modelOptions, modelWords } from "../modelSource.ts";
-import { ComboInput } from "../ComboInput";
+import { aboveFlow, flowModel, modelBrief } from "../modelSource.ts";
+import { ModelField } from "../ModelField.tsx";
 import { FlowSkills } from "./SkillsSec";
 import { SearchScope } from "../Section";
 import { ScheduleLine, useSchedules } from "../Schedules";
-import { shortModel } from "../runSteps.ts";
 import type { Catalog, Doc, FlowRaw, McpRaw } from "../types";
 import { AUTONOMY, ModelNote, PromptEditor, Sec, type Update, VarChips, WRITE_TOOL_NAMES, csv, insertAt, kv, lines, unkv } from "./shared";
 
@@ -147,19 +146,14 @@ export function FlowPanel({ doc, catalog, update, openProviders, flows }: { doc:
           <code className="schedule-cmd">agent-flow-studio &lt;run-id&gt; --flow {s.name}</code>
         </details>
       </Sec>
-      <Sec id="flow.run" title={t("insp.secRun")} meta={(() => {  // the model when a level sets one; else the field says the default
-          const m = flowModel(s.model, catalog).name;
-          return m ? shortModel(m) : s.execution === "graph" ? t("insp.nParallel", { n: s.max_parallel ?? 4 }) : undefined;
-        })()}>
-      <div className="grid2">
+      <Sec id="flow.run" title={t("insp.secRun")} meta={modelBrief(flowModel(s.model, catalog), t, "flow", catalog.cli_models)}>
         <Field label={t("insp.model")}>
-          <ComboInput value={s.model ?? ""} placeholder={aboveFlow(catalog).name ?? modelWords(aboveFlow(catalog), t, "flow")}
-            options={modelOptions(catalog.models, catalog.providers)}
+          <ModelField value={s.model ?? ""} above={aboveFlow(catalog)} here="flow" cli={catalog.cli_models}
+            models={catalog.models} providers={catalog.providers}
             onChange={(v) => set((x) => { x.model = v || undefined; })} />
           <ModelNote model={flowModel(s.model, catalog).name} catalog={catalog} open={openProviders} /></Field>
         <Field label={t("insp.maxTurns")}><input type="number" min={1} max={500} value={s.max_turns ?? 60}
           onChange={(e) => set((x) => { x.max_turns = Number(e.target.value) || undefined; })} /></Field>
-      </div>
       {s.execution === "graph" && (
         <Field label={t("insp.maxParallel")} hint={t("insp.maxParallelHint")}>
           <NumberInput value={s.max_parallel ?? 4} min={1} max={16} step={1}

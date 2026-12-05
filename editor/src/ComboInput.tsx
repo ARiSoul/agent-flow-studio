@@ -10,12 +10,15 @@ import { comboShown, type ComboOption } from "./comboShown.ts";
 export type { ComboOption };
 
 const LIST_MAX = 260;  // px, as .combo-list's max-height
+const LIST_MIN = 320;  // px: the narrowest list
 
-export function ComboInput({ value, onChange, options, placeholder, disabled, className, label }: {
+export function ComboInput({ value, onChange, options, placeholder, disabled, className, label, emptyIs }: {
   value: string; onChange: (v: string) => void; options: ComboOption[];
   placeholder?: string; disabled?: boolean; className?: string;
-  /** The field's name when no <label> wraps it. */
+  /** The field's name when no <label> wraps it (also the list's name). */
   label?: string;
+  /** The option an empty field stands for (marked as the current one). */
+  emptyIs?: string;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -35,13 +38,17 @@ export function ComboInput({ value, onChange, options, placeholder, disabled, cl
     return true;
   };
   const shown = comboShown(options, value, typed);
+  const current = value || emptyIs;
 
   const place = useCallback(() => {
     const r = input.current?.getBoundingClientRect();
     if (!r) return;
     const below = window.innerHeight - r.bottom, above = r.top;
     const up = below < Math.min(LIST_MAX, 160) && above > below;
-    setPos({ left: r.left, width: r.width, ...(up ? { bottom: window.innerHeight - r.top + 2 } : { top: r.bottom + 2 }) });
+    // at least LIST_MIN wide (a value and its label side by side), inside the window
+    const width = Math.min(Math.max(r.width, LIST_MIN), window.innerWidth - 16);
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+    setPos({ left, width, ...(up ? { bottom: window.innerHeight - r.top + 2 } : { top: r.bottom + 2 }) });
   }, []);
   const show = (all: boolean) => {
     if (disabled) return;
@@ -88,8 +95,9 @@ export function ComboInput({ value, onChange, options, placeholder, disabled, cl
       {open && shown.length > 0 && createPortal(
         <ul ref={list} id={`${id}-list`} role="listbox" className="combo-list" style={pos} aria-label={label ?? placeholder}>
           {shown.map((o, i) => (
-            <li key={o.value} id={`${id}-${i}`} data-i={i} role="option" aria-selected={o.value === value}
-              className={`${i === at ? "at" : ""}${o.value === value ? " on" : ""}`}
+            <li key={o.value} id={`${id}-${i}`} data-i={i} role="option" aria-selected={o.value === current}
+              aria-label={o.label ? `${o.value}, ${o.label.replace(/^→\s*/, "")}` : o.value}
+              className={`${i === at ? "at" : ""}${o.value === current ? " on" : ""}${o.sep && i > 0 ? " combo-sep" : ""}`}
               onMouseDown={(e) => { e.preventDefault(); moved(e); pick(o); }}
               onMouseMove={(e) => { if (moved(e)) setAt(i); }}>
               <span className="combo-value">{o.value}</span>

@@ -2,14 +2,14 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { CommitInput, Field, NumberInput } from "../fields";
-import { Icon, ICON_IDS } from "../icons";
+import { AgentIcon, Icon, ICON_IDS } from "../icons";
 import { AgentInputsEditor, IOListEditor } from "../IOEditors";
 import { artifactOwners, renameNode, SLUG, nodeNames } from "../model";
 import { useI18n } from "../i18n";
 import type { AgentRaw, ArtifactRaw, Catalog, Doc, FlowRaw } from "../types";
 import { AUTONOMY, ModelNote, PromptEditor, Sec, type Props } from "./shared";
-import { agentModel, flowModel, modelOptions, modelWords } from "../modelSource.ts";
-import { ComboInput } from "../ComboInput";
+import { agentModel, flowModel, modelBrief } from "../modelSource.ts";
+import { ModelField } from "../ModelField.tsx";
 import { AgentSkills } from "./SkillsSec";
 import { SearchScope } from "../Section";
 
@@ -107,9 +107,9 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
   const plain = !a.action && !a.subflow;  // a model agent (not an action or subflow node)
   // the model it runs on, in the words of its card ("default"), and where it comes from
   const model = agentModel(a.model, doc.spec.model, catalog);
-  const modelText = modelWords(model, t, "agent");
-  const above = flowModel(doc.spec.model, catalog);  // the source is in the section's header
-  const inherited = above.name ?? modelWords(above, t, "agent");
+  const cli = catalog.cli_models;
+  const modelHead = modelBrief(model, t, "agent", cli);
+  const above = flowModel(doc.spec.model, catalog);  // what it uses with no model of its own
   const connList = (write: boolean) => {
     const pool = write ? Object.entries(catalog.connections).filter(([, i]) => i.access === "write").map(([n]) => n)
       : Object.keys(catalog.connections);
@@ -147,7 +147,7 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
         {/* the icon: a button with a small picker (the grid no longer fills the panel) */}
         <details className="icon-pop">
           <summary aria-label={t("insp.icon")} title={t("insp.icon")}>
-            {a.icon && !ICON_IDS.includes(a.icon) ? <span className="icon-emoji-shown">{a.icon}</span> : <Icon id={a.icon || "robot"} size={18} />}
+            <AgentIcon icon={a.icon} size={18} />
           </summary>
           <div className="icon-pop-body">
             <div className="icon-grid" role="radiogroup" aria-label={t("insp.icon")}>
@@ -230,11 +230,10 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
         </Field>
         </Sec>
 
-        <Sec id="model" title={t("insp.secModel")} meta={modelText} anchor="model">
-          <div className="grid2">
+        <Sec id="model" title={t("insp.secModel")} meta={modelHead} anchor="model">
             <Field label={t("insp.model")}>
-              <ComboInput value={a.model ?? ""} placeholder={inherited}
-                options={modelOptions(catalog.models, catalog.providers, true)}
+              <ModelField value={a.model ?? ""} above={above} here="agent" keepInherit cli={cli}
+                models={catalog.models} providers={catalog.providers}
                 onChange={(v) => setA((x) => { x.model = v || undefined; })} />
               <ModelNote model={model.name} catalog={catalog} open={openProviders} />
             </Field>
@@ -244,7 +243,6 @@ export function AgentPanel({ id, doc, catalog, update, select, testAgent, focus,
                 onChange={(e) => setA((x) => { x.max_turns = e.target.value ? Number(e.target.value) : undefined; })} />
               {(a.max_turns ?? 3) < 3 && <span className="field-err">{t("insp.agentMaxTurnsLow")}</span>}
             </Field>
-          </div>
         </Sec>
       </>}
 

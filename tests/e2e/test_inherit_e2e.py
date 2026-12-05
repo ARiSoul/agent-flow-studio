@@ -3,6 +3,7 @@ the default model and turns a skill off; the agent panel says where its model co
 the skill as off in the studio, and turning it on there asks to turn it on in the studio too."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -84,13 +85,14 @@ def test_a_model_field_lists_every_model_with_a_value_set(page):
     expect(win).to_be_visible()
     win.get_by_role("button", name="Show the list").click()
     models = page.get_by_role("listbox")
-    expect(models.get_by_role("option")).to_have_text(["fable", "opus", "sonnet", "haiku"])
-    expect(models.get_by_role("option", name="opus")).to_have_attribute("aria-selected", "true")
-    models.get_by_role("option", name="fable").click()
+    # "inherit" first, on every level: it says what an empty field uses
+    expect(models.locator(".combo-value")).to_have_text(["inherit", "fable", "opus", "sonnet", "haiku"])
+    expect(models.get_by_role("option", name="opus", exact=True)).to_have_attribute("aria-selected", "true")
+    models.get_by_role("option", name="fable", exact=True).click()
     expect(field).to_have_value("fable")
     expect(models).to_be_hidden()
     field.press("ArrowDown")  # the keyboard opens it too, with every model
-    expect(models.get_by_role("option")).to_have_count(4)
+    expect(models.get_by_role("option")).to_have_count(5)
     field.press("ArrowDown")
     field.press("Enter")
     expect(field).to_have_value("opus")
@@ -105,3 +107,31 @@ def test_a_model_field_lists_every_model_with_a_value_set(page):
     agent.press("Escape")
     agent.click()
     expect(page.get_by_role("listbox").get_by_role("option")).to_have_count(5)  # with "inherit"
+
+
+def test_every_level_names_claude_codes_model(page, tmp_path):
+    """No level sets a model: the canvas, the agent's section and the inherit option say the
+    exact model Claude Code runs (from its start-up answer, kept in cli_models.json), and an
+    alias says the model it stands for."""
+    (tmp_path / "cli_models.json").write_text(json.dumps({"checked": "2026-12-05T10:00:00", "models": [
+        {"value": "default", "resolved": "claude-opus-5-5", "name": "Default (recommended)"},
+        {"value": "sonnet", "resolved": "claude-sonnet-5-5", "name": "Sonnet 5.5"},
+        {"value": "claude-opus-4-8", "resolved": "claude-opus-4-8", "name": "Opus 4.8"}]}),
+        encoding="utf-8")
+    page.reload()
+    node = page.locator(".react-flow__node[data-id='planner']")
+    expect(node).to_contain_text("model: claude-opus-5-5 · Claude Code")
+    node.click()
+    head = page.locator("details.insp-sec > summary", has_text="Model")
+    expect(head).to_contain_text("claude-opus-5-5 · Claude Code")
+    open_section(page, "Model")
+    panel = page.locator(".right-body:not([hidden])")
+    expect(panel.locator(".model-uses")).to_have_text("Not set: uses claude-opus-5-5 (from Claude Code).")
+    panel.get_by_role("button", name="Show the list").first.click()
+    lst = page.get_by_role("listbox", name="Model")
+    inherit = lst.get_by_role("option", name="inherit, inherits claude-opus-5-5 (from Claude Code)")
+    expect(inherit).to_have_attribute("aria-selected", "true")  # the empty field inherits
+    expect(lst.get_by_role("option", name=re.compile("^sonnet"))).to_contain_text("claude-sonnet-5-5")
+    expect(lst.get_by_role("option", name="claude-opus-4-8, Opus 4.8")).to_be_visible()
+    expect(lst.get_by_role("option", name="claude-sonnet-5-5, Sonnet 5.5")).to_be_visible()  # an alias's exact id
+    assert page.errors == []

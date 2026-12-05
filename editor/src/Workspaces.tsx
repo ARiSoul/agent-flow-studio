@@ -8,8 +8,8 @@ import { useDialog } from "./Dialog";
 import { FolderBrowser } from "./FolderBrowser";
 import { useI18n } from "./i18n";
 import { localizeServer } from "./i18n/server";
-import { aboveWorkspace, modelOptions, modelWords, type ModelOf } from "./modelSource.ts";
-import { ComboInput } from "./ComboInput";
+import { aboveWorkspace, modelBrief, modelText, type CliModels, type ModelOf } from "./modelSource.ts";
+import { ModelField } from "./ModelField.tsx";
 import { Sec } from "./Section";
 import { SkillsList } from "./SkillsList";
 import { SkillsRefresh } from "./SkillsRefresh";
@@ -271,8 +271,11 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
   useEffect(() => { load(); }, [load]);
   const [above, setAbove] = useState<ModelOf | null>(null);  // the studio's model, AFS_MODEL or Claude Code's
   const [models, setModels] = useState<string[]>([]);
+  const [cli, setCli] = useState<CliModels | null>(null);
   useEffect(() => {
-    api.studioSettings().then((s) => { setAbove(aboveWorkspace(s.settings.model, s.env_model)); setModels(s.models); })
+    api.studioSettings().then((s) => {
+      setAbove(aboveWorkspace(s.settings.model, s.env_model, s.cli_models)); setModels(s.models); setCli(s.cli_models ?? null);
+    })
       .catch(() => {});
   }, []);
   if (!spec) return <p className="muted small">{err ?? t("app.loading")}</p>;
@@ -350,14 +353,14 @@ export function WorkspaceSettings({ name, flash, onSaved }: { name: string; flas
   return (
     <div className="ws-settings">
       <h3 className="sx-group">{t("sx.groupWorkspace")}</h3>
-      <Sec id="ws.basics" title={t("insp.secBasics")} meta={spec.model || undefined}>
+      <Sec id="ws.basics" title={t("insp.secBasics")} meta={spec.model ? modelText(spec.model, cli) : above ? modelBrief(above, t, "workspace", cli) : undefined}>
       <label className="field"><span className="field-label">{t("ws.title")}</span>
         <input value={spec.title ?? ""} onChange={(e) => set((s) => { s.title = e.target.value; })} /></label>
       <label className="field"><span className="field-label">{t("insp.description")}</span>
         <textarea rows={2} value={spec.description ?? ""} onChange={(e) => set((s) => { s.description = e.target.value; })} /></label>
       <label className="field"><span className="field-label">{t("ws.model")}</span>
-        <ComboInput value={spec.model ?? ""} placeholder={above ? modelWords(above, t, "workspace") : ""}
-          options={modelOptions(models)} onChange={(v) => set((s) => { s.model = v || null; })} />
+        {above && <ModelField value={spec.model ?? ""} label={t("ws.model")} above={above} here="workspace" cli={cli}
+          models={models} onChange={(v) => set((s) => { s.model = v || null; })} />}
         <span className="field-hint">{t("ws.modelHint")}</span></label>
       <details className="ws-place">
         <summary className="small">{t("ws.keptIn")}</summary>

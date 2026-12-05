@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import ValidationError
 
-from ... import providers, studio_settings
+from ... import cli_models, providers, studio_settings
 from ...builder.catalog import MODELS
 from ...builder.compile import model_ref
 from ...config import settings
@@ -18,8 +18,10 @@ def _out() -> dict[str, Any]:
     s = studio_settings.load()
     return {"settings": s.model_dump(mode="json"), "file": str(studio_settings.settings_file()),
             "env_model": settings.model,  # AFS_MODEL: under the studio's model in the chain
-            "models": MODELS + [f"{pv['name']}/{m}" for pv in providers.summary()
-                                if not pv.get("error") for m in pv["models"]]}
+            "models": cli_models.with_extra(MODELS) + [
+                f"{pv['name']}/{m}" for pv in providers.summary()
+                if not pv.get("error") for m in pv["models"]],
+            "cli_models": cli_models.summary()}
 
 
 def register(app: FastAPI, ctx: Ctx) -> None:

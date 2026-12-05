@@ -7,7 +7,7 @@ import { inputKind, inputsBox, nodeSize, savedSize, sourceIO } from "../model";
 import { INPUTS_NODE, type NodeIssue, type Port } from "../nodes";
 import { dataEdgeId } from "./shared";
 import type { EditorCtx } from "./shared";
-import { agentModel } from "../modelSource.ts";
+import { agentModel, modelText } from "../modelSource.ts";
 
 export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "nodeStyle" | "sel" | "showData" | "t" | "trace" | "val">) {
   const { catalog, dims, doc, nodeStyle, sel, showData, t, trace, val } = c;
@@ -42,7 +42,10 @@ export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "
           selected: sel?.kind === "node" && sel.id === id,
           data: { name: id, agent: a, start: s.start === id, error: errNodes.has(id), issue: issues[id], run: trace.nodes[id], ins, outs,
             style: nodeStyle, lib: a.origin ? val?.origins?.[id] : undefined,
-            model: a.action || a.subflow ? null : agentModel(a.model, s.model, catalog) },
+            model: a.action || a.subflow ? null : (() => {
+              const m = agentModel(a.model, s.model, catalog);
+              return { ...m, text: m.name ? modelText(m.name, catalog?.cli_models) : null };
+            })() },
         };
       }),
       ...Object.entries(s.gates ?? {}).map(([id, g]) => ({

@@ -344,8 +344,18 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
 - **Model chain** (`compile.model_ref(spec, agent) -> (ref, source)`): agent → flow → workspace
   (`WorkspaceSpec.model`) → studio (`studio_settings.py`: `~/.agent-flow-studio/settings.yaml`,
   `AFS_SETTINGS_FILE`; `GET/PUT /api/studio-settings`, editor `StudioWindow.tsx` from View) →
-  `AFS_MODEL` → the CLI default. `/api/catalog` gives `default_model`/`default_from`; editor
-  `modelSource.ts` says "<model> (from <level>)". `CompiledGraph.fingerprint` hashes an inherited
+  `AFS_MODEL` → the CLI default. `/api/catalog` gives `default_model`/`default_from` and
+  `cli_models` (`cli_models.py`: the CLI's initialize answer — `default` and each alias with its
+  `resolvedModel`, other ids with their names — asked once in the server's lifespan with
+  `setting_sources=[]`, no model call; cached in `~/.agent-flow-studio/cli_models.json`,
+  `AFS_CLI_MODELS_FILE`; never the account; `AFS_CLI_MODELS_OFF=1` in tests, set at import in
+  `tests/conftest.py`). Editor `modelSource.ts` names the exact model on every level
+  ("sonnet → claude-sonnet-5-5 (from the flow)", "claude-opus-5-5 (from Claude Code)"; section
+  headers the short `modelBrief`, "claude-opus-5-5 · Claude Code"). Every level's model field is
+  `ModelField.tsx` (a row of its own; an `inherit` row saying what it inherits, marked when the
+  field is empty; "Not set: uses …" under an empty field); options are labelled with their model
+  ("→ id" for an alias) or name, and the fixed ids are sorted by family, newest first
+  (`cli_models.fixed_ids`). `CompiledGraph.fingerprint` hashes an inherited
   model. Library and assistant models stay their own. The aliases are `catalog.MODELS` (the
   CLI's: `fable`, `opus`, `sonnet`, `haiku`, plus `inherit` = unset on any level). Model and
   flow-name fields use `ComboInput.tsx` (every option when opened, filtered only after typing),
@@ -428,7 +438,7 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   a human gate on "approve"). Problems show as `.node-issue` badges (`spec.unreachable` is one
   message per step). Flows with typed inputs show a "Run inputs" card (`@inputs`, `inputsBox`).
   Run form: "Save and run", Start off with problems. Settings panels (properties of flow/agent/gate, workspace settings, the Run tab) are all
-  in sections: `Section.tsx` (`Sec`: a `<details>` card with a banner header, remembered in
+  in sections: `Section.tsx` (`Sec`: a `<details>` card with a banner header (a text state breaks only between its " · " parts), remembered in
   `afs.insp.<id>`, closed by default; `SearchScope`: the search on top (sticky, with the node's head),
   filters the sections' items by every word with `sectionSearch.ts`, opens them only for the
   search, marks words with the CSS Custom Highlight API, never changes React's DOM; `reveal(el)`
