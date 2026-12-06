@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText } from "./api";
 import { useDialog } from "./Dialog";
 import { useI18n, type Lang } from "./i18n";
-import { AgentIcon } from "./icons";
+import { AgentIcon, Icon } from "./icons";
+import { makeRunLink } from "./runLink";
 import { ChatHistory, newChatId } from "./ChatHistory";
 import { Markdown } from "./Markdown";
 import { CommandBar, CommandsManager, useCommandForm } from "./Commands";
@@ -15,8 +16,13 @@ import { ProposalCard, type WsProposal } from "./WsProposals";
 export type Proposal = { id: string; title: string; exists: boolean; notes: string[]; agent: AgentRaw; prompt: string;
   agent_yaml?: string; location?: string };
 
+/** A file attached to a message (kept with the conversation: chat_files.py). */
+export type Attached = { file: string; name: string; type: string; size: number };
+/** A run (and a step) attached to a message: the assistant reads it with its run tools. */
+export type RunRef = { id: string; step?: string | null; flow?: string };
+
 type Item =
-  | { kind: "user"; text: string; cmd?: string }
+  | { kind: "user"; text: string; cmd?: string; files?: Attached[]; run?: RunRef }
   | { kind: "assistant" | "error" | "info"; text: string }
   | { kind: "tool"; name: string; arg: string; edit: boolean }
   | { kind: "library"; p: Proposal }
@@ -36,6 +42,39 @@ const SUGGESTIONS = ["chat.suggest1", "chat.suggest2", "chat.suggest3", "chat.su
 const WS_SUGGESTIONS = ["wsa.suggest1", "wsa.suggest2", "wsa.suggest3", "wsa.suggest4"] as const;
 const LIB_SUGGESTIONS = ["lib.aSuggest1", "lib.aSuggest2", "lib.aSuggest3"] as const;
 const END_SLACK = 40;  // px from the end that still count as "at the end"
+const MAX_FILES = 5;
+const MAX_MB = 5, MAX_PDF_MB = 10;
+const fileUrl = (flow: string, chat: string, file: string) =>
+  `/api/chats/${encodeURIComponent(flow)}/${chat}/files/${file}`;
+
+/** The files of a message: images as thumbnails, the others as named chips (each opens it). */
+function Files({ flow, chat, files, onRemove, run }: { flow: string; chat: string; files: Attached[];
+  onRemove?: (f: Attached) => void; run?: RunRef }) {
+  const { t } = useI18n();
+  const [broken, setBroken] = useState<Record<string, boolean>>({});
+  const runFlow = run?.flow ?? (flow.startsWith("@") ? undefined : flow);
+  const kind = (f: Attached) => f.type.startsWith("image/") ? "IMG" : f.type === "application/pdf" ? "PDF" : "TXT";
+  return (
+    <div className="chat-files">
+      {run && (
+        <span className="chat-file">
+          <a href={runFlow ? makeRunLink({ flow: runFlow, run: run.id, step: run.step ?? undefined }) : undefined}
+            title={t("chat.openRun")}>
+            <span className="chat-file-name run">{run.step ? t("chat.runStepAttached", { run: run.id, step: run.step })
+              : t("chat.runAttached", { run: run.id })}</span></a>
+        </span>)}
+      {files.map((f) => (
+        <span key={f.file} className="chat-file">
+          <a href={fileUrl(flow, chat, f.file)} target="_blank" rel="noreferrer" title={t("chat.openFile", { name: f.name })}>
+            {f.type.startsWith("image/") && !broken[f.file]
+              ? <img src={fileUrl(flow, chat, f.file)} alt={f.name} onError={() => setBroken((b) => ({ ...b, [f.file]: true }))} />
+              : <span className="chat-file-name">{kind(f)} · {f.name}</span>}
+          </a>
+          {onRemove && <button type="button" className="chat-file-x" aria-label={t("chat.attachRemove", { name: f.name })}
+            title={t("chat.attachRemove", { name: f.name })} onClick={() => onRemove(f)}>✕</button>}
+        </span>))}
+    </div>);
+}
 
 /** The workspace assistant (Board): no flow draft; it proposes cards the person applies. */
 export type WorkspaceChat = {
@@ -133,10 +172,12 @@ function LibraryCard({ p, onSaved, library }: { p: Proposal; onSaved: () => void
   );
 }
 
-export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, library, first, onFirstSent }: {
+export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, library, first, onFirstSent, ask, onAskSent }: {
   flow: string; lang: Lang; doc?: Doc; apply?: (d: Doc) => void; onBusy: (b: boolean) => void;
   /** A first message to send at once (a flow made by describing it); `onFirstSent` clears it. */
   first?: { text: string; nonce: number } | null; onFirstSent?: () => void;
+  /** A question about a run to send at once ("Ask the assistant" on a failed run). */
+  ask?: { text: string; run: RunRef; nonce: number } | null; onAskSent?: () => void;
   onLibrary: () => void; workspace?: WorkspaceChat;  // flow = "@workspace" then
   library?: LibraryChat;  // flow = "@library" then
 }) {
@@ -148,6 +189,12 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
   const [cost, setCost] = useState(0);
   const [turn, setTurn] = useState<{ n: number; max: number } | null>(null);
   const abort = useRef<AbortController | null>(null);
+  // files attached to the next message: uploaded at once into this conversation's folder
+  const [att, setAtt] = useState<Attached[]>([]);
+  const [attBusy, setAttBusy] = useState(0);
+  const [attErr, setAttErr] = useState<string | null>(null);
+  const [drag, setDrag] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const docRef = useRef(doc);
   docRef.current = doc;
   // saved commands: a message + instructions sent with it (the active one goes with the next send)
@@ -176,10 +223,32 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
     try {
       const c = await api.chat(flow, id);
       atEnd.current = true; setAway(false); setNewer(false); setChatId(c.id); setTitle(c.title); setItems(c.items as Item[]); setSession(c.session_id);
-      setCost(c.cost); setActive(null);
+      setCost(c.cost); setActive(null); setAtt([]); setAttErr(null);
     } catch (e) { push({ kind: "error", text: errorText(e, t) }); }
   };
-  const newChat = () => { atEnd.current = true; setAway(false); setNewer(false); setChatId(newChatId()); setTitle(""); setItems([]); setSession(null); setCost(0); };
+  const newChat = () => { atEnd.current = true; setAway(false); setNewer(false); setChatId(newChatId()); setTitle(""); setItems([]); setSession(null); setCost(0); setAtt([]); setAttErr(null); };
+  const attach = async (list: File[]) => {
+    setAttErr(null);
+    if (!list.length) return;
+    if (att.length + list.length > MAX_FILES) { setAttErr(t("chat.attachTooMany", { n: String(MAX_FILES) })); return; }
+    for (const f of list) {
+      const mb = f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf") ? MAX_PDF_MB : MAX_MB;
+      if (f.size > mb * 1024 * 1024) { setAttErr(t("chat.attachTooBig", { name: f.name, mb: String(mb) })); continue; }
+      setAttBusy((n) => n + 1);
+      try {
+        const r = await fetch(`/api/chats/${encodeURIComponent(flow)}/${chatId}/files?name=${encodeURIComponent(f.name || "pasted.png")}`, {
+          method: "PUT", body: f, headers: { "X-Flow-Editor": "1" } });
+        if (!r.ok) {
+          let why = r.statusText;
+          try { why = (await r.json()).detail ?? why; } catch { /* not JSON */ }
+          throw new Error(why);
+        }
+        const got = (await r.json()) as Attached;
+        setAtt((p) => p.some((x) => x.file === got.file) ? p : [...p, got]);
+      } catch (e) { setAttErr(t("chat.attachFailed", { name: f.name, error: errorText(e, t) })); }
+      finally { setAttBusy((n) => n - 1); }
+    }
+  };
   useEffect(() => {  // the flow's last conversation, if there is one
     api.chats(flow).then((cs) => { if (cs.length) openChat(cs[0].id); }).catch(() => undefined);
   }, [flow]); // eslint-disable-line react-hooks/exhaustive-deps -- once per flow (Chat is keyed by flow)
@@ -228,21 +297,24 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
   const push = (it: Item) => setItems((p) => [...p, it]);
   const setB = (b: boolean) => { setBusy(b); onBusy(b); };
 
-  const send = async (text: string) => {
-    const msg = text.trim();
-    if (!msg || busy) return;
+  const send = async (text: string, run?: RunRef) => {
+    const files = att;
+    const msg = text.trim() || (files.length ? t("chat.lookAtFiles") : "");
+    if (!msg || busy || attBusy) return;
     setInput("");
+    setAtt([]); setAttErr(null);
     const cmd = active;
     setActive(null);
     atEnd.current = true;  // a sent message is read at the end, with its answer
-    push({ kind: "user", text: msg, cmd: cmd?.name });
+    push({ kind: "user", text: msg, cmd: cmd?.name, ...(files.length ? { files } : {}), ...(run ? { run } : {}) });
     pending.current = true;
     setTurn(null);
     setB(true);
     const ctrl = new AbortController();
     abort.current = ctrl;
     try {
-      const base = { message: msg, session_id: session, lang, command: cmd?.id ?? null };
+      const base = { message: msg, session_id: session, lang, command: cmd?.id ?? null,
+        chat_id: chatId, files: files.map((f) => f.file), ...(run && !library ? { run } : {}) };
       const url = library ? "/api/assist/library" : workspace ? "/api/assist/workspace" : "/api/assist";
       const r = await fetch(url, {
         method: "POST", signal: ctrl.signal,
@@ -299,9 +371,21 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
     onFirstSent?.();
     send(t("new.firstMessage", { goal: first.text }));
   }, [first, doc]);  // eslint-disable-line react-hooks/exhaustive-deps -- once per goal
+  // a question about a run: sent once, when nothing else is being sent
+  const sentAsk = useRef<number | null>(null);
+  useEffect(() => {
+    if (!ask || sentAsk.current === ask.nonce || busy) return;
+    sentAsk.current = ask.nonce;
+    onAskSent?.();
+    send(ask.text, ask.run);
+  }, [ask, busy]);  // eslint-disable-line react-hooks/exhaustive-deps -- once per question
 
   return (
-    <div className="chat">
+    <div className={`chat${drag ? " drag" : ""}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false); }}
+      onDrop={(e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); setDrag(false); attach([...e.dataTransfer.files]); }}>
+      {drag && <div className="chat-drop" aria-hidden="true">{t("chat.dropHere")}</div>}
       <div ref={log} onScroll={onScroll} className="chat-log" role="log" aria-live="polite" aria-label={t("chat.logLabel")}>
         {items.length === 0 && (
           <div className="chat-empty">
@@ -332,6 +416,7 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
           : it.kind === "user" ? (
             <div key={i} className="chat-msg user">
               {it.cmd && <span className="cmd-used">⌘ {it.cmd}</span>}
+              {(it.files || it.run) && <Files flow={flow} chat={chatId} files={it.files ?? []} run={it.run} />}
               <Rich text={it.text} />
               <button className="cmd-save-msg" title={t("cmd.saveFromMessage")} aria-label={t("cmd.saveFromMessage")}
                 onClick={() => saveCommand(it.text)}>☆</button>
@@ -351,13 +436,23 @@ export function Chat({ flow, lang, doc, apply, onBusy, onLibrary, workspace, lib
             <button className="small" onClick={() => setActive(null)} title={t("cmd.detach")} aria-label={t("cmd.detach")}>✕</button>
           </div>)}
         {cmdError && <span className="field-err">{cmdError}</span>}
+        {(att.length > 0 || attBusy > 0) && <div className="chat-att">
+          <Files flow={flow} chat={chatId} files={att} onRemove={(f) => setAtt((p) => p.filter((x) => x.file !== f.file))} />
+          {attBusy > 0 && <span className="muted small" role="status">{t("chat.attaching")}</span>}
+        </div>}
+        {attErr && <span className="field-err small" role="alert">{attErr}</span>}
         <div className="chat-row">
-          <textarea rows={3} value={input} placeholder={t("chat.placeholder")} aria-label={t("chat.inputLabel")}
+          <button type="button" className="small chat-attach" onClick={() => picker.current?.click()} disabled={busy}
+            title={t("chat.attachTitle")} aria-label={t("chat.attachLabel")}><Icon id="paperclip" size={16} /></button>
+          <input ref={picker} type="file" multiple hidden accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.log,.txt,.md,.json,.yaml,.yml,.csv,.xml,.py,.ts,.tsx,.js"
+            onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          <textarea rows={3} value={input} placeholder={t("chat.placeholderFiles")} aria-label={t("chat.inputLabel")}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length) { e.preventDefault(); attach(fs); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} />
           {busy
             ? <button className="small danger" onClick={() => abort.current?.abort()}>{t("chat.stop")}</button>
-            : <button className="small primary" disabled={!input.trim()} onClick={() => send(input)}>{t("chat.send")}</button>}
+            : <button className="small primary" disabled={(!input.trim() && !att.length) || attBusy > 0} onClick={() => send(input)}>{t("chat.send")}</button>}
         </div>
         <div className="chat-actions">
           <span className="muted small">{cost > 0 ? t("chat.cost", { cost: cost.toFixed(3) }) : ""}</span>

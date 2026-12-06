@@ -172,6 +172,17 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   `.claude/worktrees` (`ws_files.skipped`; still readable by path), a file is found once; `secret_file` names (`.env*` except
   examples, keys, credential files) refused; text masked with `claude_sessions.mask`; pieces of
   `PIECE`; the audit keeps only the length of a search query.
+  **Runs and attachments.** `editor/run_reader.py` gives the flow assistant (its flow's runs and
+  its subflows') and the Board assistant (every run of the workspace) `view_runs`, `view_run`
+  (summary per step with errors; with `step` the step's log in pieces + outputs) and
+  `view_run_file`, read-only and masked; the bodies' `run: {id, step}` adds `[Run attached: …]`
+  (`assistant.run_header`) — the Run panel's / Board's "Ask the assistant" on a failed run or
+  step sends it at once (`Chat` `ask`). `editor/chat_files.py` + `api/chat_files.py`: files
+  attached to a message (`PUT /api/chats/{flow}/{id}/files`, `person_only`; type from the bytes:
+  PNG/JPEG/GIF/WebP, PDF, UTF-8 text; 5 per message, 5 MB, PDF 10 MB) kept in
+  `runs/chats/<flow>/<id>.files/`, removed with the chat; the bodies' `chat_id` + `files` become
+  content blocks (`image`, `document`, masked text) in one streamed user message
+  (`chat_files.user_turn`). `Chat.tsx`: 📎, paste, drop, chips, thumbnails in the history.
   `validation.unused_inputs` gives the `warnings` of a validation (a flow input no agent declares
   and the task does not name; editor: ⚠ in the Problems tab, not an error). Both assistants stream through
   `assistant.stream`: `turn` events (n of `MAX_TURNS` = 60) and, at the limit, a `done` with
@@ -217,7 +228,11 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   written) and `changes` (files that differ since; a file dirty before only when the run changed it
   again); `GET /api/runs/{input}/changes`, editor `RunChanges.tsx` + `diffLines.ts`.
   `GET /api/runs/{input}/files` and `/file?path=` (only `files/`, `outputs/`, `inputs/`; type from
-  the bytes; SVG/HTML as text; nosniff + sandbox CSP); `OutputViewer` shows images, videos, code.
+  the bytes; SVG as `image/svg+xml` only when it starts like one, with a CSP that runs and loads
+  nothing; HTML as text; nosniff + sandbox CSP); `OutputViewer` shows images, videos, code, and
+  moves through an output's files (`items`, ← →, zoom, new tab). `runFiles.ts`: `filesOf`,
+  the gate order (`placeOf`/`orderGate`: questions · files · text, data folded), `splitFileNames`
+  (run file names in Markdown become links: `FileLinksCtx` in `Markdown.tsx`, set by `RunPanel`).
   `tools/preview.py` (`preview.screenshot`, write_local; the hook checks `agent` like `io`): the
   workspace's `preview.url` (localhost only) headless, a PNG in `runs/<id>/files/<agent>/` and the
   console errors; the page stays on its origin. The editor CSP allows framing/connecting only
@@ -458,6 +473,10 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   in-memory keyring.
 
 ## SDK (verified against claude-agent-sdk 0.2.185 / CLI 2.1.328)
+Every session goes through `sdk_session.query`: a system prompt over `INLINE_MAX` (8,000 chars)
+goes to `runs/.prompts/<hash>.md` as `--system-prompt-file` (the SDK puts a text prompt on the
+command line, and Windows refuses lines over 32,767 chars with WinError 206, which the SDK
+reports as "Claude Code not found"). The skills index shows 60 chars per description.
 Delegation: the `Agent` tool (`Task` is an alias). `@tool` returns `{"content": [...], "is_error"?}`.
 Subagents accept MCP tools by their full name `mcp__server__tool`.
 

@@ -167,7 +167,7 @@ def test_options_are_locked_down():
 def test_endpoint_streams_in_the_workspace_of_the_cookie(tmp_path, monkeypatch):
     seen: dict = {}
 
-    async def fake_chat(message, session_id=None, lang=None, command=None):
+    async def fake_chat(message, session_id=None, lang=None, command=None, **_):
         seen.update(message=message, ws=workspaces.current().name, lang=lang)
         yield {"type": "text", "text": "Hello"}
         yield {"type": "done", "proposals": []}

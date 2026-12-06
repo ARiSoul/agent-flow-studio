@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock, query
+from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
 
 from . import workspaces
 from .builder import FlowError, load_flow, load_spec
@@ -32,6 +32,7 @@ from .extensions import LOADED
 from .hooks import DELEGATION_TOOLS
 from .messages import MsgError
 from .orchestrator import run_flow
+from .sdk_session import query
 from .tools import io as io_tool
 
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")

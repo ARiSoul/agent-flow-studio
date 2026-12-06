@@ -66,8 +66,21 @@ class FlowBody(BaseModel):
     force: bool = False  # save even with problems (the person confirmed); secrets never
 
 
-class AssistBody(BaseModel):
+class RunRef(BaseModel):
+    """A run (and a step of it) attached to an assistant message."""
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")
+    step: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,40}$")
+
+
+class Attachments(BaseModel):
+    """Files attached to the message (stored names in its conversation, chat_files)."""
+    chat_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{8,32}$")
+    files: list[str] = Field(default_factory=list, max_length=5)
+
+
+class AssistBody(Attachments):
     flow: str
+    run: RunRef | None = None
     message: str = Field(min_length=1, max_length=20_000)
     spec: dict[str, Any]
     prompts: dict[str, str] = Field(default_factory=dict)
@@ -76,7 +89,8 @@ class AssistBody(BaseModel):
     command: str | None = Field(default=None, pattern=r"^[a-z0-9]{6,32}$")  # saved command used
 
 
-class WsAssistBody(BaseModel):
+class WsAssistBody(Attachments):
+    run: RunRef | None = None
     message: str = Field(min_length=1, max_length=20_000)
     session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,80}$")
     lang: str | None = Field(default=None, max_length=10)

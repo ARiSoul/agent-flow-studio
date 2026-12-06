@@ -44,7 +44,6 @@ from claude_agent_sdk import (
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
-    query,
 )
 
 from . import pricing
@@ -67,6 +66,7 @@ from .connections import actions as conn_actions
 from .connections.client import ConnectorError
 from .connections.web import pick
 from .hooks import DELEGATION_TOOLS, make_guard, make_hooks
+from .sdk_session import query
 from .tools import context as context_tool
 from .tools import io as io_tool
 from .trace import error_text, tool_detail

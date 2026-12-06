@@ -26,7 +26,7 @@ const keyLine = (e: Ev, cls: string, bad: boolean) => bad || /(err|gate)/.test
   || ["approval", "approval_result", "question", "answer", "assumption", "tool_error", "error", "retry", "paused"].includes(e.type);
 
 export function StepsList({ spec, steps, events, span, now, running, reveal, focus, graph, askable, model, inputsOf, promptOf,
-  onToolCall, onCanvas, onRunFrom, onAsk, onOutput, onLink, onClaude, onPause, onLog }: {
+  onToolCall, onCanvas, onRunFrom, onAsk, onOutput, onLink, onClaude, onPause, onLog, onAskError }: {
   spec: FlowRaw; steps: Step[]; events: Ev[]; span: [number, number] | null; now: number; running: boolean;
   /** A step to open and bring into view (a canvas click, a link): its nonce changes each time. */
   reveal: { node: string; nonce: number } | null;
@@ -46,6 +46,8 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
   onPause?: (node: string) => void;
   /** Show this step's lines in the Log (filtered to it). */
   onLog?: (node: string) => void;
+  /** Ask the flow's assistant why this failed step failed (it reads the run). */
+  onAskError?: (node: string) => void;
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
@@ -151,7 +153,9 @@ export function StepsList({ spec, steps, events, span, now, running, reveal, foc
                 </div>);
             })()}
             {s.error && <div className="rp-err">{s.error}
-              {s.transient && s.state === "failed" && <div className="rp-transient">{t(s.wroteNoRetry ? "rp.transientWrote" : "rp.transient")}</div>}</div>}
+              {s.transient && s.state === "failed" && <div className="rp-transient">{t(s.wroteNoRetry ? "rp.transientWrote" : "rp.transient")}</div>}
+              {s.state === "failed" && onAskError && <div><button type="button" className="small rp-ask" title={t("rp.askAssistantTitle")}
+                onClick={() => onAskError(s.node)}>✦ {t("rp.askAbout", { step: s.node })}</button></div>}</div>}
             {s.decision && (
               <div className="small"><b>{i18n.tOr(`run.decision.${s.decision.decision}`, s.decision.decision)}</b>
                 {s.decision.waited !== undefined && <span className="muted"> · {t("rp.decidedAfter", { t: duration(s.decision.waited) || "0 s" })}</span>}

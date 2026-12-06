@@ -39,9 +39,13 @@ from .assistant import (
     _contract_fields,
     _workspace_info,
     normalize_lang,
+    run_header,
     stream,
     with_command,
 )
+from .chat_files import user_turn
+from .run_reader import READ_ONLY as RUN_READ_ONLY
+from .run_reader import run_tools
 from .validation import _validate
 from .ws_files import file_tools
 from .yaml_io import spec_to_data
@@ -378,8 +382,8 @@ def system_prompt(lang: str | None = None) -> str:
 
 
 def build_options(props: Proposals, session_id: str | None,
-                  lang: str | None = None) -> ClaudeAgentOptions:
-    tools = props.tools()
+                  lang: str | None = None, extra: list[Any] | None = None) -> ClaudeAgentOptions:
+    tools = [*props.tools(), *(extra or [])]
     allowed = [f"mcp__{SERVER}__{t.name}" for t in tools]
     return ClaudeAgentOptions(
         system_prompt=system_prompt(lang),
@@ -397,12 +401,17 @@ def build_options(props: Proposals, session_id: str | None,
 
 
 async def chat(message: str, session_id: str | None = None, lang: str | None = None,
-               command: Any = None) -> AsyncIterator[dict[str, Any]]:
-    """Events: text, tool, turn, done (with the proposals) or error."""
+               command: Any = None, runner: Any = None, run: dict[str, Any] | None = None,
+               files: list[dict[str, Any]] | None = None) -> AsyncIterator[dict[str, Any]]:
+    """Events: text, tool, turn, done (with the proposals) or error. `runner` gives the run
+    tools (every run of the workspace); `run` attaches a run; `files` the person's attachments."""
     props = Proposals()
     ws = workspaces.current()
-    prompt = with_command(f"[Workspace open in the Board: {ws.name}]", message, command)
-    async for ev in stream(prompt, build_options(props, session_id, lang), SERVER, READ_ONLY_TOOLS,
+    extra = run_tools(runner, None) if runner is not None else []
+    prompt = with_command(f"[Workspace open in the Board: {ws.name}]{run_header(run)}", message,
+                          command)
+    async for ev in stream(user_turn(prompt, files), build_options(props, session_id, lang, extra),
+                           SERVER, READ_ONLY_TOOLS | RUN_READ_ONLY,
                            lambda _: {"proposals": [{k: v for k, v in x.items() if k != "after"}
                                                     for x in props.items.values()]}):
         yield ev

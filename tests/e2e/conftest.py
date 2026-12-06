@@ -100,6 +100,11 @@ class FakeModel:
         # and the agent records what it decided with io.note_assumption
         self.asks: dict[str, tuple[str, list[str]]] = {}
         self.answers: list[str] = []
+        # agent -> an error its session raises at once (a failed step, never retried)
+        self.crash: dict[str, str] = {}
+        # agent -> the outputs it saves, as set_output would (files as {filename, content}),
+        # instead of the plain values of its flow's types
+        self.values: dict[str, dict[str, Any]] = {}
 
     async def __call__(self, prompt: str, options: Any):
         found = AGENT.search(prompt)
@@ -107,6 +112,8 @@ class FakeModel:
         rid = RUN_ID.search(prompt).group(1)
         self.calls.append({"agent": agent, "resume": options.resume})
         sid = options.resume or f"s-{agent}-{len(self.calls)}"
+        if agent in self.crash:
+            raise RuntimeError(self.crash[agent])
         yield AssistantMessage(content=[TextBlock(f"{agent} is working")], model="m",
                                session_id=sid)
         for n in range(self.chatter.get(agent, 0)):
@@ -144,7 +151,10 @@ class FakeModel:
         spec = io_tool.spec_for(rid)
         given = OUTPUTS.get(agent, {})
         declared = spec.agents[agent].outputs if spec and agent in spec.agents else {}
-        if spec is None or spec.name in OWN_FLOWS:  # the values above, strictly (a renamed output fails)
+        if agent in self.values:
+            for k, v in self.values[agent].items():
+                io_tool.store_output(spec, rid, agent, k, v)
+        elif spec is None or spec.name in OWN_FLOWS:  # the values above, strictly (a renamed output fails)
             for k, v in given.items():
                 io_tool.store_output(spec, rid, agent, k, v)
         else:  # an agent of another flow (the game workspace): a plain value for each output

@@ -58,7 +58,7 @@ def test_api(client: TestClient, monkeypatch):
 
     seen = {}
 
-    async def fake_chat(message, flow, spec, prompts, session_id=None, lang=None, command=None):
+    async def fake_chat(message, flow, spec, prompts, session_id=None, lang=None, command=None, **_):
         seen["command"] = command
         yield {"type": "done"}
 

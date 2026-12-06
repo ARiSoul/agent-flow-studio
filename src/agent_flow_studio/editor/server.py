@@ -26,6 +26,7 @@ from ..builder.catalog import BUILTIN_SERVERS, BUILTIN_TOOLS, CONTRACTS, MODELS
 from ..builder.compile import flows_dir, model_ref
 from ..config import settings
 from ..providers import summary as provider_summary
+from .api import chat_files as chat_files_routes
 from .api import connectors as connectors_routes
 from .api import flows as flows_routes
 from .api import providers as providers_routes
@@ -149,6 +150,7 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
     workspaces_routes.register(app, ctx)
     studio_routes.register(app, ctx)
     skills_routes.register(app, ctx)
+    chat_files_routes.register(app, ctx)
 
     if (STATIC / "index.html").is_file():
         app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")

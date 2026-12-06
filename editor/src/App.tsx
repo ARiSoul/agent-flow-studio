@@ -7,7 +7,7 @@ import { clampSize, DEFAULT_SIZES, loadSizes, saveSizes, Splitter, type PanelSiz
 import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
 import { ArrangeCtx, ARRANGE_ICON } from "./arrange.ts";
 import { api } from "./api";
-import { Chat } from "./Chat";
+import { Chat, type RunRef } from "./Chat";
 import { Connections } from "./Connections";
 import { Providers } from "./Providers";
 import { StudioWindow } from "./StudioWindow";
@@ -343,6 +343,8 @@ function Editor() {
   useEffect(() => { remeasure(nodes.map((n) => n.id)); }, [arrangeMode]); // eslint-disable-line react-hooks/exhaustive-deps -- only when it changes
   const { menuAt, nodeMenu, edgeMenu, paneMenu, arrange, arrangeMenu, fromKeyboard, onCanvasKey } = useCanvasMenus({ ...ctx, addNode, addPort, copyNode, detachFromLibrary, duplicateNode, libState, modelGrid, pasteNode, renameDialog, requestRun, saveToLibrary, showProps, updateFromLibrary });
   const { confirmDiscard, switchFlow, createFlow, deleteFlow, moveFlow, newFlowWindow, assistGoal, clearGoal } = useFlowFiles(ctx);
+  // "Ask the assistant" on a failed run: the chat opens and sends the question with the run
+  const [askRun, setAskRun] = useState<{ flow: string; text: string; run: RunRef; nonce: number } | null>(null);
   if (!catalog) return <div className="loading">{t("app.loading")}</div>;
   const currentFlow = flows.find((f) => f.name === current);
   const errors = shownVal?.errors ?? [];
@@ -611,6 +613,7 @@ function Editor() {
         {doc && current && <div className="right-body" hidden={right !== "chat"}>
           <Chat key={current} flow={current} lang={lang} doc={doc} onBusy={setAssistBusy}
             first={assistGoal?.flow === current ? assistGoal : null} onFirstSent={clearGoal}
+            ask={askRun?.flow === current ? askRun : null} onAskSent={() => setAskRun(null)}
             onLibrary={() => api.library().then(setLibrary).catch((e) => flash(String(e), true))} apply={(d) => {
             const n = ensureLayout(d, nodeStyle);
             update((x) => { x.spec = n.spec; x.prompts = n.prompts; });
@@ -620,6 +623,11 @@ function Editor() {
           <RunPanel key={current} flow={current} doc={doc} dirty={dirty} mock={catalog.mock} onTrace={setTrace} request={runReq}
             focus={sel?.kind === "node" ? sel.id : null} onFocusNode={(id) => setSel({ kind: "node", id })} onAttention={setRunNeeds}
             onRunState={setRunState} onSave={save} problems={errors.length}
+            onAskAssistant={(run) => {
+              setAskRun({ flow: current, run, nonce: Date.now(),
+                text: run.step ? t("rp.askStepMessage", { step: run.step }) : t("rp.askMessage") });
+              setRight("chat");
+            }}
             onProblems={() => { setTab("problems"); togglePanel("bottom", true); }}
             onRetrySetting={() => {  // the retry card's link: Properties of the flow, at its Retry field
               setSel(null); setRight("props");

@@ -25,7 +25,7 @@ from . import claude_sessions
 
 SKILL_FILE = "SKILL.md"
 MAX_DESCRIPTION = 1_000  # kept (masked) for search; the prompt shows PROMPT_DESCRIPTION
-PROMPT_DESCRIPTION = 120
+PROMPT_DESCRIPTION = 60
 MAX_FILE = 500_000
 MAX_PER_SOURCE = 300
 

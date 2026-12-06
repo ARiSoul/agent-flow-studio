@@ -21,7 +21,7 @@ import { SearchScope } from "./Section";
 import { useDialog } from "./Dialog";
 import { Splitter } from "./Splitter";
 import { useWorkspaceActions, WorkspaceSettings, wsErrorText } from "./Workspaces";
-import { Chat } from "./Chat";
+import { Chat, type RunRef } from "./Chat";
 import { RUN_GLYPH, typeTag } from "./nodes";
 import { NODE_W } from "./model";
 import { useProd } from "./envKind";
@@ -455,7 +455,9 @@ function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: Worksp
 }
 
 /** What needs the person (failed, waiting, broken) and the recent runs: the side panel's first tab. */
-function Overview({ ws, flows, reload, ...a }: { ws: WorkspaceNow; flows: BoardFlow[] | null; reload: number }
+function Overview({ ws, flows, reload, onAsk, ...a }: { ws: WorkspaceNow; flows: BoardFlow[] | null; reload: number;
+  /** Ask the workspace assistant about a failed run (none in the studio's own workspace). */
+  onAsk?: (flow: string, run: string) => void }
   & Pick<BoardActions, "onOpenRun" | "onFix">) {
   const { t, lang } = useI18n();
   const rf = useReactFlow();
@@ -513,7 +515,11 @@ function Overview({ ws, flows, reload, ...a }: { ws: WorkspaceNow; flows: BoardF
                 ? <button className="small" aria-label={t("board.fixFlow", { title: f.title })} onClick={() => a.onFix(f.name)}>{t("board.fixInEditor")}</button>
                 : tone === "warn"
                   ? <button className="small board-needs-btn" aria-label={t("board.needsYouFlow", { title: f.title })} onClick={() => a.onOpenRun(f.name, r!.input)}>{t("board.answer")}</button>
-                  : <button className="small" aria-label={t("board.viewRunOf", { title: f.title })} onClick={() => a.onOpenRun(f.name, r!.input)}>{t("board.viewRun")}</button>}
+                  : <>
+                    <button className="small" aria-label={t("board.viewRunOf", { title: f.title })} onClick={() => a.onOpenRun(f.name, r!.input)}>{t("board.viewRun")}</button>
+                    {onAsk && <button className="small" aria-label={t("board.askAbout", { title: f.title })} title={t("rp.askAssistantTitle")}
+                      onClick={() => onAsk(f.name, r!.input)}>✦ {t("rp.askAssistant")}</button>}
+                  </>}
             </li>);
         })}
       </ul>
@@ -585,7 +591,12 @@ function BoardView({ ws, flash, onSaved, side, onSide, onConnectors, onCatalog, 
   };
   const studio = ws.name === "studio";
   const tabs = [["overview", t("board.overview")], ["settings", t("board.tabSettings")], ["assistant", t("tabs.assistant")]] as const;
-  const overview = <Overview ws={ws} flows={flows} reload={ctxKey} onOpenRun={acts.onOpenRun} onFix={acts.onFix} />;
+  const [ask, setAsk] = useState<{ text: string; run: RunRef; nonce: number } | null>(null);
+  const overview = <Overview ws={ws} flows={flows} reload={ctxKey} onOpenRun={acts.onOpenRun} onFix={acts.onFix}
+    onAsk={ws.name === "studio" ? undefined : (flow, run) => {
+      setAsk({ run: { id: run, flow }, nonce: Date.now(), text: t("board.askMessage", { flow }) });
+      setTab("assistant");
+    }} />;
   return (
     <div className="board" style={{ "--insp-w": `${side}px` } as CSSProperties}>
       <div className="board-canvas">
@@ -612,6 +623,7 @@ function BoardView({ ws, flash, onSaved, side, onSide, onConnectors, onCatalog, 
             </div>
             <div className="board-chat" hidden={tab !== "assistant"}>
               <Chat key={ws.name} flow="@workspace" lang={lang} onBusy={setBusy} onLibrary={() => undefined}
+                ask={ask} onAskSent={() => setAsk(null)}
                 workspace={{
                   onApplied: (p) => {
                     if (p.kind === "workspace") { onSaved(); setSetKey((k) => k + 1); setCtxKey((k) => k + 1); }
