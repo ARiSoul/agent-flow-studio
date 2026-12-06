@@ -259,3 +259,12 @@ button.primary:disabled, button.primary[aria-disabled="true"] { background: var(
 .canvas-tools .arrange-split .arrange-more { min-width: 28px; }
 .canvas-tools .arrange-icon { color: var(--accent); font-weight: 700; }
 .canvas-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* a read-only Claude Code flow: why it cannot be edited (over the canvas, under its tools) */
+.cc-readonly { position: absolute; top: 52px; left: 8px; right: 8px; z-index: 5; padding: 8px 12px; max-width: 760px;
+  background: var(--human-soft); color: var(--text); border: 1px solid var(--human); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; }
+.cc-readonly .cc-reason { color: var(--muted); }
+/* "Changed in Claude Code": one diff per owned part */
+.cc-conflict-body { padding: 12px 16px 16px; overflow: auto; }
+.cc-conflict-body > p { margin: 0 0 8px; }
+.cc-conflict .cc-part { margin: 10px 0; }
+.cc-conflict .cc-part-title { font-size: 13px; margin: 0 0 4px; }

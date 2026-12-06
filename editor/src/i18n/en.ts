@@ -2444,6 +2444,27 @@ export const en = {
   "insp.maxRunsMeta": "up to {n} runs",
   "insp.nParallel": "{n} in parallel",
   "insp.empty": "empty",
+  // ---- Claude Code flows (open, save, watch, conflict)
+  "cc.tag": "Claude Code",
+  "cc.clashTitle": "Another flow is already named {name}: rename one of them to open this one",
+  "cc.copyPath": "Copy the skill's path",
+  "cc.pathCopied": "Path copied",
+  "cc.saved": "Saved the files of {name}",
+  "cc.readOnlyTitle": "Read-only.",
+  "cc.readOnly": "The flow block of this skill does not read, so the studio shows its last good version and cannot save it. Fix the file in Claude Code or in a text editor: the studio reloads it when it changes.",
+  "cc.readOnlyNoSave": "This Claude Code flow is read-only: fix its SKILL.md first.",
+  "cc.conflictTitle": "Changed in Claude Code",
+  "cc.conflictIntro": "The files of this flow changed on the disk, and you have edits here that are not saved.",
+  "cc.diffLegend": "− your version · + the version on the disk",
+  "cc.onlyPlaces": "Only the positions of the steps are different.",
+  "cc.partFlow": "The flow (title, inputs, steps and links)",
+  "cc.partStep": "Step {name}",
+  "cc.discard": "Discard my edits",
+  "cc.keep": "Keep mine and save over it",
+  "cc.keepTitle": "Save over the changes on the disk?",
+  "cc.keepMessage": "The changes made in Claude Code to these parts will be lost: {parts}. The files get your version.",
+  "cc.keepOnlyPlaces": "The positions of the steps on the disk will be lost. The files get your version.",
+  "cc.keepOk": "Save over it",
 };
 
 export type Messages = typeof en;

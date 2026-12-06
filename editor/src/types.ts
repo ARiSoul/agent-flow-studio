@@ -201,6 +201,8 @@ export interface FlowRaw {
 export interface Doc {
   spec: FlowRaw;
   prompts: Record<string, string>;
+  /** A Claude Code flow: what the view of its files holds besides the spec (ccFlow.ts). */
+  side?: import("./ccFlow.ts").CCSide;
 }
 
 export interface FlowError {
@@ -411,6 +413,9 @@ export interface FlowSummary {
   error?: string;
   location?: string;  // "local" (flows/) or an extension
   public?: boolean;  // git would publish it (flows/ entries not ignored)
+  kind?: "studio" | "claude-code";  // a Claude Code flow: a skill with a yaml flow block
+  root?: string;  // the workspace root of a Claude Code flow
+  clash?: boolean;  // a second flow with a name already listed: it cannot be opened
 }
 
 export interface TemplateParam {

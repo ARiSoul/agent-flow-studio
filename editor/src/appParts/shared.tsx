@@ -11,6 +11,7 @@ import type { T } from "../i18n";
 import type { MenuState } from "../ContextMenu";
 import type { RunRequest, Trace } from "../RunPanel";
 import type { NodeStyle } from "../model";
+import type { CCState } from "../ccFlow";
 import type { Catalog, Doc, FlowSummary, FlowTemplate, LibraryAgent, Selection, Validation } from "../types";
 
 /** A copied node (in memory, for paste and duplicate). */
@@ -70,6 +71,10 @@ export interface EditorCtx {
   setCurrent: Dispatch<SetStateAction<string | null>>;
   doc: Doc | null;
   setDoc: Dispatch<SetStateAction<Doc | null>>;
+  /** The doc as last saved or read (JSON): `dirty` compares with it. */
+  setSaved: Dispatch<SetStateAction<string>>;
+  /** The open Claude Code flow (null for studio flows); its `side` is `doc.side`. */
+  cc: CCState | null;
   sel: Selection;
   setSel: Dispatch<SetStateAction<Selection>>;
   val: Validation | null;

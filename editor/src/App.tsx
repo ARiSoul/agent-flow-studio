@@ -34,6 +34,8 @@ import { useNodeActions } from "./appParts/nodeActions";
 import { useLibraryActions } from "./appParts/libraryActions";
 import { useCanvasMenus } from "./appParts/menus";
 import { useFlowFiles } from "./appParts/flowFiles";
+import { useCCFiles } from "./appParts/ccFiles";
+import { ccKeepSelection, listCC, mergeFlows } from "./ccFlow";
 import { FIT, firstView, freeSpot, linkAfter, withPlaceholderWarnings } from "./appParts/layoutHelpers";
 import { useCanvasHandlers } from "./appParts/canvasHandlers";
 import { useShortcuts } from "./appParts/shortcuts";
@@ -164,7 +166,8 @@ function Editor() {
   };
 
   // ---- load
-  const refreshFlows = useCallback(() => api.flows().then(setFlows), []);
+  // the studio's flows and the workspace's Claude Code flows, in one list
+  const refreshFlows = useCallback(() => Promise.all([api.flows(), listCC()]).then(([s, c]) => setFlows(mergeFlows(s, c))), []);
   useEffect(() => {
     api.catalog().then(setCatalog).catch((e) => flash(String(e), true));
     refreshFlows().then(() => undefined);
@@ -182,37 +185,50 @@ function Editor() {
     }
     let last: string | null = null;
     try { last = localStorage.getItem(LAST_FLOW_KEY); } catch { /* storage not available */ }
-    setCurrent(flows.some((f) => f.name === last) ? last : flows[0].name);
+    setCurrent(flows.some((f) => f.name === last && !f.clash) ? last : flows[0].name);
   }, [flows, current]);  // eslint-disable-line react-hooks/exhaustive-deps -- setters only
+  /** Shows a flow as read (keep: a reload from the disk keeps the selection and the view). */
+  const show = (d: Doc, v: Validation, keep: boolean) => {
+    setDoc(d);
+    setSaved(JSON.stringify(d));
+    setVal(v);
+    setSel((s) => (keep ? ccKeepSelection(s, d.spec) : null));
+    past.current = [];
+    future.current = [];
+    if (keep) return;
+    setTimeout(() => {
+      // the first view, from the flow's own layout (React Flow may still hold the previous flow)
+      const el = document.querySelector(".canvas");
+      const v = el ? firstView(d.spec, nodeStyle, el.clientWidth, el.clientHeight) : null;
+      if (v) rf.setViewport(v); else rf.fitView(FIT);
+    }, 50);
+  };
+  const ccFiles = useCCFiles({ dialog, dirty, doc, flash, nodeStyle, refreshFlows, setSaved, t, show });
   useEffect(() => {
     if (!current) return;
     try { localStorage.setItem(LAST_FLOW_KEY, current); } catch { /* storage not available */ }
-    api.load(current).then((r) => {
-      const d = ensureLayout({ spec: r.spec, prompts: r.prompts }, nodeStyle);
-      setDoc(d);
-      setSaved(JSON.stringify(d));
-      setVal(r);
-      setSel(null);
-      past.current = [];
-      future.current = [];
-      setTimeout(() => {
-        // the first view, from the flow's own layout (React Flow may still hold the previous flow)
-        const el = document.querySelector(".canvas");
-        const v = el ? firstView(d.spec, nodeStyle, el.clientWidth, el.clientHeight) : null;
-        if (v) rf.setViewport(v); else rf.fitView(FIT);
-      }, 50);
-    }).catch((e) => flash(String(e), true));
-  }, [current, rf]);
+    if (flows.find((f) => f.name === current && !f.clash)?.kind === "claude-code") {
+      ccFiles.open(current).catch((e) => flash(String(e), true));
+      return;
+    }
+    ccFiles.clear();
+    api.load(current).then((r) => show(ensureLayout({ spec: r.spec, prompts: r.prompts }, nodeStyle), r, false))
+      .catch((e) => flash(String(e), true));
+  }, [current, rf]);  // eslint-disable-line react-hooks/exhaustive-deps -- the flow list of this render
 
   // ---- validate (debounced) on every change
   useEffect(() => {
     if (!doc || !current) return;
-    const t = setTimeout(() => api.validate(current, tidy(doc)).then(setVal).catch(() => undefined), 400);
+    const t = setTimeout(() => (ccFiles.meta ? ccFiles.validate(current, doc) : api.validate(current, tidy(doc)))
+      ?.then(setVal).catch(() => undefined), 400);
     return () => clearTimeout(t);
-  }, [doc, current]);
+  }, [doc, current]);  // eslint-disable-line react-hooks/exhaustive-deps -- ccFiles of this render
 
-  // ---- changes with history
+  // ---- changes with history (none on a read-only Claude Code flow)
+  const locked = useRef(false);
+  locked.current = !!ccFiles.meta?.readOnly;
   const update = useCallback((fn: (d: Doc) => void, record = true) => {
+    if (locked.current) return;
     setDoc((prev) => {
       if (!prev) return prev;
       if (record) { past.current.push(prev); future.current = []; if (past.current.length > 200) past.current.shift(); }
@@ -236,6 +252,7 @@ function Editor() {
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!doc || !current) return false;
+    if (ccFiles.meta) return ccFiles.save();  // a Claude Code flow: its files, over the disk version
     try {
       let r = await api.save(current, tidy(doc));
       if (r.private_terms?.length) {
@@ -267,7 +284,7 @@ function Editor() {
       } else { setTab("problems"); togglePanel("bottom", true); flash(r.blocked_by_secret ? t("app.notSavedSecret") : t("app.notSaved"), true); }
     } catch (e) { flash(String(e), true); }
     return false;
-  }, [doc, current, refreshFlows, t]);
+  }, [doc, current, refreshFlows, t, ccFiles.meta]);  // eslint-disable-line react-hooks/exhaustive-deps -- ccFiles.save reads its latest state
 
   // other parts open the Connectors window with an event (the New flow window, say)
   useEffect(() => {
@@ -294,7 +311,7 @@ function Editor() {
   // what the parts in appParts/ use (see EditorCtx); later actions join it as they are made
   // the server's check plus one of the editor's own: a step still holding the placeholder prompt
   const shownVal = useMemo(() => withPlaceholderWarnings(val, doc, (agent) => t("warn.placeholderPrompt", { agent })), [val, doc, t]);
-  const ctx = { catalog, clip, copyAgent, current, dialog, dims, dirty, doc, flash, flows, kbMenu, library, nodeStyle, refreshFlows, remove, rf, sel, setCurrent, setDoc, setLibrary, setMenu, setRight, setRunReq, setSel, setView, showData, t, templates, trace, update, val: shownVal };
+  const ctx = { catalog, cc: ccFiles.cc, clip, copyAgent, current, dialog, dims, dirty, doc, flash, flows, kbMenu, library, nodeStyle, refreshFlows, remove, rf, sel, setCurrent, setDoc, setLibrary, setMenu, setRight, setRunReq, setSaved, setSel, setView, showData, t, templates, trace, update, val: shownVal };
   const { nodes, edges } = useCanvasGraph(ctx);
   const { onNodesChange, onEdgesChange, onDelete, isValidConnection, onConnect } = useCanvasHandlers({
     doc, update, setSel, setDims, nodeStyle, flash, t, showData });
@@ -396,7 +413,10 @@ function Editor() {
     }
     setRight("run");
   };
-  const flowMenu = (x: number, y: number) => setMenu({ x, y, title: current ?? "", items: [
+  const ccPath = ccFiles.meta?.skillPath;
+  const flowMenu = (x: number, y: number) => setMenu(ccPath ? { x, y, title: current ?? "", items: [
+    { label: t("cc.copyPath"), title: ccPath, onSelect: () => { navigator.clipboard?.writeText(ccPath).then(() => flash(t("cc.pathCopied"))).catch(() => flash(ccPath)); } },
+  ] } : { x, y, title: current ?? "", items: [
     ...(currentFlow ? [{ label: t("loc.menuItem", { place: currentFlow.public ? t("loc.public") : locLabel(t, currentFlow.location ?? "local") }), onSelect: moveFlow },
       { kind: "sep" as const }] : []),
     ...(current && guideHidden(current) ? [{ label: t("guide.showAgain"), onSelect: () => { setGuideHidden(current, false); setGuideOff((n) => n + 1); } }] : []),
@@ -426,7 +446,9 @@ function Editor() {
             {dirty && <span className="dirty-dot" aria-hidden="true" title={t("app.unsaved")} />}
             <select id="flow-select" value={current ?? ""} aria-label={t("app.flowLabel")} aria-describedby={dirty ? "flow-dirty" : undefined}
               onChange={(e) => switchFlow(e.target.value)}>
-              {flows.map((f) => <option key={f.name} value={f.name} title={f.name}>{f.title}{f.valid ? "" : " ⚠"}
+              {flows.map((f) => <option key={`${f.kind}:${f.name}`} value={f.clash ? "" : f.name} disabled={f.clash}
+                title={f.clash ? t("cc.clashTitle", { name: f.name }) : f.name}>{f.title}{f.valid ? "" : " ⚠"}
+                {f.kind === "claude-code" ? ` · ${t("cc.tag")}` : ""}
                 {f.public ? ` · ${t("loc.public")}` : f.location && f.location !== "local" && f.location !== "workspace" ? ` · ${f.location}` : ""}</option>)}
             </select>
             {dirty && <span id="flow-dirty" className="sr-only">{t("app.unsaved")}</span>}
@@ -434,7 +456,7 @@ function Editor() {
           <button className="tb-flowmenu" aria-label={t("app.flowActions")} title={t("app.flowActions")} aria-haspopup="menu" disabled={!current}
             onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); flowMenu(r.left, r.bottom + 2); }}>
             <span className="tb-flowmenu-text" aria-hidden="true">{t("app.flowMenu")} </span>▾</button>
-          {currentFlow && <button className="tb-loc" title={t("loc.moveTitle")} onClick={moveFlow}
+          {currentFlow && !ccFiles.meta && <button className="tb-loc" title={t("loc.moveTitle")} onClick={moveFlow}
             aria-label={t("loc.chipLabel", { place: currentFlow.public ? t("loc.public") : locLabel(t, currentFlow.location ?? "local") })}>
             <LocationBadge loc={currentFlow.location} isPublic={currentFlow.public} /></button>}
           <button className={`tb-status ${statusKind}`} data-status={statusKind} onClick={() => { setTab("problems"); togglePanel("bottom", true); }}>
@@ -506,6 +528,7 @@ function Editor() {
         }} />
       {windows}
       {newFlowWindow}
+      {ccFiles.conflictWindow}
     </div>
     </EnvKindContext.Provider>
   );
@@ -527,7 +550,7 @@ function Editor() {
           <ArrangeCtx.Provider value={arrangeMode}>
           <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={base}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onDelete={onDelete}
-            isValidConnection={isValidConnection}
+            isValidConnection={isValidConnection} nodesDraggable={!ccFiles.meta?.readOnly} nodesConnectable={!ccFiles.meta?.readOnly}
             onNodeContextMenu={(e, n) => {
               e.preventDefault();
               if (fromKeyboard() || n.id === CONTEXT_NODE || n.id === INPUTS_NODE) return;
@@ -545,7 +568,7 @@ function Editor() {
             }}
             onBeforeDelete={async ({ nodes: ns, edges: es }) => ({ nodes: ns.filter((n) => n.id !== doc.spec.start), edges: es })}
             onNodeDragStart={() => { if (doc) { past.current.push(doc); future.current = []; } }}
-            onPaneClick={() => setSel(null)} deleteKeyCode={["Delete", "Backspace"]}
+            onPaneClick={() => setSel(null)} deleteKeyCode={ccFiles.meta?.readOnly ? null : ["Delete", "Backspace"]}
             minZoom={0.2} maxZoom={2} proOptions={{ hideAttribution: true }}>
             <Background gap={20} />
             <Controls />
@@ -586,6 +609,8 @@ function Editor() {
           <button className={showData ? "on" : ""} aria-pressed={showData} onClick={toggleData}
             title={t("app.dataLinksTitle")}>{t("app.dataLinks")}</button>
         </div>}
+        {ccFiles.readOnlyReason !== null && <div className="cc-readonly" role="status">
+          <strong>{t("cc.readOnlyTitle")}</strong> {t("cc.readOnly")}{ccFiles.readOnlyReason && <> <span className="cc-reason">{ccFiles.readOnlyReason}</span></>}</div>}
         {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
       </main>
 
@@ -684,6 +709,7 @@ function Editor() {
       </div>
       {windows}
       {newFlowWindow}
+      {ccFiles.conflictWindow}
 
     </div>
     </EnvKindContext.Provider>
