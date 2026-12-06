@@ -23,7 +23,7 @@ import { LogView } from "./RunLog";
 import { download, fullTime, MoreMenu, OutputViewer, pretty, StatusChip, useCopy, viewItems, when } from "./RunParts";
 import { FileLinksCtx, type FileLinks } from "./Markdown";
 import { Results, useRunFiles, type Shown } from "./RunResults";
-import { agentDecisions } from "./runLines";
+import { agentDecisions, openQuestions } from "./runLines";
 import { attention as countNeeds, type Waiting } from "./attention";
 import { changedCount, ChangesView, useChanges } from "./RunChanges";
 import { PreviewView, usePreview } from "./RunPreview";
@@ -237,9 +237,10 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
 
   // an agent's questions (io.ask_person): the agent waits for the answer; a card hides while its
   // answer is on the way. The answer text shares `notes` (question ids never equal approval ids).
-  const answeredQ = new Set(events.filter((e) => e.type === "answer").map((e) => e.id as string));
+  // Only the ones an agent still waits on (`openQuestions`): a question of a step that ended or
+  // was resumed belongs to a session that is gone, and its answer would reach nobody.
   const questions = run?.status === "running" || run?.status === "gate"
-    ? events.filter((e) => e.type === "question" && !answeredQ.has(e.id as string) && !sent.has(e.id as string)) : [];
+    ? openQuestions(events).filter((e) => !sent.has(e.id as string)) : [];
   const answerQuestion = async (id: string, text: string | null) => {
     if (!run || sent.has(id)) return;
     setSent((s) => new Set(s).add(id));

@@ -444,6 +444,25 @@ def test_a_step_sent_back_by_a_person_gets_every_reply_and_its_last_round(tmp_pa
     assert "earlier/designer/guide.md" in last  # where its last round is, as a file
 
 
+def test_a_resumed_round_keeps_the_finished_round_before_it(tmp_path):
+    """Resume runs an interrupted round again: its few outputs must not replace the round the
+    person answered."""
+    def save(values):
+        io_tool._write_json(io_tool._io_path("k1", "d.json"), values)
+
+    save({"questions": "Which place?", "guide": "full guide"})
+    io_tool.keep_earlier("k1", "d", 2)
+    save({"mockups": ["v3.svg"]})  # round 3 was interrupted after one output
+    io_tool.keep_earlier("k1", "d", 2)  # resumed: round 3 again
+    assert io_tool.earlier("k1", "d")["outputs"] == {"questions": "Which place?",
+                                                     "guide": "full guide"}
+    assert set(io_tool.earlier_files("k1", "d")) == {"questions", "guide"}
+    save({"questions": "Which colour?"})  # round 3 finished: round 4 keeps it
+    io_tool.keep_earlier("k1", "d", 3)
+    assert io_tool.earlier("k1", "d") == {"round": 3, "outputs": {"questions": "Which colour?"}}
+    assert set(io_tool.earlier_files("k1", "d")) == {"questions"}
+
+
 def test_a_new_round_sees_its_questions_and_reads_long_outputs_in_pieces(tmp_path):
     """The last round's questions go whole into the new round's message; a long output is a
     file the agent reads in pieces (a large tool result would reach it only as a preview)."""
