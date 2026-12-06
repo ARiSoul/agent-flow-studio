@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { failure, relPath } from "../src/ccMove.ts";
 
 test("relPath shows a path from .claude on, with forward slashes", () => {
-  assert.equal(relPath("C:\repo\app\.claude\agents\a-b.md"), ".claude/agents/a-b.md");
+  assert.equal(relPath("C:\\repo\\app\\.claude\\agents\\a-b.md"), ".claude/agents/a-b.md");
   assert.equal(relPath("/x/y.md"), "/x/y.md");
 });
 
