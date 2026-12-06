@@ -281,4 +281,6 @@ export const serverPt: Record<string, string> = {
   "cc.key_twice": "só uma entrada pode ser a chave: {inputs}",
   "cc.stop_has_out": "{step} é uma porta de paragem: nada pode vir depois dela",
   "cc.name_taken": "outro fluxo já se chama {name}",
+  "cc.view_invalid": "{reason}",
+  "publish.private_terms": "este fluxo está num repositório público e nomeia termos privados: {terms}",
 };

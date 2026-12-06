@@ -82,9 +82,8 @@ def list_agents(roots: list[Path]) -> dict[str, CCAgent]:
     return found
 
 
-def write_agent(a: CCAgent) -> None:
-    if a.user:
-        raise ValueError("user agents are read-only")
+def agent_text(a: CCAgent) -> str:
+    """The agent file's new text: only the changed frontmatter keys and the body differ."""
     path = Path(a.path)
     try:
         d = _doc.parse(path.read_bytes().decode("utf-8"))
@@ -100,4 +99,10 @@ def write_agent(a: CCAgent) -> None:
         d = _doc.put(d, "tools", ", ".join(a.tools))
     if a.model is not None and _doc.get(d, "model") != a.model:
         d = _doc.put(d, "model", a.model)
-    _doc.atomic_write(path, _doc.render(replace(d, body=a.body)))
+    return _doc.render(replace(d, body=a.body))
+
+
+def write_agent(a: CCAgent) -> None:
+    if a.user:
+        raise ValueError("user agents are read-only")
+    _doc.atomic_write(Path(a.path), agent_text(a))

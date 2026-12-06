@@ -1,0 +1,235 @@
+"""The editor API of Claude Code flows: list, open, validate, save (with the disk check), the
+conducting rules, the run command and the terminal (never opened in tests)."""
+import base64
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from agent_flow_studio import claude_sessions, workspaces
+from agent_flow_studio.claude_code import scan as S
+from agent_flow_studio.editor.server import create_app
+
+FIX = Path(__file__).parent / "fixtures" / "claude_code"
+PIPELINE = Path(__file__).parent / "fixtures" / "flows" / "pipeline"
+H = {"X-Flow-Editor": "1"}
+PERSON = {**H, "Sec-Fetch-Site": "same-origin"}
+
+
+def _skill(root: Path, name: str = "review-loop", edit=None) -> Path:
+    d = root / ".claude" / "skills" / name
+    d.mkdir(parents=True, exist_ok=True)
+    text = (FIX / "skills" / "review-loop" / "SKILL.md").read_bytes().decode("utf-8")
+    text = text.replace("name: review-loop", f"name: {name}")
+    (d / "SKILL.md").write_bytes((edit(text) if edit else text).encode("utf-8"))
+    return d / "SKILL.md"
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    r = tmp_path / "repo"
+    r.mkdir()
+    shutil.copytree(FIX / "agents", r / ".claude" / "agents")
+    _skill(r)
+    monkeypatch.setattr(S, "_in_public_repo", lambda p: False)
+    workspaces.create("w", "repo", r)
+    return r
+
+
+@pytest.fixture
+def client(repo, tmp_path) -> TestClient:
+    (tmp_path / "flows").mkdir()
+    c = TestClient(create_app(tmp_path / "flows", allowed_hosts=["testserver"]))
+    c.cookies.set("afs_ws", "w")
+    return c
+
+
+def _files(repo: Path) -> dict[str, bytes]:
+    return {p.relative_to(repo).as_posix(): p.read_bytes() for p in sorted(repo.rglob("*"))
+            if p.is_file() and ".agent-flow" not in p.parts}
+
+
+def test_list_get_save_round_trip(client, repo):
+    got = client.get("/api/cc-flows").json()
+    assert got == [{"name": "review-loop", "title": "Review loop", "root": "app", "valid": True,
+                    "public": False, "kind": "claude-code"}]
+    body = client.get("/api/cc-flows/review-loop").json()
+    assert body["read_only"] is False and body["root"] == "app" and body["problems"] == []
+    assert Path(body["skill_path"]) == repo / ".claude" / "skills" / "review-loop" / "SKILL.md"
+    assert body["side"]["steps"]["build"]["used_by"] == ["review-loop"]
+    assert body["side"]["rules"] == "ok"
+    before = _files(repo)
+    # nothing changed: nothing is written, the stamp stays
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": body["spec"], "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["stamp"] == body["stamp"] and _files(repo) == before
+    # a prompt, a position and an edge label change
+    spec = body["spec"]
+    spec["agents"]["design"]["prompt"] = "Goal: design it well.\n"
+    spec["layout"]["design"] = {"x": 10, "y": 20}
+    spec["edges"][0]["label"] = "ready"
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": spec, "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 200, r.text
+    after = _files(repo)
+    agent = ".claude/agents/designer.md"
+    assert after[agent].endswith(b"---\nGoal: design it well.\n")
+    assert after[agent].startswith(before[agent].split(b"---\nGoal")[0])
+    assert [k for k in after if after[k] != before.get(k)] == [
+        k for k in after if k.endswith(("designer.md", "SKILL.md", "studio.json"))]
+    again = client.get("/api/cc-flows/review-loop").json()
+    assert again["stamp"] == r.json()["stamp"] != body["stamp"]
+    assert again["spec"]["layout"]["design"] == {"x": 10, "y": 20}
+    assert again["spec"]["edges"][0]["label"] == "ready"
+    assert again["spec"]["agents"]["design"]["prompt"] == "Goal: design it well.\n"
+    assert client.get("/api/cc-flows/review-loop/stamp").json() == {"stamp": again["stamp"]}
+    # free text of SKILL.md outside the block stays
+    md = (repo / ".claude/skills/review-loop/SKILL.md").read_text(encoding="utf-8")
+    assert "owner: team-a" in md and "Notes for the conductor" in md
+
+
+def test_save_refused_when_disk_changed(client, repo):
+    body = client.get("/api/cc-flows/review-loop").json()
+    md = repo / ".claude/skills/review-loop/SKILL.md"
+    changed = md.read_bytes() + b"\nEdited in Claude Code.\n"
+    md.write_bytes(changed)
+    spec = body["spec"]
+    spec["agents"]["design"]["prompt"] = "Mine."
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": spec, "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 409
+    got = r.json()
+    assert got["detail"] == "changed"
+    assert got["disk"]["stamp"] != body["stamp"]
+    assert got["disk"]["stamp"] == client.get("/api/cc-flows/review-loop/stamp").json()["stamp"]
+    assert md.read_bytes() == changed
+    assert b"Mine." not in (repo / ".claude/agents/designer.md").read_bytes()
+
+
+def test_force_needs_person(client, repo):
+    body = client.get("/api/cc-flows/review-loop").json()
+    md = repo / ".claude/skills/review-loop/SKILL.md"
+    md.write_bytes(md.read_bytes() + b"\nOther.\n")
+    spec = body["spec"]
+    spec["agents"]["design"]["prompt"] = "Mine."
+    req = {"spec": spec, "side": body["side"], "base": body["stamp"], "force": True}
+    assert client.put("/api/cc-flows/review-loop", json=req).status_code == 403  # no csrf
+    r = client.put("/api/cc-flows/review-loop", headers=H, json=req)
+    assert r.status_code == 403 and b"Mine." not in (repo / ".claude/agents/designer.md").read_bytes()
+    r = client.put("/api/cc-flows/review-loop", headers=PERSON, json=req)
+    assert r.status_code == 200, r.text
+    assert (repo / ".claude/agents/designer.md").read_bytes().endswith(b"Mine.")
+
+
+def test_public_root_checks_private_terms(client, repo, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "private_terms.txt").write_text("AcmeCorp\n", encoding="utf-8")
+    monkeypatch.setattr(S, "_in_public_repo", lambda p: True)
+    S._public.clear()
+    body = client.get("/api/cc-flows/review-loop").json()
+    spec = body["spec"]
+    spec["agents"]["design"]["prompt"] = "Ask acmecorp first."
+    before = _files(repo)
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": spec, "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 422
+    d = r.json()["detail"]
+    assert d["code"] == "publish.private_terms" and d["private_terms"] == ["AcmeCorp"]
+    assert _files(repo) == before
+    spec["agents"]["design"]["prompt"] = "Ask first."
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": spec, "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 200, r.text
+
+
+def test_moved_studio_flow_is_hidden(tmp_path):
+    flows = tmp_path / "flows"
+    for name in ("pipeline", "moved"):
+        shutil.copytree(PIPELINE, flows / name)
+    f = flows / "moved" / "flow.yaml"
+    raw = yaml.safe_load(f.read_text(encoding="utf-8"))
+    raw["name"] = "moved"
+    raw["moved_to"] = "app/.claude/skills/moved"
+    f.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    c = TestClient(create_app(flows, allowed_hosts=["testserver"]))
+    assert [x["name"] for x in c.get("/api/flows").json()] == ["pipeline"]
+
+
+def test_terminal_route_never_runs_in_tests(client, repo, monkeypatch):
+    _skill(repo, "class-rules-creator",
+           lambda t: t.replace("  topic: {type: text, key: true", "  species: {type: text, key: true")
+           .replace("{topic}", "{species}"))
+    opened = []
+    monkeypatch.setattr(claude_sessions, "open_terminal_prompt",
+                        lambda cwd, prompt: opened.append((cwd, prompt)))
+    url = "/api/cc-flows/class-rules-creator"
+    r = client.get(f"{url}/run-command", params={"inputs": json.dumps({"species": "ant"})})
+    assert r.json() == {"command": "/class-rules-creator species=ant", "cwd": str(repo)}
+    r = client.get(f"{url}/run-command",
+                   params={"inputs": json.dumps({"species": "red ant", "notes": "", "target": 9})})
+    assert r.json()["command"] == '/class-rules-creator species="red ant" target=9'
+    bad = client.get(f"{url}/run-command", params={"inputs": json.dumps({"nope": "x"})})
+    assert bad.status_code == 422
+    assert client.post(f"{url}/terminal", headers=H,
+                       json={"inputs": {"species": "ant"}}).status_code == 403
+    r = client.post(f"{url}/terminal", headers=PERSON, json={"inputs": {"species": "ant"}})
+    assert r.status_code == 200, r.text
+    assert opened == [(str(repo), "/class-rules-creator species=ant")]
+
+
+def test_validate_rules_and_read_only(client, repo):
+    body = client.get("/api/cc-flows/review-loop").json()
+    spec = body["spec"]
+    spec["agents"]["design"]["tools"] = []
+    r = client.post("/api/cc-flows/review-loop/validate", json={"spec": spec, "side": body["side"]})
+    assert [p["code"] for p in r.json()["problems"]] == ["cc.view_invalid"]
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": spec, "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 422 and "needs at least one tool" in r.text
+    spec["agents"]["design"]["tools"] = ["workspace.read"]
+    spec["edges"] = spec["edges"][1:]
+    r = client.post("/api/cc-flows/review-loop/validate", json={"spec": spec, "side": body["side"]})
+    assert "cc.unreachable" in [p["code"] for p in r.json()["problems"]]
+    # the rules: an old section is replaced by the current one
+    md = repo / ".claude/skills/review-loop/SKILL.md"
+    md.write_bytes(md.read_bytes().replace(b"studio:rules v1", b"studio:rules v0"))
+    assert client.get("/api/cc-flows/review-loop").json()["side"]["rules"] == "old"
+    r = client.post("/api/cc-flows/review-loop/rules", headers=H)
+    assert r.status_code == 200 and r.json()["stamp"]
+    assert client.get("/api/cc-flows/review-loop").json()["side"]["rules"] == "ok"
+    # a broken block: read-only
+    md.write_bytes(md.read_bytes().replace(b"steps:", b"steps: [", 1))
+    body = client.get("/api/cc-flows/review-loop").json()
+    assert body["read_only"] is True
+    r = client.put("/api/cc-flows/review-loop", headers=PERSON,
+                   json={"spec": body["spec"], "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 409 and r.json() == {"detail": "read_only"}
+    assert client.get("/api/cc-flows/nope").status_code == 404
+
+
+def test_open_terminal_prompt_quotes_for_each_shell(tmp_path, monkeypatch):
+    import shlex
+    import shutil as sh
+    import subprocess
+    import sys
+    opened = []
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: opened.append(args))
+    monkeypatch.setattr(sh, "which", lambda name: f"/usr/bin/{name}")
+    prompt = "/f a=\"it's here\" b=C:\\x\\"
+    for plat in ("win32", "darwin", "linux"):
+        monkeypatch.setattr(sys, "platform", plat)
+        claude_sessions.open_terminal_prompt(str(tmp_path), prompt)
+    win, mac, lin = opened
+    script = base64.b64decode(win[win.index("-EncodedCommand") + 1]).decode("utf-16-le")
+    assert "$p = '/f a=\"it''s here\" b=C:\\x\\'" in script and "claude $p" in script
+    sh_cmd = f"cd {shlex.quote(str(tmp_path))} && claude {shlex.quote(prompt)}"
+    assert sh_cmd in lin[-1]
+    assert sh_cmd.replace("\\", "\\\\").replace('"', '\\"') in mac[-1]
+    with pytest.raises(ValueError):
+        claude_sessions.open_terminal_prompt(str(tmp_path), "/f a=x&calc")
+    with pytest.raises(ValueError):
+        claude_sessions.open_terminal_prompt(str(tmp_path / "missing"), "/f")

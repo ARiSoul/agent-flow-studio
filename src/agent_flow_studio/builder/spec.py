@@ -349,7 +349,9 @@ class FlowSpec(_Strict):
     # right, `rows` = left to right in rows that break at the visible right edge; the two
     # horizontal ones also put the step links on the nodes' sides
     arrange: Literal["vertical", "horizontal", "rows"] | None = None
-
+    # moved to Claude Code ("Move to Claude Code"): the skill folder that holds it now; the
+    # studio hides this flow and opens the skill instead
+    moved_to: str | None = None
 
     @model_validator(mode="before")
     @classmethod

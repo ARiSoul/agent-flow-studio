@@ -184,3 +184,23 @@ def load(name: str) -> LoadedFlow:
                          "nodes": []})
     return LoadedFlow(ref, sk, agents, _layout(ref), problems, _stamp(ref, agents, flow),
                       read_only)
+
+
+def root_dir(ref: CCFlowRef) -> Path:
+    """The folder of the flow's root (a workspace root, or the extension's folder)."""
+    return dict(_roots())[ref.root]
+
+
+def used_by(root: str) -> dict[str, list[str]]:
+    """Agent name -> the flows of ``root`` whose steps use it (a broken block counts none)."""
+    out: dict[str, list[str]] = {}
+    for r, md in _candidates():
+        if r != root:
+            continue
+        try:
+            flow = read_skill(md.read_bytes().decode("utf-8")).flow
+        except (OSError, ValueError):
+            continue
+        for a in dict.fromkeys(s.agent for s in (flow.steps.values() if flow else []) if s.agent):
+            out.setdefault(a, []).append(md.parent.name)
+    return out

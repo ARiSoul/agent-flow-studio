@@ -114,6 +114,58 @@ def open_terminal(session_id: str, cwd: str) -> None:
         subprocess.Popen([term, "-e", "bash", "-lc", f"{resume_command(session_id, cwd, False)}; exec bash"])
 
 
+def _ps_text(s: str) -> str:
+    """A PowerShell single-quoted string (it also ends at the typographic single quotes)."""
+    return "'" + re.sub("(['‘’‚‛])", r"\1\1", s) + "'"
+
+
+# PowerShell 5.1 passes an argument to a program (claude.exe or claude.cmd) inside "..." without
+# escaping its own quotes; the fix-up gives the program the text it was given (MSVC rules).
+_PS_PROMPT = """Set-Location -LiteralPath {cwd}
+$p = {prompt}
+$c = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($c -and $c.CommandType -eq 'Application' -and $PSVersionTable.PSVersion -lt [version]'7.3') {{
+  $p = ($p -replace '(\\\\*)"', '$1$1\\"') -replace '(\\\\+)$', '$1$1'
+}}
+claude $p
+"""
+_CMD_SPECIAL = re.compile(r"[%&|<>^\x00-\x1f\x7f]")
+
+
+def open_terminal_prompt(cwd: str, prompt: str) -> None:
+    """Opens the system terminal in `cwd` with Claude Code started on `prompt` (one line).
+    Characters that a `claude.cmd` shim would give to cmd.exe are refused: copy the command."""
+    import base64
+    import shlex
+    import shutil
+    import subprocess
+    import sys
+    if not Path(cwd).is_dir():
+        raise ValueError("no such folder on this machine")
+    if _CMD_SPECIAL.search(prompt):
+        raise ValueError("the command has characters a terminal would read: copy it instead")
+    if sys.platform == "win32":
+        script = _PS_PROMPT.format(cwd=_ps_text(cwd), prompt=_ps_text(prompt))
+        coded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        args = ["powershell", "-NoExit", "-EncodedCommand", coded]
+        wt = shutil.which("wt")
+        if wt:
+            subprocess.Popen([wt, "-d", cwd, *args])
+        else:
+            subprocess.Popen(args, cwd=cwd,
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        return
+    cmd = f"cd {shlex.quote(cwd)} && claude {shlex.quote(prompt)}"
+    if sys.platform == "darwin":
+        script = cmd.replace("\\", "\\\\").replace('"', '\\"')
+        subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{script}"'])
+        return
+    term = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal") or shutil.which("xterm")
+    if not term:
+        raise ValueError("no terminal found: run the command yourself")
+    subprocess.Popen([term, "-e", "bash", "-lc", f"{cmd}; exec bash"])
+
+
 def _key(folder: str) -> str:
     return re.sub(r"[^a-zA-Z0-9]", "-", folder)
 
