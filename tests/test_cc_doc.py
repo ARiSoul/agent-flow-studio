@@ -48,3 +48,21 @@ def test_atomic_write_keeps_bytes(tmp_path):
     p = tmp_path / "f.md"
     atomic_write(p, CRLF)
     assert p.read_bytes() == CRLF.encode("utf-8")
+
+
+SEQ = "---\nname: a\ntools:\n- Read\n- Grep\nmodel: x\n---\nBody\n"
+
+
+def test_column_zero_block_sequence_belongs_to_its_key():
+    doc = parse(SEQ)
+    assert [k for k, _ in doc.front] == ["name", "tools", "model"]
+    assert get(doc, "tools") == ["Read", "Grep"]
+    assert render(doc) == SEQ
+
+
+def test_put_replaces_all_lines_of_a_sequence_key():
+    import yaml
+
+    out = render(put(parse(SEQ), "tools", "Read"))
+    assert out == "---\nname: a\ntools: Read\nmodel: x\n---\nBody\n"
+    assert yaml.safe_load(out.split("---\n")[1]) == {"name": "a", "tools": "Read", "model": "x"}

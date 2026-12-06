@@ -11,6 +11,7 @@ import re
 import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -36,6 +37,12 @@ def _split(text: str) -> list[str]:
     return re.findall(r"[^\n]*\n|[^\n]+", text)
 
 
+def _continues(line: str) -> bool:
+    """An indented or blank line, or a block-sequence item at column 0, continues a key."""
+    bare = _bare(line)
+    return line[:1] in (" ", "\t") or not bare.strip() or bare == "-" or bare[:2] in ("- ", "-\t")
+
+
 def _bare(line: str) -> str:
     return line.rstrip("\r\n")
 
@@ -56,7 +63,7 @@ def parse(text: str) -> Doc:
         m = _KEY.match(line)
         if m:
             front.append((m.group(1), line))
-        elif front and front[-1][0] and (line[:1] in " \t" or not _bare(line).strip()):
+        elif front and front[-1][0] and _continues(line):
             front[-1] = (front[-1][0], front[-1][1] + line)
         else:
             front.append(("", line))
@@ -69,14 +76,14 @@ def render(doc: Doc) -> str:
     return doc.bom + doc.head + "".join(raw for _, raw in doc.front) + doc.tail + doc.body
 
 
-def get(doc: Doc, key: str) -> str | None:
+def get(doc: Doc, key: str) -> str | list[Any] | None:
     for k, raw in doc.front:
         if k == key:
             value = yaml.load(raw, Loader=_NoAliases)
             if not isinstance(value, dict) or value.get(key) is None:
                 return None
             v = value[key]
-            return v if isinstance(v, str) else str(v)
+            return v if isinstance(v, (str, list)) else str(v)
     return None
 
 
