@@ -542,6 +542,13 @@ def apply(p: MovePlan, flow_dir: Path, *, public: bool = False) -> None:
             check_public(text)
     flow_yaml = Path(flow_dir) / "flow.yaml"
     old = flow_yaml.read_bytes().decode("utf-8")
+    base = skill.parents[2]  # <root>/.claude/skills/<name>
+    new_dirs: set[Path] = set()  # folders the writes create (removed again on a failure)
+    for path, _ in out:
+        d = path.parent
+        while d != base and base in d.parents and not d.exists():
+            new_dirs.add(d)
+            d = d.parent
     done: list[Path] = []
     try:
         for path, text in out:
@@ -552,6 +559,11 @@ def apply(p: MovePlan, flow_dir: Path, *, public: bool = False) -> None:
         for path in done:  # every one was new: a failed move leaves nothing behind
             try:
                 path.unlink()
+            except OSError:
+                pass
+        for d in sorted(new_dirs, key=lambda x: len(x.parts), reverse=True):
+            try:
+                d.rmdir()  # only when empty
             except OSError:
                 pass
         raise

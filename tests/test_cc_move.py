@@ -282,6 +282,33 @@ def test_apply_removes_its_files_when_a_write_fails(ws, monkeypatch):
     assert flow_yaml.read_bytes() == old
 
 
+def test_a_failed_move_can_be_tried_again(ws, monkeypatch):
+    root, w = ws
+    agents_dir = root / ".claude" / "agents"
+    agents_dir.mkdir(parents=True)  # existed before: it stays
+    (agents_dir / "other.md").write_text("mine", encoding="utf-8")
+    spec, prompts = _pipeline(w)
+    flow_dir = w.flows_dir / "pipeline"
+    real = move._doc.atomic_write
+
+    def last_fails(path, text):
+        if Path(path).name == "flow.yaml":
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(move._doc, "atomic_write", last_fails)
+    with pytest.raises(OSError):
+        move.apply(move.plan(spec, prompts, "app"), flow_dir)
+    assert not (root / ".claude" / "skills").exists()  # made by the move: gone again
+    assert agents_dir.is_dir() and [x.name for x in agents_dir.iterdir()] == ["other.md"]
+    monkeypatch.setattr(move._doc, "atomic_write", real)
+    p = move.plan(spec, prompts, "app")
+    assert not any(f["exists"] for f in p.files)
+    move.apply(p, flow_dir)
+    assert (root / ".claude" / "skills" / "pipeline" / "SKILL.md").is_file()
+    assert b"moved_to" in (flow_dir / "flow.yaml").read_bytes()
+
+
 def test_lost_parts_are_listed(ws):
     spec = _spec(
         autonomy="auto",
