@@ -6,7 +6,7 @@ import pytest
 
 from agent_flow_studio.builder.spec import FlowSpec
 from agent_flow_studio.claude_code import view as V
-from agent_flow_studio.claude_code.agents import list_agents
+from agent_flow_studio.claude_code.agents import DEFAULT_TOOLS, list_agents
 from agent_flow_studio.claude_code.block import read_skill
 
 FIX = Path(__file__).parent / "fixtures" / "claude_code"
@@ -41,7 +41,7 @@ def test_view_is_a_valid_flowspec(ref):
 def test_view_round_trip(ref):
     flow, agents, _ = ref
     spec, side = _view(ref, {"design": {"x": 1, "y": 2}, "zz": {"a": 1}})
-    flow2, ag2, layout = V.from_view(spec, side, ref[1])
+    flow2, ag2, layout = V.from_view(spec, side, ref[1], root=ref[2])
     assert flow2 == flow
     assert {k: (a.description, a.tools, a.model, a.body) for k, a in ag2.items()} == {
         k: (a.description, a.tools, a.model, a.body) for k, a in agents.items()}
@@ -51,13 +51,13 @@ def test_view_round_trip(ref):
 
 def test_on_label_stays_on(ref):
     spec, side = _view(ref)
-    flow2, _, _ = V.from_view(spec, side, ref[1])
+    flow2, _, _ = V.from_view(spec, side, ref[1], root=ref[2])
     e = next(e for e in flow2.edges if e.from_ == "approve_rules" and e.to == "build")
     assert e.on == "approve" and e.label == ""
     i = next(i for i, e in enumerate(spec["edges"]) if e["to"] == "build"
              and e["from"] == "approve_rules")
     spec["edges"][i]["label"] = "go"
-    e = next(e for e in V.from_view(spec, side, ref[1])[0].edges if e.to == "build"
+    e = next(e for e in V.from_view(spec, side, ref[1], root=ref[2])[0].edges if e.to == "build"
              and e.from_ == "approve_rules")
     assert e.label == "go" and e.on == "approve"
 
@@ -69,7 +69,7 @@ def test_agent_edits_come_back_and_user_agent_edits_are_dropped(ref, tmp_path):
     spec["agents"]["build"]["prompt"] = "New body\n"
     spec["agents"]["build"]["tools"] = ["workspace.read", "workspace.grep"]
     spec["agents"]["critic"]["prompt"] = "hacked"
-    _, ag2, _ = V.from_view(spec, side, ref[1])
+    _, ag2, _ = V.from_view(spec, side, ref[1], root=ref[2])
     assert "critic" not in ag2
     assert ag2["builder"].body == "New body\n"
     assert ag2["builder"].tools == ["Read", "Grep"]
@@ -84,7 +84,7 @@ def test_extra_tools_and_all_tools(ref):
     assert spec["agents"]["build"]["tools"] == ["workspace.read", "workspace.bash"]
     assert side["agents_extra_tools"]["builder"] == ["WebFetch"]
     assert spec["agents"]["design"]["tools"] == [] and side["agents_extra_tools"]["designer"] == []
-    _, ag2, _ = V.from_view(spec, side, ref[1])
+    _, ag2, _ = V.from_view(spec, side, ref[1], root=ref[2])
     assert ag2["builder"].tools == ["Read", "WebFetch", "Bash"]
     assert ag2["designer"].tools == []
 
@@ -95,7 +95,7 @@ def test_empty_description_shows_the_name(ref):
     spec, side = _view(ref)
     assert spec["agents"]["finish"]["description"] == "finisher"
     FlowSpec.model_validate(spec)
-    assert V.from_view(spec, side, ref[1])[1]["finisher"].description == ""
+    assert V.from_view(spec, side, ref[1], root=ref[2])[1]["finisher"].description == ""
 
 
 def test_used_by_and_shared_agent_conflict(ref):
@@ -104,18 +104,18 @@ def test_used_by_and_shared_agent_conflict(ref):
     spec, side = _view(ref, used_by={"builder": ["a", "b"]})
     assert side["steps"]["build"]["used_by"] == ["a", "b"]
     spec["agents"]["build"]["prompt"] = "one"
-    V.from_view(spec, side, ref[1])  # only one step edited: fine
+    V.from_view(spec, side, ref[1], root=ref[2])  # only one step edited: fine
     spec["agents"]["finish"]["prompt"] = "two"
     with pytest.raises(ValueError, match="builder"):
-        V.from_view(spec, side, ref[1])
+        V.from_view(spec, side, ref[1], root=ref[2])
     spec["agents"]["finish"]["prompt"] = "one"
-    assert V.from_view(spec, side, ref[1])[1]["builder"].body == "one"
+    assert V.from_view(spec, side, ref[1], root=ref[2])[1]["builder"].body == "one"
 
 
 def test_stop_message_uses_flow_inputs_in_the_view(ref):
     spec, side = _view(ref)
     assert "{input.topic}" in spec["gates"]["done"]["message"]
-    assert "{topic}" in V.from_view(spec, side, ref[1])[0].steps["done"].message
+    assert "{topic}" in V.from_view(spec, side, ref[1], root=ref[2])[0].steps["done"].message
 
 
 def _on(flow):
@@ -126,12 +126,12 @@ def test_deleting_or_inserting_an_edge_keeps_the_others_on(ref):
     flow = ref[0]
     spec, side = _view(ref)
     gone = spec["edges"].pop(0)
-    f2 = V.from_view(spec, side, ref[1])[0]
+    f2 = V.from_view(spec, side, ref[1], root=ref[2])[0]
     want = [x for x in _on(flow) if x[:2] != (gone["from"], gone["to"])]
     assert _on(f2) == want
     spec, side = _view(ref)
     spec["edges"].insert(0, {"from": "build", "to": "finish", "when": "", "label": ""})
-    f3 = V.from_view(spec, side, ref[1])[0]
+    f3 = V.from_view(spec, side, ref[1], root=ref[2])[0]
     assert _on(f3) == sorted(_on(flow) + [("build", "finish", None, "")])
 
 
@@ -142,15 +142,12 @@ def test_agents_come_from_the_server_not_from_side(ref):
     side["steps"]["build"]["path"] = "C:/evil.md"
     side["steps"]["build"]["user"] = False
     spec["agents"]["build"]["prompt"] = "x"
-    got = V.from_view(spec, side, agents)[1]
+    got = V.from_view(spec, side, agents, root=ref[2])[1]
     assert got["builder"].path == agents["builder"].path
     agents["critic"].user = True
     side["steps"]["critic"]["user"] = False
     spec["agents"]["critic"]["prompt"] = "hack"
-    assert "critic" not in V.from_view(spec, side, agents)[1]
-    side["steps"]["critic"]["agent"] = "nobody"
-    with pytest.raises(ValueError, match="nobody"):
-        V.from_view(spec, side, agents)
+    assert "critic" not in V.from_view(spec, side, agents, root=ref[2])[1]
     assert not any("agent_base" in k for k in _view(ref)[1])
 
 
@@ -161,9 +158,9 @@ def test_untouched_message_and_literal_braces_round_trip(ref):
         flow.steps["done"].message = text
         spec, side = _view(ref)
         FlowSpec.model_validate(spec)
-        assert V.from_view(spec, side, ref[1])[0].steps["done"].message == text
+        assert V.from_view(spec, side, ref[1], root=ref[2])[0].steps["done"].message == text
         spec["gates"]["done"]["message"] += " ok"
-        edited = V.from_view(spec, side, ref[1])[0].steps["done"].message
+        edited = V.from_view(spec, side, ref[1], root=ref[2])[0].steps["done"].message
         assert edited == text + " ok"
 
 
@@ -175,9 +172,34 @@ def test_removing_every_tool_is_refused_and_empty_model_is_none(ref):
     spec, side = _view(ref)
     spec["agents"]["build"]["tools"] = []
     with pytest.raises(ValueError, match="builder"):
-        V.from_view(spec, side, ref[1])
+        V.from_view(spec, side, ref[1], root=ref[2])
     spec, side = _view(ref)
     ref[1]["builder"].model = None
     spec, side = _view(ref)
     spec["agents"]["build"]["model"] = ""
-    assert V.from_view(spec, side, ref[1])[1]["builder"].model is None
+    assert V.from_view(spec, side, ref[1], root=ref[2])[1]["builder"].model is None
+
+
+def test_unknown_agent_becomes_a_new_project_agent(ref):
+    root = ref[2]
+    spec, side = _view(ref)
+    side["steps"]["build"]["agent"] = "new-one"
+    spec["agents"]["build"].update(description="Does it", prompt="Body", model="haiku",
+                                   tools=["workspace.read"])
+    a = V.from_view(spec, side, ref[1], root=root)[1]["new-one"]
+    assert a.path == root / ".claude" / "agents" / "new-one.md" and not a.user
+    assert (a.description, a.body, a.model, a.tools) == ("Does it", "Body", "haiku", ["Read"])
+    spec["agents"]["build"]["tools"] = []
+    assert V.from_view(spec, side, ref[1], root=root)[1]["new-one"].tools == DEFAULT_TOOLS
+    spec["agents"]["finish"]["prompt"] = "Other"
+    side["steps"]["finish"]["agent"] = "new-one"
+    with pytest.raises(ValueError, match="new-one"):
+        V.from_view(spec, side, ref[1], root=root)
+
+
+@pytest.mark.parametrize("bad", ["../x", "X Y"])
+def test_bad_new_agent_name_is_refused(ref, bad):
+    spec, side = _view(ref)
+    side["steps"]["build"]["agent"] = bad
+    with pytest.raises(ValueError, match="not a valid agent name"):
+        V.from_view(spec, side, ref[1], root=ref[2])

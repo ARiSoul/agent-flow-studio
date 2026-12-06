@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..builder.types import IOType
-from .agents import CCAgent
+from .agents import DEFAULT_TOOLS, CCAgent
 from .block import CCEdge, CCFlow, CCInput, CCStep
 
 NATIVE_TO_TOOL = {
@@ -159,10 +159,15 @@ def _match_edges(spec_edges: list[dict], side_edges: list[dict]) -> list[dict]:
     return out
 
 
-def from_view(spec: dict, side: dict,
-              agents: dict[str, CCAgent]) -> tuple[CCFlow, dict[str, CCAgent], dict]:
+_NEW_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def from_view(spec: dict, side: dict, agents: dict[str, CCAgent],
+              *, root: Path) -> tuple[CCFlow, dict[str, CCAgent], dict]:
     """``agents`` is the server's own list: path, user and the file's fields come from it,
-    never from ``side`` (which the browser sends back)."""
+    never from ``side`` (which the browser sends back). A name not in it is a new project
+    agent, written at ``<root>/.claude/agents/<name>.md``."""
+    created: set[str] = set()
     sagents: dict[str, Any] = spec.get("agents", {})
     sgates: dict[str, Any] = spec.get("gates", {})
     sides: dict[str, Any] = side.get("steps", {})
@@ -182,7 +187,11 @@ def from_view(spec: dict, side: dict,
             fname = ss.get("agent", sid)
             base = agents.get(fname)
             if base is None:
-                raise ValueError(f"step {sid!r}: there is no agent named {fname!r}")
+                if not _NEW_NAME.match(str(fname)):
+                    raise ValueError(f"step {sid!r}: {fname!r} is not a valid agent name")
+                base = CCAgent(fname, "", [], None, "",
+                               Path(root) / ".claude" / "agents" / f"{fname}.md", False)
+                created.add(fname)
             steps[sid] = CCStep(agent=fname, message=ss.get("message", ""),
                                 max_runs=a.get("max_runs", 3), join=a.get("join", "all"),
                                 **common)
@@ -198,6 +207,8 @@ def from_view(spec: dict, side: dict,
                 "tools": _rebuild_tools(a.get("tools", []), extras, base.tools),
                 "body": a.get("prompt") or "",
             }
+            if fname in created and not fields["tools"]:
+                fields["tools"] = list(DEFAULT_TOOLS)
             if not fields["tools"] and base.tools:
                 raise ValueError(f"agent {fname!r} needs at least one tool")
             orig = {"description": base.description, "model": _model(base.model),
@@ -227,10 +238,9 @@ def from_view(spec: dict, side: dict,
                                 **common)
     out_agents: dict[str, CCAgent] = {}
     for fname, (_, changed) in edited.items():
-        if changed:
-            out_agents[fname] = replace(agents[fname], **changed)
-        else:
-            out_agents[fname] = agents[fname]
+        cur = agents.get(fname) or CCAgent(
+            fname, "", [], None, "", Path(root) / ".claude" / "agents" / f"{fname}.md", False)
+        out_agents[fname] = replace(cur, **changed) if changed else cur
     edges: list[CCEdge] = []
     spec_edges = spec.get("edges", [])
     for e, se in zip(spec_edges, _match_edges(spec_edges, side.get("edges", [])), strict=True):
