@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import yaml
+
 from ..skills import claude_home
 from . import doc as _doc
 
@@ -62,7 +64,7 @@ def _read_dir(folder: Path, user: bool) -> dict[str, CCAgent]:
     for p in sorted(folder.glob("*.md")):
         try:
             a = read_agent(p, user)
-        except (OSError, ValueError):
+        except (OSError, ValueError, yaml.YAMLError):
             continue
         found.setdefault(a.name, a)
     return found
@@ -88,10 +90,14 @@ def write_agent(a: CCAgent) -> None:
         d = _doc.parse(path.read_bytes().decode("utf-8"))
     except FileNotFoundError:
         d = _doc.parse("")
-    d = _doc.put(d, "name", a.name)
-    d = _doc.put(d, "description", a.description)
-    if a.tools:
+    cur_name = _doc.get(d, "name")
+    if (str(cur_name) if cur_name else path.stem) != a.name:
+        d = _doc.put(d, "name", a.name)
+    cur_desc = _doc.get(d, "description")
+    if (cur_desc if isinstance(cur_desc, str) else "") != a.description:
+        d = _doc.put(d, "description", a.description)
+    if a.tools and _tools(_doc.get(d, "tools")) != a.tools:
         d = _doc.put(d, "tools", ", ".join(a.tools))
-    if a.model is not None:
+    if a.model is not None and _doc.get(d, "model") != a.model:
         d = _doc.put(d, "model", a.model)
     _doc.atomic_write(path, _doc.render(replace(d, body=a.body)))

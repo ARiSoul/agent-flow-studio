@@ -70,3 +70,26 @@ def test_project_agent_shadows_user_agent(tmp_path):
     assert found["mine"].user is True
     with pytest.raises(ValueError):
         write_agent(found["mine"])
+
+
+@pytest.mark.parametrize("front", [
+    'name: a\ndescription: "double: quoted"\ntools: Read, Grep\nmodel: opus\n',
+    "name: a\ndescription: |\n  line one\n  line two\ntools: Read,Grep\n",
+    "name: a\ndescription: d\ntools:\n- Read\n- Grep\n",
+    "tools: Read\n",
+])
+def test_unchanged_agent_is_byte_identical(tmp_path, front):
+    p = tmp_path / "a.md"
+    raw = ("---\n" + front + "---\nbody\n").encode()
+    p.write_bytes(raw)
+    write_agent(read_agent(p))
+    assert p.read_bytes() == raw
+
+
+def test_malformed_agent_does_not_break_the_list(tmp_path):
+    root = tmp_path / "root"
+    d = root / ".claude" / "agents"
+    d.mkdir(parents=True)
+    (d / "bad.md").write_text("---\nname: [oops\n---\nx\n", encoding="utf-8")
+    (d / "good.md").write_text("---\nname: good\n---\nx\n", encoding="utf-8")
+    assert "good" in list_agents([root])
