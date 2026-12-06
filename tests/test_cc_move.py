@@ -103,7 +103,10 @@ def test_tools_and_model_map(ws):
     a, b = p.agents
     assert a.tools == ["Read", "Grep", "Bash", "Edit", "Write"] and a.model == "sonnet"
     assert b.model is None
-    assert [(x["code"], x["nodes"]) for x in p.lost] == [("cc.move_model", ["b"])]
+    # extra.md is a free input: nothing in the flow writes it
+    assert [(x["code"], x["nodes"]) for x in p.lost] == [("cc.move_model", ["b"]),
+                                                         ("cc.move_reads", ["b"])]
+    assert p.lost[1]["params"] == {"files": "b: extra.md"}
     st = p.flow.steps
     assert st["a"].reads == ["inputs.md"] and st["a"].writes == ["plan.md", "items.json"]
     assert "plan.md (markdown)" in st["a"].note and "items.json (json)" in st["a"].note
@@ -146,6 +149,96 @@ def test_gate_decision_ifs_become_on(ws):
     assert [(e.to, e.on) for e in got.edges] == [("g", None), ("a", "reply"), ("a", "reply"),
                                                  ("done", "approve")]
     assert got.steps["done"].gate == "stop"
+    done = move.plan(answer, {}, "app").info
+    assert [(x["code"], x["nodes"], x["params"]) for x in done] == [
+        ("cc.move_done", ["g"], {"step": "done"})]
+
+
+def test_bridged_start_and_dead_ends(ws):
+    action = {"connector": "crm", "name": "get", "outputs": {"val": {"from": "v"}}}
+    # (a) a left-out start: its links and their `if` are listed, its first successor starts
+    spec = _spec(start="f", agents={
+        "f": {"description": "F", "action": action, "outputs": {"val": {"type": "text"}}},
+        "a": {"description": "A", "prompt": "A", "inputs": {"v": {"from": "f.val"}}}},
+        edges=[{"from": "f", "to": "a", "if": "f.val == 'ok'"}])
+    p = move.plan(spec, {}, "app")
+    assert list(p.flow.steps) == ["a"]
+    lost = {x["code"]: x for x in p.lost}
+    assert lost["cc.move_dropped"]["nodes"] == ["f"]
+    assert lost["cc.move_dropped"]["params"] == {"links": "f→a (f.val == 'ok')"}
+    # (c) the reader of a left-out node's output keeps the file, and the plan says nobody writes it
+    assert p.flow.steps["a"].reads == ["val.md"]
+    assert lost["cc.move_reads"]["nodes"] == ["a"]
+    assert lost["cc.move_reads"]["params"] == {"files": "a: val.md"}
+    # (b) a left-out node with no outgoing links: the links into it are listed
+    spec = _spec(agents={
+        "a": {"description": "A", "prompt": "A"},
+        "f": {"description": "F", "action": action, "outputs": {"val": {"type": "text"}}}},
+        edges=[{"from": "a", "to": "f", "if": "input.x == 1", "when": ""}], inputs={"x": {
+            "type": "number"}}, task="Do it.")
+    p = move.plan(spec, {}, "app")
+    assert p.flow.edges == []
+    got = next(x for x in p.lost if x["code"] == "cc.move_dropped")
+    assert got["params"] == {"links": "a→f (input.x == 1)"} and got["nodes"] == ["f"]
+
+
+def test_vars_are_filled_in(ws):
+    _, w = ws
+    ws_file = w.folder / "workspace.yaml"
+    data = yaml.safe_load(ws_file.read_text(encoding="utf-8"))
+    data["vars"] = {"team": "core"}
+    data["environments"] = {"dev": {"kind": "dev", "vars": {"stage": "test"}},
+                            "prod": {"kind": "prod", "vars": {"stage": "live"}}}
+    ws_file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with workspaces.using(workspaces.get("w"), "prod"):
+        spec = _spec(agents={
+            "a": {"description": "For {vars.team}", "prompt_file": "prompts/a.md"},
+            "b": {"description": "B", "prompt": "Team {vars.team}."}},
+            gates={"s": {"kind": "stop", "label": "S", "message": "Done in {vars.stage}."}},
+            edges=[{"from": "a", "to": "b", "if": "vars.stage == 'live'"},
+                   {"from": "b", "to": "s"}])
+        p = move.plan(spec, {"prompts/a.md": "Work on {vars.stage}."}, "app")
+        bad = _spec(agents={"a": {"description": "A", "prompt": "{vars.nope}"}})
+        with pytest.raises(ValueError):  # an unknown variable: as when the flow loads
+            move.plan(bad, {}, "app")
+    a, b = p.agents
+    assert a.body == "Work on live." and a.description == "For core" and b.body == "Team core."
+    assert p.flow.steps["s"].message == "Done in live."
+    # the `if` keeps vars.stage as a name; its words give the value
+    assert p.flow.edges[0].when == "\"live\" is 'live'"
+    assert p.when_from_if[0]["if"] == "vars.stage == 'live'"
+    # only text that depends on the environment is named (team is the same everywhere)
+    assert [(x["code"], x["nodes"]) for x in p.info] == [("cc.move_vars", ["a", "s"])]
+
+
+def test_skill_name_uses_hyphens(ws):
+    p = move.plan(_spec(name="my_flow"), {}, "app")
+    assert p.name == "my-flow" and p.agents[0].name == "my-flow-a"
+    assert {Path(f["path"]).parent.name for f in p.files if f["kind"] != "agent"} == {"my-flow"}
+    assert move.moved_to(p) == "app/.claude/skills/my-flow"
+    assert "name: my-flow\n" in move.skill_text(p)
+
+
+def test_apply_removes_its_files_when_a_write_fails(ws, monkeypatch):
+    root, w = ws
+    spec, prompts = _pipeline(w)
+    p = move.plan(spec, prompts, "app")
+    flow_yaml = w.flows_dir / "pipeline" / "flow.yaml"
+    old = flow_yaml.read_bytes()
+    real = move._doc.atomic_write
+    calls = []
+
+    def flaky(path, text):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(move._doc, "atomic_write", flaky)
+    with pytest.raises(OSError):
+        move.apply(p, w.flows_dir / "pipeline")
+    assert not [x for x in (root / ".claude").rglob("*") if x.is_file()]
+    assert flow_yaml.read_bytes() == old
 
 
 def test_lost_parts_are_listed(ws):
@@ -170,7 +263,9 @@ def test_bad_agent_name_is_refused_in_the_plan(ws):
     p = move.plan(_spec(agents={"x" * 40: {"description": "A", "prompt": "A"}}, start="x" * 40,
                         name="y" * 30), {}, "app")
     assert [x["code"] for x in p.lost] == ["cc.move_name"]
-    assert move.plan(spec, {}, "app").lost == []  # con-a is a name, not a device
+    # the skill "con" is a device name; its agent con-a is not
+    got = move.plan(spec, {}, "app").lost
+    assert [(x["code"], x["params"]) for x in got] == [("cc.move_name", {"names": "con"})]
     with pytest.raises(ValueError):
         move.apply(p, Path("unused"))
 
@@ -186,7 +281,11 @@ def client(ws, tmp_path) -> TestClient:
 def test_apply_refuses_existing_files(client, ws):
     root, w = ws
     url = "/api/flows/pipeline/to-claude-code"
-    assert client.post(url, json={"root": "nope"}).status_code == 422
+    r = client.post(url, json={"root": "nope"})
+    assert r.status_code == 422
+    assert r.json()["detail"] == {"code": "cc.move_root",
+                                  "msg": "nope is not a root of this workspace",
+                                  "params": {"root": "nope"}}
     taken = root / ".claude" / "agents" / "Pipeline-Triage.md"
     taken.parent.mkdir(parents=True)
     taken.write_text("mine", encoding="utf-8")
@@ -210,6 +309,8 @@ def test_apply_marks_moved_to(client, ws):
     plan = client.post("/api/flows/pipeline/to-claude-code", json={"root": "app"}).json()
     assert plan["lost"][0]["code"] == "cc.move_orchestrator"
     assert plan["flow"]["steps"]["triage"]["agent"] == "pipeline-triage"
+    assert plan["skill_name"] == "pipeline" and plan["problems"] == []
+    assert [x["code"] for x in plan["info"]] == ["cc.move_done"]
     assert not (root / ".claude").exists()
     r = client.post("/api/flows/pipeline/to-claude-code/apply", headers=PERSON,
                     json={"root": "app"})
@@ -232,6 +333,50 @@ def test_apply_marks_moved_to(client, ws):
     # once moved, it is gone from the studio
     assert client.post("/api/flows/pipeline/to-claude-code/apply", headers=PERSON,
                        json={"root": "app"}).status_code in (404, 409)
+
+
+def test_underscore_flow_moves_under_its_skill_name(client, ws):
+    root, w = ws
+    d = w.flows_dir / "my_pipe"
+    shutil.copytree(w.flows_dir / "pipeline", d)
+    f = d / "flow.yaml"
+    f.write_bytes(f.read_bytes().replace(b"name: pipeline\n", b"name: my_pipe\n"))
+    plan = client.post("/api/flows/my_pipe/to-claude-code", json={"root": "app"}).json()
+    assert plan["skill_name"] == "my-pipe" and plan["moved_to"] == "app/.claude/skills/my-pipe"
+    r = client.post("/api/flows/my_pipe/to-claude-code/apply", headers=PERSON,
+                    json={"root": "app"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"name": "my-pipe"}
+    assert (root / ".claude" / "skills" / "my-pipe" / "SKILL.md").is_file()
+    assert [x["name"] for x in client.get("/api/flows").json()] == ["pipeline"]
+    assert [x["name"] for x in client.get("/api/cc-flows").json()] == ["my-pipe"]
+
+
+def test_plan_shows_the_problems_of_the_result(client, ws):
+    _, w = ws
+    d = w.flows_dir / "split"
+    d.mkdir()
+    action = {"connector": "crm", "name": "get"}
+    raw = {"name": "split", "title": "Split", "execution": "graph", "task": "Do {input}.",
+           "start": "f", "agents": {"f": {"description": "F", "action": action},
+                                    "a": {"description": "A", "prompt": "A"},
+                                    "b": {"description": "B", "prompt": "B"}},
+           "edges": [{"from": "f", "to": "a"}, {"from": "f", "to": "b"}]}
+    (d / "flow.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    plan = client.post("/api/flows/split/to-claude-code", json={"root": "app"}).json()
+    assert [p["code"] for p in plan["problems"]] == ["cc.unreachable"]
+    assert plan["problems"][0]["nodes"] == ["b"]
+
+
+def test_route_errors_have_codes(client, ws):
+    _, w = ws
+    f = w.flows_dir / "pipeline" / "flow.yaml"
+    f.write_bytes(f.read_bytes() + b"moved_to: app/.claude/skills/pipeline\n")
+    r = client.post("/api/flows/pipeline/to-claude-code", json={"root": "app"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "cc.move_moved"
+    f.write_bytes(b"version: 1\nname: pipeline\n")
+    r = client.post("/api/flows/pipeline/to-claude-code", json={"root": "app"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "cc.move_invalid"
 
 
 def test_public_root_checks_private_terms(client, ws, tmp_path, monkeypatch):

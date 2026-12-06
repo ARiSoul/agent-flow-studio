@@ -7,6 +7,7 @@ with ``moved_to`` (that key only; every other byte of the file stays).
 
 from __future__ import annotations
 
+import json
 import re
 from collections import deque
 from dataclasses import dataclass, field, replace
@@ -31,7 +32,9 @@ _NATIVE = {"workspace.read": "Read", "workspace.glob": "Glob", "workspace.grep":
            "workspace.git": "Bash"}
 _FILES_SERVERS = ("io", "artifacts")  # their work becomes files of the work folder
 _GATE_IF = re.compile(r"""^\s*([a-z][a-z0-9_]*)\.decision\s*(==|!=)\s*(["'])(\w+)\3\s*$""")
-_OPS = re.compile(r"""("[^"]*"|'[^']*')|(==|!=|>=|<=|>|<)""")
+_OPS = re.compile(r"""("[^"]*"|'[^']*')|(==|!=|>=|<=|>|<)|\bvars\.([a-z][a-z0-9_]*)""")
+_VAR_REF = re.compile(r"(?<!\{)\{vars\.([a-z][a-z0-9_]{0,39})\}(?!\})")
+_VAR_NAME = re.compile(r"\bvars\.([a-z][a-z0-9_]*)")
 _OP_WORDS = {"==": "is", "!=": "is not", ">=": "is at least", "<=": "is at most",
              ">": "is more than", "<": "is less than"}
 _KIND = {"number": "number", "integer": "number", "choice": "choice", "boolean": "bool",
@@ -46,7 +49,8 @@ class MovePlan:
     agents: list[CCAgent]
     lost: list[dict[str, Any]]  # {code, msg, params, nodes}
     when_from_if: list[dict[str, str]]  # {edge, if, when}
-    name: str = ""
+    info: list[dict[str, Any]] = field(default_factory=list)  # {code, msg, params, nodes}
+    name: str = ""  # the skill's name: the flow's name with "_" as "-"
     description: str = ""
     root: str = ""
     layout: dict[str, Any] = field(default_factory=dict)
@@ -66,15 +70,27 @@ def _item(m: Msg, nodes: list[str]) -> dict[str, Any]:
     return {"code": m.code, "msg": str(m), "params": m.to_json()["params"], "nodes": nodes}
 
 
-def words(expr: str) -> str:
-    """An `if` expression said in words: the comparison signs become words, strings stay."""
+def words(expr: str, values: dict[str, str] | None = None) -> str:
+    """An `if` expression said in words: the comparison signs become words, strings stay, and
+    `vars.x` becomes the workspace variable's value (when it has one)."""
+    values = values or {}
+
     def one(m: re.Match[str]) -> str:
-        return m.group(1) if m.group(1) else f" {_OP_WORDS[m.group(2)]} "
+        if m.group(1):
+            return m.group(1)
+        if m.group(2):
+            return f" {_OP_WORDS[m.group(2)]} "
+        v = values.get(m.group(3))
+        return m.group(0) if v is None else json.dumps(v, ensure_ascii=False)
     return re.sub(r"\s+", " ", _OPS.sub(one, expr)).strip()
 
 
+def skill_name(flow: str) -> str:
+    return flow.replace("_", "-")
+
+
 def agent_name(flow: str, agent: str) -> str:
-    return f"{flow}-{agent}".replace("_", "-")
+    return f"{skill_name(flow)}-{agent}".replace("_", "-")
 
 
 def _name_ok(name: str) -> bool:
@@ -106,6 +122,45 @@ def _scheduled(name: str) -> bool:
         return any(s.flow == name for s in schedules.load_all(workspaces.current().name).values())
     except (OSError, ValueError, yaml.YAMLError):
         return False
+
+
+def _substituted(spec: FlowSpec, prompts: dict[str, str]
+                 ) -> tuple[FlowSpec, dict[str, str], dict[str, str], list[str] | None]:
+    """The flow and prompts with the workspace's {vars.x}/{roots.x} filled in for the current
+    environment (as a run sees them; `if` keeps `vars.x` as names), the variables' values, and
+    the nodes whose text depends on the environment (None: nothing does). Unknown references
+    raise MsgError."""
+    from .. import workspaces
+    ws = workspaces.current()
+    values = workspaces.resolved()[0]
+    by_env = {k for e in (ws.spec.environments.values() if ws.spec else ()) for k in e.vars}
+    data, unknown = workspaces.substitute(
+        spec.model_dump(mode="json", by_alias=True, exclude_defaults=True))
+    new_prompts: dict[str, str] = {}
+    for k, v in prompts.items():
+        new_prompts[k], u = workspaces.substitute_text(v)
+        unknown |= u
+    if unknown:
+        raise workspaces.unknown_error(unknown)
+    raw = spec.model_dump(mode="json", by_alias=True)
+
+    def env_dep(node: Any) -> bool:
+        text = json.dumps(node, ensure_ascii=False)
+        return any(n in by_env for n in _VAR_REF.findall(text))
+
+    nodes: list[str] = []
+    for an, a in raw["agents"].items():
+        own = [a, prompts.get(a.get("prompt_file") or "", "")]
+        if env_dep(own):
+            nodes.append(an)
+    nodes += [g for g, gs in raw["gates"].items() if env_dep(gs)]
+    for e in raw["edges"]:
+        if (env_dep({k: v for k, v in e.items() if k != "if"})
+                or any(n in by_env for n in _VAR_NAME.findall(e.get("if") or ""))):
+            nodes.append(e["from"])
+    top = {k: v for k, v in raw.items() if k not in ("agents", "gates", "edges")}
+    dep = list(dict.fromkeys(nodes)) if nodes or env_dep(top) else None
+    return FlowSpec.model_validate(data), new_prompts, values, dep
 
 
 def _bridged(spec: FlowSpec) -> list[str]:
@@ -213,8 +268,17 @@ def _files(spec: FlowSpec) -> tuple[dict[str, list[str]], dict[str, list[str]], 
     return reads, writes, notes
 
 
-def _edges(spec: FlowSpec, bridged: list[str]) -> list[_Edge]:
+def _link(e: _Edge) -> str:
+    cond = " and ".join(e.ifs) or e.when
+    return f"{e.from_}→{e.to}" + (f" ({cond})" if cond else "")
+
+
+def _edges(spec: FlowSpec, bridged: list[str], values: dict[str, str] | None = None
+           ) -> tuple[list[_Edge], list[_Edge]]:
+    """The links of the moved flow, and the links left out because a left-out node has
+    nothing on their other side (no incoming link, or no outgoing one)."""
     out: list[_Edge] = []
+    dropped: list[_Edge] = []
     for e in spec.edges:
         x = _Edge(e.from_, e.to, label=e.label, when=e.when)
         g = spec.gates.get(e.from_)
@@ -225,7 +289,7 @@ def _edges(spec: FlowSpec, bridged: list[str]) -> list[_Edge]:
                 or m.group(2) == "!=" and m.group(4) == "approve"):
             x.on = "approve" if m.group(2) == "==" and m.group(4) == "approve" else "reply"
         elif e.if_:
-            x.when = e.when or words(e.if_)
+            x.when = e.when or words(e.if_, values)
             x.ifs = [e.if_]
         elif human:
             x.on = "approve"
@@ -234,22 +298,36 @@ def _edges(spec: FlowSpec, bridged: list[str]) -> list[_Edge]:
         out.append(x)
     for n in bridged:  # each left-out node: its incoming links go on to its outgoing ones
         outs = [e for e in out if e.from_ == n and e.to != n]
+        ins = [e for e in out if e.to == n and e.from_ != n]
         new: list[_Edge] = []
         for e in out:
             if e.from_ == n:
+                if not ins and e.to != n:
+                    dropped.append(e)
                 continue
             if e.to == n:
+                if not outs:
+                    dropped.append(e)
                 new += [_Edge(e.from_, o.to, e.on, " and ".join(w for w in (e.when, o.when) if w),
                               e.label or o.label, e.ifs + o.ifs) for o in outs]
             else:
                 new.append(e)
         out = new
-    return out
+    return out, dropped
 
 
-def _order(spec: FlowSpec, ids: list[str], edges: list[_Edge]) -> list[str]:
+def _first(spec: FlowSpec, bridged: list[str]) -> str:
+    """The first step: the start, or (a left-out start) the first step its links reach."""
+    cur, seen = spec.start, set()
+    while cur in bridged and cur not in seen:
+        seen.add(cur)
+        cur = next((e.to for e in spec.edges if e.from_ == cur), cur)
+    return cur
+
+
+def _order(start: str, ids: list[str], edges: list[_Edge]) -> list[str]:
     """The start first, then the steps as the links reach them, then any others."""
-    seen = [spec.start] if spec.start in ids else []
+    seen = [start] if start in ids else []
     todo = deque(seen)
     while todo:
         cur = todo.popleft()
@@ -280,6 +358,13 @@ def plan(spec: FlowSpec, prompts: dict[str, str], root: str) -> MovePlan:
     from ..builder.compile import model_ref
 
     base = workspaces.current().root_paths()[root]
+    spec, prompts, values, env_nodes = _substituted(spec, prompts)
+    sname = skill_name(spec.name)
+    info: list[dict[str, Any]] = []
+    if env_nodes is not None:
+        info.append(_item(msg("cc.move_vars",
+                              "workspace variables were filled in with the values of the current "
+                              "environment; the moved files keep those values"), env_nodes))
     lost = _lost(spec)
     bridged = _bridged(spec)
     reads, writes, notes = _files(spec)
@@ -308,11 +393,19 @@ def plan(spec: FlowSpec, prompts: dict[str, str], root: str) -> MovePlan:
                               "these agents use a model Claude Code does not know; they get the "
                               "session's model"), bad_model))
     bad = [n for n, ans in names.items() if len(ans) > 1 or not _name_ok(n)]
+    if not _name_ok(sname):
+        bad.insert(0, sname)
     if bad:
-        lost.append(_item(msg("cc.move_name", "these agent names cannot be Claude Code agent "
-                              "names: {names}", names=", ".join(bad)),
-                          [a for n in bad for a in names[n]]))
-    edges = _edges(spec, bridged)
+        lost.append(_item(msg("cc.move_name", "these names cannot be Claude Code names: {names}",
+                              names=", ".join(bad)),
+                          [a for n in bad for a in names.get(n, [])]))
+    edges, dropped = _edges(spec, bridged, values)
+    if dropped:
+        lost.append(_item(msg("cc.move_dropped",
+                              "these links are left out with a node that does not move: {links}",
+                              links="; ".join(_link(e) for e in dropped)),
+                          list(dict.fromkeys(n for e in dropped for n in (e.from_, e.to)
+                                             if n in bridged))))
     for gid, g in spec.gates.items():
         if gid in bridged:
             continue
@@ -329,13 +422,22 @@ def plan(spec: FlowSpec, prompts: dict[str, str], root: str) -> MovePlan:
         done = next(n for n in ("done", *(f"done_{i}" for i in range(2, 99))) if n not in steps)
         steps[done] = CCStep(gate="stop", message=DONE_MESSAGE)
         edges += [_Edge(g, done, "approve") for g in ends]
-    order = _order(spec, list(steps), edges)
+        info.append(_item(msg("cc.move_done",
+                              "a stop step {step} was added: these human gates end the flow when "
+                              "approved", step=done), ends))
+    written = {f for st in steps.values() for f in st.writes} | {"inputs.md", "replies.md"}
+    unread = [(s, f) for s, st in steps.items() for f in st.reads if f not in written]
+    if unread:
+        lost.append(_item(msg("cc.move_reads", "these steps read files that no step writes: "
+                              "{files}", files="; ".join(f"{s}: {f}" for s, f in unread)),
+                          list(dict.fromkeys(s for s, _ in unread))))
+    order = _order(_first(spec, bridged), list(steps), edges)
     flow = CCFlow(title=spec.title, inputs=_inputs(spec), steps={s: steps[s] for s in order},
                   edges=[CCEdge(**{"from": e.from_, "to": e.to, "on": e.on, "when": e.when,
                                    "label": e.label}) for e in edges])
     when_from_if = [{"edge": f"{e.from_}→{e.to}", "if": " and ".join(e.ifs), "when": e.when}
                     for e in edges if e.ifs]
-    skill = base / ".claude" / "skills" / spec.name
+    skill = base / ".claude" / "skills" / sname
     files = [{"path": str(a.path), "kind": "agent", "exists": _exists(a.path)}
              for a in agents.values()]
     files += [{"path": str(skill / "SKILL.md"), "kind": "skill",
@@ -343,7 +445,7 @@ def plan(spec: FlowSpec, prompts: dict[str, str], root: str) -> MovePlan:
               {"path": str(skill / LAYOUT), "kind": "studio", "exists": _exists(skill / LAYOUT)}]
     layout = {k: v.model_dump(exclude_none=True) for k, v in spec.layout.items() if k in steps}
     return MovePlan(files, flow, [agents[s] for s in order if s in agents], lost, when_from_if,
-                    spec.name, spec.description or spec.title, root, layout)
+                    info, sname, spec.description or spec.title, root, layout)
 
 
 def skill_text(p: MovePlan) -> str:
@@ -402,9 +504,19 @@ def apply(p: MovePlan, flow_dir: Path, *, public: bool = False) -> None:
             check_public(text)
     flow_yaml = Path(flow_dir) / "flow.yaml"
     old = flow_yaml.read_bytes().decode("utf-8")
-    for path, text in out:
-        _doc.atomic_write(path, text)
-    _doc.atomic_write(flow_yaml, mark_moved(old, moved_to(p)))
+    done: list[Path] = []
+    try:
+        for path, text in out:
+            _doc.atomic_write(path, text)
+            done.append(path)
+        _doc.atomic_write(flow_yaml, mark_moved(old, moved_to(p)))
+    except BaseException:
+        for path in done:  # every one was new: a failed move leaves nothing behind
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        raise
 
 
 __all__ = ["MovePlan", "MoveRefused", "apply", "plan", "texts", "words"]
