@@ -36,6 +36,7 @@ import { useCanvasMenus } from "./appParts/menus";
 import { useFlowFiles } from "./appParts/flowFiles";
 import { useCCFiles } from "./appParts/ccFiles";
 import { ccKeepSelection, listCC, mergeFlows } from "./ccFlow";
+import { MoveToCC } from "./MoveToCC";
 import { ccDropEdges, ccNewStep, ccRemoveStep } from "./ccEdit";
 import { CCRunWindow } from "./CCRun";
 import { FIT, firstView, freeSpot, linkAfter, withPlaceholderWarnings } from "./appParts/layoutHelpers";
@@ -99,6 +100,7 @@ function Editor() {
   const [showSched, setShowSched] = useState<{ flow?: string; inputs?: Record<string, unknown> } | null>(null);
   const [showLibrary, setShowLibrary] = useState(false);
   const [ccRun, setCcRun] = useState(false);  // the "Run in Claude Code" window
+  const [showMove, setShowMove] = useState(false);  // the "Move to Claude Code…" window
   const [runReq, setRunReq] = useState<RunRequest | null>(null);
   const [runNeeds, setRunNeeds] = useState(0);
   const [runState, setRunState] = useState<"idle" | "running" | "gate">("idle");  // gates and approvals that wait in the Run panel
@@ -409,6 +411,14 @@ function Editor() {
           reveal(el, "center"); el?.focus();
         }, 300);
       }} />}
+    {showMove && current && <MoveToCC flow={current} roots={catalog?.workspace?.roots ?? []} onClose={() => setShowMove(false)}
+      onMoved={async (name) => {
+        setShowMove(false);
+        await refreshFlows();  // first: the studio flow now hides, the Claude Code flow is listed
+        // the new flow can carry the studio flow's name: leave it first so the effect opens it again
+        setCurrent(null); setDoc(null); setSaved("");
+        setTimeout(() => { setCurrent(name); setView("flow"); setSel(null); flash(t("ccmove.moved", { name })); }, 0);
+      }} />}
     {ccRun && ccFiles.cc && <CCRunWindow name={ccFiles.cc.name} inputs={ccFiles.cc.side.inputs} onClose={() => setCcRun(false)} />}
   </>;
   const isCC = !!(ccFiles.meta || doc?.side);  // a Claude Code flow: no Run panel, no flow assistant
@@ -432,6 +442,8 @@ function Editor() {
     setRight("run");
   };
   const ccPath = ccFiles.meta?.skillPath;
+  const moveRoots = catalog.workspace?.roots ?? [];
+  const moveReason = moveRoots.length === 0 ? t("ccmove.noRoots") : dirty ? t("ccmove.saveFirst") : t("ccmove.menuTitle");
   const flowMenu = (x: number, y: number) => setMenu(ccPath ? { x, y, title: current ?? "", items: [
     { label: t("cc.copyPath"), title: ccPath, onSelect: () => { navigator.clipboard?.writeText(ccPath).then(() => flash(t("cc.pathCopied"))).catch(() => flash(ccPath)); } },
   ] } : { x, y, title: current ?? "", items: [
@@ -444,6 +456,7 @@ function Editor() {
     { label: t("copy.button"), title: t("copy.flowTitle"), onSelect: () => copyFlow("copy") },
     { label: t("copy.moveButton"), title: t("copy.moveFlowTitle"), onSelect: () => copyFlow("move") },
     { label: t("loc.moveMenu"), title: t("loc.moveTitle"), onSelect: moveFlow },
+    { label: t("ccmove.menu"), title: moveReason, disabled: moveRoots.length === 0 || dirty, onSelect: () => setShowMove(true) },
     { kind: "sep" },
     { label: t("app.deleteFlow"), danger: true, onSelect: deleteFlow },
   ] });

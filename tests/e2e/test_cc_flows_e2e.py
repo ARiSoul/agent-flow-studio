@@ -134,3 +134,34 @@ def test_step_agent_on_and_run_command(page, cc_repo: Path):
     expect(card.get_by_role("button", name="Copy the command that runs Review loop in Claude Code")).to_be_visible()
     time.sleep(0.1)
     assert page.errors == []
+
+
+def test_move_a_flow(page, cc_repo: Path, tmp_path: Path):
+    """Flow ▾ → Move to Claude Code…: the plan, Move, the new flow opens, the studio flow is hidden."""
+    shutil.copytree(FIX.parent / "flows" / "parallel", tmp_path / "workspaces" / "ccw" / "flows" / "parallel")
+    page.reload()
+    page.locator("header.topbar").wait_for()
+    flow_select = page.get_by_label("Flow", exact=True)
+    flow_select.select_option(label="Parallel research (tests)")
+    page.locator(".react-flow__node[data-id='planner']").wait_for()
+    page.get_by_role("button", name="Flow actions").click()
+    page.get_by_role("menuitem", name="Move to Claude Code…").click()
+    win = page.get_by_role("dialog", name="Move parallel to Claude Code")
+    # the fixed text on permissions, the skill and the files to write (paths from the root)
+    expect(win.get_by_text("Approvals and autonomy do not travel")).to_be_visible()
+    expect(win.get_by_text("/parallel", exact=True)).to_be_visible()
+    expect(win.get_by_text(".claude/agents/parallel-planner.md", exact=True)).to_be_visible()
+    expect(win.get_by_text(".claude/agents/parallel-researcher-a.md", exact=True)).to_be_visible()
+    move = win.get_by_role("button", name="Move", exact=True)
+    expect(move).to_be_enabled()
+    move.click()
+    # the window closes, the Claude Code flow is open and the studio flow is gone from the picker
+    expect(win).to_have_count(0)
+    page.locator(".react-flow__node[data-id='planner']").wait_for()
+    expect(page.get_by_role("button", name="Run in Claude Code")).to_be_visible()
+    # the picker lists the name once, as the Claude Code flow (the new flow has the studio flow's name)
+    expect(flow_select.locator("option", has_text="Parallel research (tests)")).to_have_count(1)
+    expect(flow_select.locator("option", has_text="Parallel research (tests) · Claude Code")).to_have_count(1)
+    assert (cc_repo / ".claude" / "agents" / "parallel-planner.md").is_file()
+    assert (cc_repo / ".claude" / "skills" / "parallel" / "SKILL.md").is_file()
+    assert page.errors == []
