@@ -8,6 +8,7 @@ The view keys agents by *step id*; the agent file's name is in ``side["steps"][i
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +23,9 @@ NATIVE_TO_TOOL = {
 _TOOL_TO_NATIVE = {v: k for k, v in NATIVE_TO_TOOL.items()}
 
 
-def _fields(a: CCAgent) -> dict[str, Any]:
-    return {"description": a.description, "model": a.model, "tools": list(a.tools), "body": a.body}
-
-
-_PART = re.compile(r"\{([A-Za-z_]\w*)\}")
-_INPUT_PART = re.compile(r"\{input\.([A-Za-z_]\w*)\}")
+# `{name}` alone (not next to another brace) is an input part; every other brace is text.
+_PART = re.compile(r"(?<!\{)\{([A-Za-z_]\w*)\}(?!\})")
+_BACK = re.compile(r"\{\{|\}\}|\{input\.([A-Za-z_]\w*)\}")
 _KIND = {"text": "text", "number": "number", "choice": "choice", "bool": "boolean",
          "path": "text"}
 
@@ -42,6 +40,30 @@ def _io(i: CCInput) -> dict[str, Any]:
         return {"type": "text", "description": i.description, "required": not i.optional}
 
 
+def _show(text: str, inputs: Any) -> str:
+    """A block message as the view's template: input parts as {input.x}, other braces escaped."""
+    out, pos = [], 0
+    for m in _PART.finditer(text):
+        if m.group(1) in inputs:
+            out.append(text[pos:m.start()].replace("{", "{{").replace("}", "}}"))
+            out.append("{input." + m.group(1) + "}")
+            pos = m.end()
+    out.append(text[pos:].replace("{", "{{").replace("}", "}}"))
+    return "".join(out)
+
+
+def _unshow(text: str) -> str:
+    def one(m: re.Match[str]) -> str:
+        if m.group(1):
+            return "{" + m.group(1) + "}"
+        return m.group(0)[0]
+    return _BACK.sub(one, text)
+
+
+def _model(m: str | None) -> str | None:
+    return m or None
+
+
 def _first_line(text: str) -> str:
     for line in text.splitlines():
         if line.strip():
@@ -51,14 +73,12 @@ def _first_line(text: str) -> str:
 
 def to_view(flow: CCFlow, agents: dict[str, CCAgent], layout: dict, name: str, description: str,
             used_by: dict[str, list[str]] | None = None,
-            rules: str = "ok") -> tuple[dict, dict]:
+            rules: str = "ok", *, root: Path) -> tuple[dict, dict]:
     used_by = used_by or {}
     spec_agents: dict[str, Any] = {}
     gates: dict[str, Any] = {}
     steps_side: dict[str, Any] = {}
     extra_tools: dict[str, list[str]] = {}
-    tool_order: dict[str, list[str]] = {}
-    base: dict[str, Any] = {}
     for sid, st in flow.steps.items():
         side_step: dict[str, Any] = {
             "reads": list(st.reads), "writes": list(st.writes), "shows": list(st.shows),
@@ -77,19 +97,16 @@ def to_view(flow: CCFlow, agents: dict[str, CCAgent], layout: dict, name: str, d
                         tools.append(NATIVE_TO_TOOL[t])
                     elif t not in extra_tools.setdefault(st.agent, []):
                         extra_tools[st.agent].append(t)
-                tool_order[st.agent] = list(ag.tools)
-                base[st.agent] = {**_fields(ag), "path": str(ag.path), "user": ag.user}
             extra_tools.setdefault(st.agent, [])
             spec_agents[sid] = {
                 "description": (ag.description if ag and ag.description else st.agent),
                 "prompt": ag.body if ag else "",
-                "tools": tools, "model": ag.model if ag else None,
+                "tools": tools, "model": _model(ag.model) if ag else None,
                 "max_runs": st.max_runs, "join": st.join,
             }
         else:
             side_step["message"] = st.message
-            shown = _PART.sub(lambda m: "{input." + m.group(1) + "}" if m.group(1) in flow.inputs
-                              else m.group(0), st.message)
+            shown = _show(st.message, flow.inputs)
             gates[sid] = {"kind": st.gate, "label": _first_line(st.note) or sid,
                           "message": shown if st.gate == "stop" else ""}
         steps_side[sid] = side_step
@@ -102,7 +119,7 @@ def to_view(flow: CCFlow, agents: dict[str, CCAgent], layout: dict, name: str, d
         "version": 1, "name": name, "title": flow.title, "description": description,
         "execution": "graph", "inputs": {k: _io(v) for k, v in flow.inputs.items()},
         "start": start or "", "agents": spec_agents, "gates": gates,
-        "task": "Run the flow.", "workspace": {"path": "."}, "layout": spec_layout,
+        "task": "Run the flow.", "workspace": {"path": str(Path(root).resolve())}, "layout": spec_layout,
         "edges": [{"from": e.from_, "to": e.to, "when": e.when, "label": e.label or e.on or ""}
                   for e in flow.edges],
     }
@@ -112,8 +129,6 @@ def to_view(flow: CCFlow, agents: dict[str, CCAgent], layout: dict, name: str, d
         "edges": [{"from": e.from_, "to": e.to, "on": e.on, "label": e.label} for e in flow.edges],
         "inputs": {k: v.model_dump() for k, v in flow.inputs.items()},
         "agents_extra_tools": extra_tools,
-        "agents_tool_order": tool_order,
-        "agent_base": base,
         "layout_extra": {k: v for k, v in layout.items() if k not in spec_layout},
         "rules": rules,
     }
@@ -127,7 +142,27 @@ def _rebuild_tools(view_tools: list[str], extras: list[str], order: list[str]) -
     return kept + [t for t in new if t not in kept]
 
 
-def from_view(spec: dict, side: dict) -> tuple[CCFlow, dict[str, CCAgent], dict]:
+def _match_edges(spec_edges: list[dict], side_edges: list[dict]) -> list[dict]:
+    """The side entry of each view edge: same (from, to), in order; the same index first."""
+    pools: dict[tuple[Any, Any], list[tuple[int, dict]]] = {}
+    for i, se in enumerate(side_edges):
+        pools.setdefault((se.get("from"), se.get("to")), []).append((i, se))
+    out: list[dict] = []
+    for i, e in enumerate(spec_edges):
+        pool = pools.get((e["from"], e["to"]), [])
+        pick = next((p for p in pool if p[0] == i), pool[0] if pool else None)
+        if pick is None:
+            out.append({})
+        else:
+            pool.remove(pick)
+            out.append(pick[1])
+    return out
+
+
+def from_view(spec: dict, side: dict,
+              agents: dict[str, CCAgent]) -> tuple[CCFlow, dict[str, CCAgent], dict]:
+    """``agents`` is the server's own list: path, user and the file's fields come from it,
+    never from ``side`` (which the browser sends back)."""
     sagents: dict[str, Any] = spec.get("agents", {})
     sgates: dict[str, Any] = spec.get("gates", {})
     sides: dict[str, Any] = side.get("steps", {})
@@ -135,7 +170,7 @@ def from_view(spec: dict, side: dict) -> tuple[CCFlow, dict[str, CCAgent], dict]
     ids += [i for i in list(sagents) + list(sgates) if i not in ids]
     steps: dict[str, CCStep] = {}
     edited: dict[str, tuple[str, dict[str, Any]]] = {}  # file name -> (first step, changed fields)
-    base_all = side.get("agent_base", {})
+    inputs = {k: CCInput(**v) for k, v in side.get("inputs", {}).items()}
     for sid in ids:
         ss = sides.get(sid, {})
         common = {
@@ -145,25 +180,29 @@ def from_view(spec: dict, side: dict) -> tuple[CCFlow, dict[str, CCAgent], dict]
         if sid in sagents:
             a = sagents[sid]
             fname = ss.get("agent", sid)
+            base = agents.get(fname)
+            if base is None:
+                raise ValueError(f"step {sid!r}: there is no agent named {fname!r}")
             steps[sid] = CCStep(agent=fname, message=ss.get("message", ""),
                                 max_runs=a.get("max_runs", 3), join=a.get("join", "all"),
                                 **common)
-            base = base_all.get(fname)
-            if base is None or base.get("user"):
-                continue  # a user agent's edits are dropped; an unknown agent has no file
-            extras = side.get("agents_extra_tools", {}).get(fname, [])
-            order = side.get("agents_tool_order", {}).get(fname, [])
-            raw_desc = base["description"]
+            if base.user:
+                continue  # a user agent is read-only: its edits are dropped
+            extras = [t for t in base.tools if t not in NATIVE_TO_TOOL]
             desc = a.get("description", "")
-            if desc == (raw_desc or fname):
-                desc = raw_desc  # shown as the file name only because it was empty
+            if desc == (base.description or fname):
+                desc = base.description  # shown as the file name only because it was empty
             fields = {
                 "description": desc,
-                "model": a.get("model"),
-                "tools": _rebuild_tools(a.get("tools", []), extras, order),
+                "model": _model(a.get("model")),
+                "tools": _rebuild_tools(a.get("tools", []), extras, base.tools),
                 "body": a.get("prompt") or "",
             }
-            changed = {k: v for k, v in fields.items() if v != base[k]}
+            if not fields["tools"] and base.tools:
+                raise ValueError(f"agent {fname!r} needs at least one tool")
+            orig = {"description": base.description, "model": _model(base.model),
+                    "tools": base.tools, "body": base.body}
+            changed = {k: v for k, v in fields.items() if v != orig[k]}
             if fname in edited:
                 other_id, merged = edited[fname]
                 for k, v in changed.items():
@@ -178,22 +217,23 @@ def from_view(spec: dict, side: dict) -> tuple[CCFlow, dict[str, CCAgent], dict]
             g = sgates[sid]
             if g.get("kind") not in ("human", "stop"):
                 raise ValueError(f"gate {sid!r}: only human and stop gates exist here")
-            text = g.get("message", "") if g["kind"] == "stop" else ss.get("message", "")
-            text = _INPUT_PART.sub(lambda m: "{" + m.group(1) + "}", text)
+            kept = ss.get("message", "")
+            if g["kind"] == "stop" and g.get("message", "") != _show(kept, inputs):
+                text = _unshow(g.get("message", ""))
+            else:
+                text = kept
             steps[sid] = CCStep(gate=g["kind"], message=text,
                                 max_runs=ss.get("max_runs", 3), join=ss.get("join", "all"),
                                 **common)
     out_agents: dict[str, CCAgent] = {}
     for fname, (_, changed) in edited.items():
-        base = base_all[fname]
-        f = {**{k: base[k] for k in ("description", "model", "tools", "body")}, **changed}
-        out_agents[fname] = CCAgent(name=fname, path=Path(base["path"]), user=False, **f)
-    side_edges = side.get("edges", [])
+        if changed:
+            out_agents[fname] = replace(agents[fname], **changed)
+        else:
+            out_agents[fname] = agents[fname]
     edges: list[CCEdge] = []
-    for i, e in enumerate(spec.get("edges", [])):
-        se = side_edges[i] if i < len(side_edges) else {}
-        if se and (se.get("from"), se.get("to")) != (e["from"], e["to"]):
-            se = {}
+    spec_edges = spec.get("edges", [])
+    for e, se in zip(spec_edges, _match_edges(spec_edges, side.get("edges", [])), strict=True):
         on = se.get("on")
         orig = se.get("label", "")
         label = e.get("label", "")
@@ -201,7 +241,6 @@ def from_view(spec: dict, side: dict) -> tuple[CCFlow, dict[str, CCAgent], dict]
             label = orig
         edges.append(CCEdge(**{"from": e["from"], "to": e["to"], "on": on,
                                "when": e.get("when", ""), "label": label}))
-    inputs = {k: CCInput(**v) for k, v in side.get("inputs", {}).items()}
     flow = CCFlow(title=spec.get("title", ""), inputs=inputs, steps=steps, edges=edges)
     layout = {**side.get("layout_extra", {}), **spec.get("layout", {})}
     return flow, out_agents, layout
