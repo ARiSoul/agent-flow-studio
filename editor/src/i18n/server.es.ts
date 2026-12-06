@@ -264,4 +264,10 @@ export const serverEs: Record<string, string> = {
   "copy.move_start": "{agent} es el inicio del flujo {flow}: elige primero otro inicio, o cópialo",
   "copy.move_last_env": "un workspace mantiene al menos un entorno: copia el último en vez de moverlo",
   "copy.move_same": "mover necesita otro workspace (para duplicar en este, copia)",
+  "cc.block_invalid": "el bloque del flujo no es válido: {where}: {reason}",
+  "cc.block_yaml": "el bloque del flujo no es YAML válido: {reason}",
+  "cc.file_name": "{name} no es un nombre de archivo de la carpeta de trabajo (sin carpetas)",
+  "cc.no_block": "la skill no tiene ningún bloque ```yaml flow",
+  "cc.step_kind": "un paso es de agente (agent) o una puerta (gate), no los dos ni ninguno",
+  "cc.two_blocks": "la skill tiene {n} bloques ```yaml flow; tiene que haber uno solo",
 };

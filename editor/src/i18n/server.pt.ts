@@ -264,4 +264,10 @@ export const serverPt: Record<string, string> = {
   "copy.move_start": "{agent} é o início do fluxo {flow}: escolhe primeiro outro início, ou copia-o",
   "copy.move_last_env": "um workspace mantém pelo menos um ambiente: copia o último em vez de o mover",
   "copy.move_same": "mover precisa de outro workspace (para duplicar neste, copia)",
+  "cc.block_invalid": "o bloco do fluxo não é válido: {where}: {reason}",
+  "cc.block_yaml": "o bloco do fluxo não é YAML válido: {reason}",
+  "cc.file_name": "{name} não é um nome de ficheiro da pasta de trabalho (sem pastas)",
+  "cc.no_block": "a skill não tem nenhum bloco ```yaml flow",
+  "cc.step_kind": "um passo é de agente (agent) ou uma porta (gate), não os dois nem nenhum",
+  "cc.two_blocks": "a skill tem {n} blocos ```yaml flow; tem de haver um só",
 };
