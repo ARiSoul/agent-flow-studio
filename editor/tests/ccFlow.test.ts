@@ -2,7 +2,7 @@
 // a validation, the selection after a reload and the diff of the owned parts (ccFlow.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ccChangedParts, ccDirtyConflict, ccKeepSelection, ccParts, ccPollDecision, ccPollFresh, ccValidation, mergeFlows, unifiedDiff } from "../src/ccFlow.ts";
+import { ccChangedParts, ccDirtyConflict, ccKeepSelection, ccMergeBase, ccParts, ccPollDecision, ccPollFresh, ccValidation, mergeFlows, unifiedDiff } from "../src/ccFlow.ts";
 import { diffLines } from "../src/diffLines.ts";
 import type { Doc } from "../src/types.ts";
 
@@ -81,4 +81,11 @@ test("a poll result applies only to the same open flow with no save since the ti
   assert.equal(ccPollFresh(tick, { ...now, saving: true }), false);
   assert.equal(ccPollFresh(tick, { ...now, current: "g" }), false);  // another flow is open now
   assert.equal(ccPollFresh(tick, { ...now, name: null }), false);  // the flow was closed
+});
+
+test("after a save, only the agent files it wrote take a new hash", () => {
+  const before = { helper: "h-read", coder: "c-read" };
+  assert.deepEqual(ccMergeBase(before, { coder: "c-new" }), { helper: "h-read", coder: "c-new" });
+  assert.deepEqual(ccMergeBase(before, undefined), before);
+  assert.deepEqual(before, { helper: "h-read", coder: "c-read" });
 });

@@ -317,3 +317,23 @@ def test_save_refuses_provider_models_and_studio_tools(client, repo):
                        json={"spec": body["spec"], "side": body["side"], "base": body["stamp"]})
         assert r.status_code == 422 and r.json()["detail"]["code"] == code, r.text
     assert _files(repo) == before
+
+
+def test_a_save_returns_hashes_only_of_the_agent_files_it_wrote(client, repo):
+    helper = repo / ".claude/agents/helper.md"
+    helper.write_bytes(b"---\nname: helper\ndescription: Helps.\ntools: Read\n---\nOld body\n")
+    body = client.get("/api/cc-flows/review-loop").json()
+    base = {a["name"]: a["hash"] for a in body["agents"]}
+    newer = b"---\nname: helper\ndescription: Helps.\ntools: Read\n---\nNEW body from CC\n"
+    helper.write_bytes(newer)  # changed in Claude Code; the flow does not use it
+    body["spec"]["agents"]["design"]["prompt"] = "An unrelated edit\n"
+    r = _put(client, body, base)
+    assert r.status_code == 200, r.text
+    assert "helper" not in r.json()["agent_base"]  # not written: the editor keeps its GET hash
+    assert "helper" in r.json()["agent_files"]
+    base.update(r.json()["agent_base"])  # what the editor does (merge)
+    body["stamp"] = r.json()["stamp"]
+    _use(body, "critic", "helper")  # with the fields of the first GET
+    r = _put(client, body, base)
+    assert r.status_code == 409 and r.json()["detail"] == "changed"
+    assert helper.read_bytes() == newer

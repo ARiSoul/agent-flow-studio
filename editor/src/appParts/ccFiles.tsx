@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../api";
 import { CCConflict } from "../CCConflict";
-import { ccPollDecision, ccPollFresh, ccValidation, loadCC, saveCC, stampCC, validateCC, type CCAgentInfo, type CCLoaded, type CCProblem, type CCState } from "../ccFlow";
+import { ccMergeBase, ccPollDecision, ccPollFresh, ccValidation, loadCC, saveCC, stampCC, validateCC, type CCAgentInfo, type CCLoaded, type CCProblem, type CCState } from "../ccFlow";
 import { useI18n } from "../i18n";
 import { localizeServer } from "../i18n/server";
 import { ensureLayout, tidy } from "../model";
@@ -71,9 +71,10 @@ export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "
     try {
       const r = await saveCC(m.name, tidy(doc), base ?? m.stamp, force, m.agentBase);
       if ("stamp" in r) {
-        const agentBase = r.agent_base ?? m.agentBase;
-        setMeta((x) => (x && x.name === m.name ? { ...x, stamp: r.stamp, agentBase } : x));
-        live.current.meta = { ...m, stamp: r.stamp, agentBase };
+        const agentBase = ccMergeBase(m.agentBase, r.agent_base);
+        const files = r.agent_files ?? m.files;
+        setMeta((x) => (x && x.name === m.name ? { ...x, stamp: r.stamp, agentBase, files } : x));
+        live.current.meta = { ...m, stamp: r.stamp, agentBase, files };
         setSaved(JSON.stringify(doc));
         flash(t("cc.saved", { name: m.name }));
         refreshFlows();

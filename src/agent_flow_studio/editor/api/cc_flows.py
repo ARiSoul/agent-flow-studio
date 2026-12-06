@@ -67,14 +67,22 @@ def _hash(path: Path) -> str:
         return "-"
 
 
-def _hashes(lf: scan.LoadedFlow) -> dict[str, str]:
-    """The content hash of every agent file the flow could use (user agents too)."""
-    return {a.name: _hash(a.path) for a in lf.agents.values()}
+def _hashes(lf: scan.LoadedFlow, only: set[Path] | None = None) -> dict[str, str]:
+    """The content hash of every agent file the flow could use (user agents too); with `only`,
+    of the agent files at those paths."""
+    return {a.name: _hash(a.path) for a in lf.agents.values()
+            if only is None or Path(a.path).resolve() in only}
 
 
 def _description(lf: scan.LoadedFlow) -> str:
     d = cc_doc.get(lf.skill.doc, "description")
     return d if isinstance(d, str) else ""
+
+
+def _agent_files(lf: scan.LoadedFlow) -> list[str]:
+    """The stems of the root's agent files: a new agent never takes one (its name may differ)."""
+    folder = scan.root_dir(lf.ref) / ".claude" / "agents"
+    return sorted(p.stem for p in folder.glob("*.md")) if folder.is_dir() else []
 
 
 def _body(lf: scan.LoadedFlow) -> dict[str, Any]:
@@ -91,13 +99,10 @@ def _body(lf: scan.LoadedFlow) -> dict[str, Any]:
                "shadows_user": a.shadows_user, "used_by": list(used.get(a.name, [])),
                "hash": _hash(a.path)}
               for a in lf.agents.values()]
-    # the stems of the root's agent files: a new agent never takes one (its name may differ)
-    folder = scan.root_dir(lf.ref) / ".claude" / "agents"
-    files = sorted(p.stem for p in folder.glob("*.md")) if folder.is_dir() else []
     return {"spec": spec, "side": side, "problems": lf.problems, "stamp": lf.stamp,
             "read_only": lf.read_only, "root": lf.ref.root,
             "skill_path": str(lf.ref.skill_dir / "SKILL.md"), "agents": agents,
-            "agent_files": files}
+            "agent_files": _agent_files(lf)}
 
 
 def _from(lf: scan.LoadedFlow, body: ViewBody) -> tuple[CCFlow, dict[str, CCAgent], dict]:
@@ -255,7 +260,13 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         except _Changed:  # an agent this edit newly uses changed in Claude Code
             return JSONResponse({"detail": "changed", "disk": _body(lf)}, status_code=409)
         stamp = _write(lf, texts)
-        return JSONResponse({"stamp": stamp, "agent_base": _hashes(_load(name))})
+        # only the agent files this save wrote: the editor holds their fields (its own doc);
+        # an agent it did not write keeps the hash of the fields the editor read (else a later
+        # switch to it would go over a newer Claude Code edit without a conflict)
+        after = _load(name)
+        wrote = {Path(p).resolve() for p, _ in texts}
+        return JSONResponse({"stamp": stamp, "agent_base": _hashes(after, wrote),
+                             "agent_files": _agent_files(after)})
 
     @app.post("/api/cc-flows/{name}/rules", dependencies=[Depends(csrf)])
     def rules(name: str) -> dict[str, str]:
