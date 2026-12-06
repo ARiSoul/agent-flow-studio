@@ -80,39 +80,54 @@ def _name_taken(name: str):  # type: ignore[no-untyped-def]
     return msg("cc.name_taken", "another flow is already named {name}", name=name)
 
 
-def _scan() -> tuple[list[CCFlowRef], set[str]]:
-    found: list[CCFlowRef] = []
+_public: dict[Path, bool] = {}  # per SKILL.md: only a .gitignore change alters it
+
+
+def _is_public(md: Path) -> bool:
+    if md not in _public:
+        _public[md] = _in_public_repo(md)
+    return _public[md]
+
+
+def _candidates() -> list[tuple[str, Path]]:
+    """(root, SKILL.md) of every skill with a flow block; nothing is parsed."""
+    out: list[tuple[str, Path]] = []
     for root, base in _roots():
         skills = base / ".claude" / "skills"
         if not skills.is_dir():
             continue
         for md in sorted(skills.glob("*/SKILL.md")):
             try:
-                text = md.read_bytes().decode("utf-8")
+                if MARK in md.read_bytes().decode("utf-8"):
+                    out.append((root, md))
             except (OSError, ValueError):
                 continue
-            if MARK not in text:
-                continue
-            sk = read_skill(text)
-            name = md.parent.name
-            title = sk.flow.title if sk.flow else name
-            found.append(CCFlowRef(
-                name, root, md.parent, title, sk.error is None,
-                str(sk.error) if sk.error else None,
-                not root.startswith("ext:") and _in_public_repo(md)))
+    return out
+
+
+def _clashes(cands: list[tuple[str, Path]]) -> set[str]:
     counts: dict[str, int] = {}
-    for r in found:
-        counts[r.name] = counts.get(r.name, 0) + 1
-    studio = _studio_names()
-    clashes = {n for n, c in counts.items() if c > 1} | (studio & set(counts))
-    for r in found:
-        if r.name in clashes:
-            r.error = r.error or str(_name_taken(r.name))
-    return found, clashes
+    for _, md in cands:
+        counts[md.parent.name] = counts.get(md.parent.name, 0) + 1
+    return {n for n, c in counts.items() if c > 1} | (_studio_names() & set(counts))
+
+
+def _ref(root: str, md: Path, clashes: set[str]) -> tuple[CCFlowRef, Skill]:
+    sk = read_skill(md.read_bytes().decode("utf-8"))
+    name = md.parent.name
+    error = str(sk.error) if sk.error else None
+    if name in clashes:
+        error = error or str(_name_taken(name))
+    ref = CCFlowRef(name, root, md.parent, sk.flow.title if sk.flow else name,
+                    sk.error is None and name not in clashes, error,
+                    not root.startswith("ext:") and _is_public(md))
+    return ref, sk
 
 
 def scan() -> list[CCFlowRef]:
-    return _scan()[0]
+    cands = _candidates()
+    clashes = _clashes(cands)
+    return [_ref(r, md, clashes)[0] for r, md in cands]
 
 
 def _stamp(ref: CCFlowRef, agents: dict[str, CCAgent], flow: CCFlow | None) -> str:
@@ -140,13 +155,15 @@ def _layout(ref: CCFlowRef) -> dict[str, Any]:
 
 
 def load(name: str) -> LoadedFlow:
-    refs, clashes = _scan()
-    ref = next((r for r in refs if r.name == name), None)
-    if ref is None:
+    cands = _candidates()
+    hit = next(((r, md) for r, md in cands if md.parent.name == name), None)
+    if hit is None:
         raise LookupError(name)
-    md = ref.skill_dir / "SKILL.md"
-    sk = read_skill(md.read_bytes().decode("utf-8"))
-    root_dirs = [p for _, p in _roots()]
+    clashes = _clashes(cands)
+    ref, sk = _ref(hit[0], hit[1], clashes)
+    md = hit[1]
+    own = dict(_roots())[ref.root]
+    root_dirs = [own]
     problems: list[dict[str, Any]] = []
     if sk.flow is not None:
         agents = list_agents(root_dirs)

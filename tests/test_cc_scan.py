@@ -69,7 +69,7 @@ def test_same_name_twice_is_a_problem(two):
     a, b, _ = two
     _skill(a, "dup")
     _skill(b, "dup")
-    assert all(r.error for r in S.scan())
+    assert all(r.error and not r.valid for r in S.scan())
     assert "cc.name_taken" in [p["code"] for p in S.load("dup").problems]
 
 
@@ -102,3 +102,39 @@ def test_root_paths():
         name="w", roots={"a": workspaces.Root(path=".")}))
     assert ws.root_paths()["a"].is_absolute()
     assert workspaces.STUDIO_WS.root_paths() == {}
+
+
+def test_each_flow_binds_agents_of_its_own_root(two):
+    a, b, _ = two
+    for root, model in ((a, "haiku"), (b, "opus")):
+        ag = root / ".claude" / "agents"
+        ag.mkdir(parents=True)
+        shutil.copytree(FIX / "agents", ag, dirs_exist_ok=True)
+        text = ["---", "name: critic", "description: d", f"model: {model}", "---", "body", ""]
+        (ag / "critic.md").write_text("\n".join(text), encoding="utf-8")
+    _skill(a, "fa")
+    _skill(b, "fb")
+    la, lb = S.load("fa"), S.load("fb")
+    assert la.agents["critic"].model == "haiku" and lb.agents["critic"].model == "opus"
+    assert la.agents["critic"].path.is_relative_to(a)
+    s1 = lb.stamp
+    p = a / ".claude" / "agents" / "critic.md"
+    p.write_text(p.read_text(encoding="utf-8") + "\nx", encoding="utf-8")
+    assert S.load("fb").stamp == s1
+
+
+def test_load_parses_only_its_own_flow_and_public_is_cached(two, monkeypatch):
+    a, b, _ = two
+    _skill(a, "one")
+    _skill(b, "two")
+    S._public.clear()
+    calls, reads = [], []
+    monkeypatch.setattr(S, "_in_public_repo", lambda p: calls.append(p) or False)
+    real = S.read_skill
+    monkeypatch.setattr(S, "read_skill", lambda t: reads.append(1) or real(t))
+    S.scan()
+    S.scan()
+    assert len(calls) == 2
+    reads.clear()
+    S.load("one")
+    assert len(reads) == 1
