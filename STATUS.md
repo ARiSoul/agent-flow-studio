@@ -6,6 +6,38 @@ terms — no emails —, what was done) and commit + push.
 
 ## Where we stopped (2026-12-05, home machine / account B)
 
+PR #5 (arrange in three ways) is merged. Then, on branch `assistants-see-runs`:
+- **Long agent prompts on Windows.** A real flow (`class-style-guide`) failed at once with
+  "CLINotFoundError: Claude Code not found". Measured cause: the SDK puts the system prompt on
+  the command line, and Windows refuses lines over 32,767 characters (WinError 206; the prompt
+  had 32,688 chars, 24,694 of them the skills index of 164 skills). `sdk_session.query` now gives
+  prompts over 8,000 chars as `--system-prompt-file` (`runs/.prompts/`), and the skills index
+  shows 60 chars per description (that prompt: 24,199 chars, index 16,205). Checked with a real
+  session: a 41,664-char prompt starts and answers. The prompt file path is absolute: the CLI runs
+  in the agent's workspace, and a relative `runs\.prompts\…` was looked for there (found in the
+  first real run of `class-style-guide`; checked again with `cwd` = that repository).
+- **The assistants read runs and take attachments.** The person had to come to Claude Code for
+  every failed run: the flow assistant could not see the run's errors and took no screenshot.
+  Decisions taken with the person: one PR; images, PDFs and text files (5 per message, 5 MB,
+  PDF 10 MB); the flow assistant reads its flow's runs (and subflows'), the Board assistant every
+  run, the library assistant none; "✦ Ask the assistant" on a failed run/step (Run panel) or a
+  failed flow (Board) sends at once and the assistant fixes the draft (the person saves).
+  Checked with the real model: an image and a PDF reach the library assistant ("The image is red,
+  and the code word in the PDF is PELICAN"). Tests: `tests/test_sdk_session.py`,
+  `tests/test_assistant_runs.py`, `tests/e2e/test_assistant_files_e2e.py`.
+  Reviewed by the designer and end user (round 1: 8/10 and 7/10; round 2: 9/10 and 8/10, their
+  last points applied): a themed paperclip, one "Ask the assistant" in the action row, the run as
+  a chip that links back, and a "Claude Code was not found or did not start" card (setup errors:
+  the cause from the error, steps, Copy; Resume is no longer the main button then).
+- **A gate's card shows the files to look at.** At the `class-style-guide` gate, "Open mockups"
+  showed only a JSON list of paths and SVGs came as text. Decisions taken with the person: a
+  gallery in the card, SVG served as an image (strict CSP, `tests/test_run_files.py`), each
+  output's description, the order you act in (questions · files · text; data folded under "Other
+  outputs"), file names in Markdown as links, JSON as a tree (already so for json values). The
+  viewer moves through an output's files with ← → and zooms. Tests: `editor/tests/runFiles.test.ts`,
+  `tests/e2e/test_gate_files_e2e.py`; checked on the real run in the browser. Reviewed by the
+  designer and end user (round 1: 8/10 and 8/10; fixes applied: opaque action bar, compact
+  gallery, "Answer n questions →", Approve not primary while questions are open, plain previews).
 PR #4 (exact model names, assistant tabs at the end) is merged. Then, on branch `arrange-ways`:
 - **Arrange in three ways**: Arrange ▾ on the canvas (and the canvas right-click menu) offers top
   to bottom, left to right, and in rows as wide as the visible canvas (like lines of text).
@@ -961,3 +993,7 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-05 · home machine (account B) · PR #2 merged. The three assistants can list, search and read the workspace's files (read-only, secrets refused/masked); `sk-` keys masked.
 - 2026-12-05 · home machine (account B) · PR #3 merged. Every model field names the exact model, also Claude Code's default (asked from the CLI at start, no model call) and each alias's; the CLI's other models in the lists. Assistant tabs open at the end of a long conversation, with "Go to the end" when scrolled up.
 - 2026-12-05 · home machine (account B) · PR #4 merged. Arrange ▾: top to bottom, left to right, or in rows as wide as the visible canvas; kept in the flow (`arrange`); step links on the sides when left to right.
+- 2026-12-05 · home machine (account B) · PR #5 merged. Long agent prompts go to a file (Windows command line limit: a real flow failed with "Claude Code not found"); skills index 60 chars. The assistants read runs (flow: its runs; Board: all), take images/PDFs/text files, and "Ask the assistant" on a failed run or step.
+- 2026-12-05 · home machine (account B) · A gate's card shows an output's files as a gallery
+  (SVG as a safe image), a viewer with ← → and zoom, descriptions, the act-first order (data
+  folded), file names as links and "Answer n questions →" (reviews: 9.5/10 and 9/10).

@@ -31,7 +31,7 @@ def replies(monkeypatch):
     queue: list[tuple[str, str, dict]] = []
     seen: list = []
 
-    async def fake_chat(message, form=None, session_id=None, lang=None, command=None):
+    async def fake_chat(message, form=None, session_id=None, lang=None, command=None, **_):
         seen.append(form)
         agent_id, title, fields = queue.pop(0)
         r = propose(agent_id, title, {}, "", fields, form.location if form else "local")

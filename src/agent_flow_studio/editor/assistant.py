@@ -23,7 +23,6 @@ from claude_agent_sdk import (
     TextBlock,
     ToolUseBlock,
     create_sdk_mcp_server,
-    query,
     tool,
 )
 
@@ -36,7 +35,11 @@ from ..claude_sessions import mark_ours
 from ..config import settings
 from ..hooks import DELEGATION_TOOLS, make_guard, make_hooks
 from ..providers import summary as provider_summary
+from ..sdk_session import query
 from ..tools.common import err, ok
+from .chat_files import user_turn
+from .run_reader import READ_ONLY as RUN_READ_ONLY
+from .run_reader import run_tools
 from .validation import _validate
 from .ws_files import file_tools
 
@@ -651,8 +654,8 @@ def with_command(header: str, message: str, command: Any = None) -> str:
 
 
 def build_options(draft: Draft, session_id: str | None,
-                  lang: str | None = None) -> ClaudeAgentOptions:
-    tools = draft.tools()
+                  lang: str | None = None, extra: list[Any] | None = None) -> ClaudeAgentOptions:
+    tools = [*draft.tools(), *(extra or [])]
     allowed = [f"mcp__{SERVER}__{t.name}" for t in tools]
     return ClaudeAgentOptions(
         system_prompt=system_prompt(lang),
@@ -669,7 +672,7 @@ def build_options(draft: Draft, session_id: str | None,
     )
 
 
-async def stream(prompt: str, options: ClaudeAgentOptions, server: str, read_only: set[str],
+async def stream(prompt: Any, options: ClaudeAgentOptions, server: str, read_only: set[str],
                  done: Callable[[ResultMessage | None], dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
     """The events of one assistant message (both assistants): text, tool, turn (how many model
     turns so far, of `max_turns`), done (with `done(result)`) or error. At the turn limit the done
@@ -690,6 +693,8 @@ async def stream(prompt: str, options: ClaudeAgentOptions, server: str, read_onl
                     elif isinstance(block, ToolUseBlock):
                         name = block.name.removeprefix(f"mcp__{server}__")
                         arg = (block.input.get("name") or block.input.get("node")
+                               or " · ".join(str(block.input[k]) for k in ("run_id", "step", "path")
+                                             if block.input.get(k))
                                or block.input.get("id") or block.input.get("section") or (
                                    f"{block.input.get('from')} → {block.input.get('to')}"
                                    if "from" in block.input else ""))
@@ -714,14 +719,34 @@ async def stream(prompt: str, options: ClaudeAgentOptions, server: str, read_onl
         yield {"type": "error", "message": f"{type(e).__name__}: {e}"}
 
 
+def subflows(spec: dict[str, Any]) -> set[str]:
+    """The flows a draft uses as subflow nodes."""
+    return {str(a["subflow"]) for a in (spec.get("agents") or {}).values()
+            if isinstance(a, dict) and a.get("subflow")}
+
+
+def run_header(run: dict[str, Any] | None) -> str:
+    """The line that attaches a run (and a step) to the person's message."""
+    if not run:
+        return ""
+    step = f", step {run['step']}" if run.get("step") else ""
+    return f"\n[Run attached: {run['id']}{step}: read it with view_run before you answer]"
+
+
 async def chat(message: str, flow: str, spec: dict[str, Any], prompts: dict[str, str],
                session_id: str | None = None,
-               lang: str | None = None, command: Any = None) -> AsyncIterator[dict[str, Any]]:
+               lang: str | None = None, command: Any = None, runner: Any = None,
+               run: dict[str, Any] | None = None,
+               files: list[dict[str, Any]] | None = None) -> AsyncIterator[dict[str, Any]]:
     """Events: text, tool, turn, done (with the draft and the validation) or error. `command` is a
-    saved command (editor/commands.py) whose instructions go with the message."""
+    saved command (editor/commands.py) whose instructions go with the message; `runner` gives the
+    run tools (this flow's and its subflows' runs); `run` attaches a run; `files` are the
+    person's attachments (chat_files.blocks)."""
     draft = Draft(spec, prompts)
-    prompt = with_command(f"[Flow open in the editor: {flow}]", message, command)
-    async for ev in stream(prompt, build_options(draft, session_id, lang), SERVER, READ_ONLY_TOOLS,
+    extra = run_tools(runner, {flow, *subflows(spec)}) if runner is not None else []
+    prompt = with_command(f"[Flow open in the editor: {flow}]{run_header(run)}", message, command)
+    async for ev in stream(user_turn(prompt, files), build_options(draft, session_id, lang, extra),
+                           SERVER, READ_ONLY_TOOLS | RUN_READ_ONLY,
                            lambda _: {"changed": draft.changed,
                                       "doc": draft.doc() if draft.changed else None,
                                       "library": list(draft.library_proposals.values()),

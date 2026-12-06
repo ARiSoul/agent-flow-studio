@@ -131,6 +131,14 @@ For everyday commands, read [operations.md](../operations.md).
     earlier work of yours is not shown as the run's.
   - *Previews*: images of the run (thumbnails, a viewer at fit or real size), videos, code and
     text with line numbers; an image `file` output shows as an image in its row and on a gate.
+    SVG files show as images too (served with a policy that runs no script and loads nothing).
+  - *Files of an output*: a `file` output (one file or a list) shows as thumbnails on a gate and
+    opens a viewer: ‹ › or the arrow keys move between the files, − Fit 100% + zoom (double-click
+    switches Fit/100%), *Open in a new tab*, Download. A file's name written in an output (the
+    questions, the guide) is a link that opens it over the window you are in.
+  - *A gate's card in the order you act*: the questions first (*Answer n questions →*; while they
+    are open, Approve is not the main button), then the files, then the text; data outputs (json,
+    choice, numbers) are folded under *Other outputs*. Each output shows its `description`.
   - *Preview of your web app*: set Board → workspace settings → **Preview** (`preview.url`, e.g.
     `http://localhost:5173/` for a game with three.js; only this machine). The Run panel shows it
     in a *Preview* tab, and an agent with the tool `preview.screenshot` opens it headless (WebGL),
@@ -265,6 +273,16 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   by Claude Code); a file there can still be read by its path. Secret files (`.env`, private keys, credential files) are
   never read or searched, and text that looks like a secret is masked. Long files are read in
   pieces. Ask them about a backlog, a README or the code, and they cite `path:line`.
+- **The assistants read runs**: the flow assistant reads the runs of its flow (and of its
+  subflows), the workspace assistant every run of the workspace: the state of each step, its
+  errors, its full log and its outputs, masked, read only. When a run fails, **✦ Ask the
+  assistant** (under the error in the Run panel, on a failed step, or on a failed flow in the
+  Board's Overview) opens the chat and asks at once; the assistant reads the run, says the cause
+  with the step and the log line, and changes the draft when the cause is in the flow (you save).
+- **Attach files to a message**: 📎 next to the message box, paste a screenshot (Ctrl+V) or drop
+  files on the chat. Images (PNG, JPEG, GIF, WebP), PDFs and text files (logs, JSON, YAML…), up to
+  5 per message (5 MB each, PDFs 10 MB). They stay with the conversation on this machine and show
+  again in its history; text that looks like a secret is masked before the model sees it.
 - **Human gates in graph mode**: the links out of a gate decide with `if: <gate>.decision == "approve"`
   (also `"reject"` and `"answer"`). A reject with no matching link ends the run; **Answer and
   continue** with no matching link asks again (it no longer ends the run with everything after

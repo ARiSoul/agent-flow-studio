@@ -4,11 +4,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n";
 import { Markdown } from "./Markdown";
-import { Clamp, download, fileUrl, mediaOf, MoreMenu, oneLine, pretty, useCopy, type RunFile } from "./RunParts";
+import { Clamp, download, fileUrl, mediaOf, MoreMenu, oneLine, pretty, useCopy, viewItems, type RunFile, type ViewItem, type ViewMedia } from "./RunParts";
+import { filesOf, kindOf } from "./runFiles.ts";
 import { type AgentDecisions } from "./runLines";
 import { kb } from "./runSteps";
 
-export type Shown = { title: string; value: unknown; md: boolean; media?: { kind: "image" | "video" | "text"; url: string };
+export type Shown = { title: string; value: unknown; md: boolean; media?: ViewMedia;
+  /** An output's files: the viewer moves through them, from `at`. */
+  items?: ViewItem[]; at?: number;
   /** Opened from a human gate's card: its window lets the person answer the questions in it. */
   gate?: boolean };
 
@@ -100,12 +103,13 @@ export function Results({ run, files, outputs, lastOut, done, typeOf, usedBy, ar
           <ul className="rp-outs">
             {outputs.flatMap(([agent, o]) => Object.entries(o).map(([n, v]) => {
               const key = `${agent}.${n}`, isMd = md(agent, n);
-              const m = mediaOf(v);
-              const open = () => onShow(m ? { title: key, value: v, md: false, media: { kind: m.kind, url: fileUrl(run, m.path) } } : { title: key, value: v, md: isMd });
+              const m = mediaOf(v), fs = filesOf(v);
+              const open = () => onShow(fs.length ? { title: key, value: v, md: false, items: viewItems(run, fs) } : { title: key, value: v, md: isMd });
+              const thumb = m?.kind === "image" ? m.path : fs.find((f) => kindOf(f.path) === "image")?.path;
               return (
                 <li key={key} ref={(el) => { refs.current[key] = el; }} className="rp-out">
                   <button className="rp-out-main" onClick={open} title={t("run.outOpen")}>
-                    {m?.kind === "image" && <img className="rp-thumb checker" src={fileUrl(run, m.path)} alt="" loading="lazy" />}
+                    {thumb && <img className="rp-thumb checker" src={fileUrl(run, thumb)} alt="" loading="lazy" />}
                     <span className="mono"><b>{n}</b> <span className="muted">· {agent}</span></span>
                     <span className="port-tag">{typeOf(agent, n)}</span>
                     <span className="rp-preview-line muted small">{oneLine(v, 140)}</span>

@@ -168,14 +168,15 @@ def list_artifacts(run_input: str) -> list[dict[str, Any]]:
 FILE_DIRS = ("files", "outputs", "inputs")  # what the editor may show of a run folder (not io/)
 TEXT_EXTS = frozenset({".txt", ".md", ".json", ".jsonl", ".yaml", ".yml", ".csv", ".log", ".js",
                        ".mjs", ".ts", ".tsx", ".jsx", ".py", ".css", ".html", ".xml", ".glsl",
-                       ".vert", ".frag", ".svg", ".toml", ".ini", ".sh", ".ps1"})
+                       ".vert", ".frag", ".toml", ".ini", ".sh", ".ps1"})
+SVG_TYPE = "image/svg+xml"
 _VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
                 ".webm": "video/webm"}
 
 
 def file_kind(path: Path) -> str:
     ext = path.suffix.lower()
-    if ext in media.IMAGE_EXTS:
+    if ext in media.IMAGE_EXTS or ext == ".svg":
         return "image"
     if ext in _VIDEO_TYPES:
         return "video"
@@ -199,9 +200,16 @@ def list_run_files(run_input: str, limit: int = 300) -> list[dict[str, Any]]:
     return out
 
 
+def _looks_svg(head: bytes) -> bool:
+    """An SVG file: XML whose first element is `<svg` (comments and a doctype may come first)."""
+    text = head.decode("utf-8", errors="replace").lstrip("﻿ \t\r\n").lower()
+    return text.startswith(("<svg", "<?xml", "<!--", "<!doctype svg")) and "<svg" in text
+
+
 def run_file(run_input: str, rel: str) -> tuple[Path, str]:
     """A file of a run to serve (inside files/, outputs/ or inputs/ only) and its media type:
-    images by their bytes, videos by extension, text (SVG too) as text/plain, else bytes."""
+    images by their bytes, SVG as SVG only when it starts like one (served with a CSP that runs
+    nothing and loads nothing), videos by extension, text as text/plain, else bytes."""
     base = safe_artifact_path(settings.runs_dir, run_input, "x").parent.resolve()
     parts = Path(rel).parts
     if not parts or parts[0] not in FILE_DIRS or any(p in ("..", "") or p.startswith(".") for p in parts):
@@ -211,7 +219,9 @@ def run_file(run_input: str, rel: str) -> tuple[Path, str]:
         raise FileNotFoundError(rel)
     kind = file_kind(f)
     with f.open("rb") as fh:
-        head = fh.read(16)
+        head = fh.read(1024)
+    if f.suffix.lower() == ".svg":
+        return f, SVG_TYPE if _looks_svg(head) else "text/plain; charset=utf-8"
     if kind == "image":
         return f, media.image_type(head) or "application/octet-stream"
     if kind == "video":

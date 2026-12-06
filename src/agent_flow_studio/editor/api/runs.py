@@ -18,6 +18,7 @@ from ..runner import (
     read_artifact_text,
     run_file,
 )
+from ..runs.events import SVG_TYPE
 from .common import (
     SLUG_RE,
     AnswerBody,
@@ -309,17 +310,20 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     @app.get("/api/runs/{run_input}/file")
     def run_file_bytes(run_input: str, path: str) -> FileResponse:
         """One file of a run as it is (an image or a video for the preview, text as plain text,
-        never HTML: SVG and HTML come as text/plain)."""
+        never HTML). An SVG comes as an image with a CSP that runs no script and loads nothing
+        from outside, also when it is opened in a tab of its own."""
         try:
             f, media_type = run_file(run_input, path)
         except (ValueError, FileNotFoundError) as e:
             raise HTTPException(404, "no such file in this run") from e
         inline = media_type.split(";")[0] != "application/octet-stream"
+        csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+               if media_type == SVG_TYPE else "default-src 'none'; sandbox")
         return FileResponse(f, media_type=media_type, filename=f.name,
                             content_disposition_type="inline" if inline else "attachment",
                             headers={"X-Content-Type-Options": "nosniff",
                                      "Cache-Control": "no-store",
-                                     "Content-Security-Policy": "default-src 'none'; sandbox"})
+                                     "Content-Security-Policy": csp})
 
     @app.get("/api/artifacts/{run_input}")
     def artifacts_list(run_input: str) -> list[dict[str, Any]]:

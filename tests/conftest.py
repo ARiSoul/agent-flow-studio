@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_flow_studio import context_sources, engine, hooks, scheduled
+from agent_flow_studio import context_sources, engine, hooks, scheduled, sdk_session
 from agent_flow_studio.config import settings
-from agent_flow_studio.editor import chats, uploads
+from agent_flow_studio.editor import chats, run_reader, uploads
 from agent_flow_studio.editor import runner as runner_mod
 from agent_flow_studio.editor import server as server_mod
 from agent_flow_studio.editor.api import common as api_common
@@ -43,7 +43,8 @@ def _runs_dir(tmp_path, monkeypatch):
     s = replace(settings, runs_dir=tmp_path / "runs")
     for mod in (hooks, engine, runner_mod, scheduled, artifacts, io_tool, chats, server_mod, uploads,
                 control, events, history, queue, scheduling, workspace_context,  # the runner's parts
-                api_common, context_sources):  # the API helpers and the context sources
+                api_common, context_sources,  # the API helpers and the context sources
+                sdk_session, run_reader):  # long prompts in files; the assistants' run tools
         monkeypatch.setattr(mod, "settings", s)
 
 

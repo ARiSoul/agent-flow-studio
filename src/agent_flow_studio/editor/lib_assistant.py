@@ -48,6 +48,7 @@ from .assistant import (
     stream,
     with_command,
 )
+from .chat_files import user_turn
 from .ws_files import file_tools
 
 SERVER = "library_builder"
@@ -211,12 +212,14 @@ def build_options(props: Proposals, session_id: str | None,
 
 
 async def chat(message: str, form: Form | None = None, session_id: str | None = None,
-               lang: str | None = None, command: Any = None) -> AsyncIterator[dict[str, Any]]:
-    """Events: text, tool, turn, done (with `library`: the proposals) or error."""
+               lang: str | None = None, command: Any = None,
+               files: list[dict[str, Any]] | None = None) -> AsyncIterator[dict[str, Any]]:
+    """Events: text, tool, turn, done (with `library`: the proposals) or error. `files`: the
+    person's attachments (chat_files.blocks)."""
     props = Proposals(form)
     header = (f"[Agent library window: editing {form.id or '(new agent, no id yet)'} "
               f"({form.location})]" if form else "[Agent library window: no agent open]")
-    async for ev in stream(with_command(header, message, command),
+    async for ev in stream(user_turn(with_command(header, message, command), files),
                            build_options(props, session_id, lang), SERVER, READ_ONLY_TOOLS,
                            lambda _: {"library": list(props.items.values())}):
         yield ev

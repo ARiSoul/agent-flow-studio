@@ -110,7 +110,7 @@ def test_options_are_locked_down():
 def test_endpoint_streams_with_the_form(tmp_path: Path, monkeypatch):
     seen: dict = {}
 
-    async def fake_chat(message, form=None, session_id=None, lang=None, command=None):
+    async def fake_chat(message, form=None, session_id=None, lang=None, command=None, **_):
         seen.update(message=message, form=form.id if form else None, lang=lang)
         yield {"type": "done", "library": []}
 

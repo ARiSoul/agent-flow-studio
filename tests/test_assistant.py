@@ -102,7 +102,7 @@ def test_assist_endpoint_streams_ndjson(tmp_path: Path, monkeypatch):
     before = (tmp_path / "pipeline/flow.yaml").read_text(encoding="utf-8")
     seen = {}
 
-    async def fake_chat(message, flow, spec, prompts, session_id=None, lang=None, command=None):
+    async def fake_chat(message, flow, spec, prompts, session_id=None, lang=None, command=None, **_):
         seen.update(message=message, flow=flow, n_prompts=len(prompts), session=session_id,
                     lang=lang)
         yield {"type": "text", "text": "Hello"}

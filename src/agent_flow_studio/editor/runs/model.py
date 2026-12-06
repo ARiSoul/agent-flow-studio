@@ -46,9 +46,17 @@ AUTH_ERROR = re.compile(
     r"|invalid (x-)?api[ -]?key|authentication_error|could not be refreshed", re.IGNORECASE)
 
 
+# Claude Code could not be started (missing, or Windows refused the command line: WinError 206)
+CLI_ERROR = re.compile(r"CLINotFoundError|Claude Code not found|Failed to start Claude Code"
+                       r"|WinError 206", re.IGNORECASE)
+
+
 def error_hint(message: str) -> str | None:
-    """'auth' when a run or agent error is a sign-in problem of the Claude Code CLI."""
-    return "auth" if AUTH_ERROR.search(message or "") else None
+    """'auth' when a run or agent error is a sign-in problem of the Claude Code CLI; 'cli' when
+    the CLI could not be started at all."""
+    if AUTH_ERROR.search(message or ""):
+        return "auth"
+    return "cli" if CLI_ERROR.search(message or "") else None
 HOLD_FOR = 15 * 60  # a decision being changed holds its run at most this long
 STALE_GATE = 24 * 3600  # a gate waiting longer no longer counts as "waits for you"
 GATE_SCAN = 30.0  # seconds the scan of saved gates is kept

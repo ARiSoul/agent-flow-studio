@@ -20,7 +20,8 @@ import { answeredCount, composeAnswers, type Answers } from "./questions";
 import { Attention } from "./RunAttention";
 import { Compare, HistoryView, type PastRun } from "./RunHistory";
 import { LogView } from "./RunLog";
-import { download, fullTime, MoreMenu, OutputViewer, pretty, StatusChip, useCopy, when } from "./RunParts";
+import { download, fullTime, MoreMenu, OutputViewer, pretty, StatusChip, useCopy, viewItems, when } from "./RunParts";
+import { FileLinksCtx, type FileLinks } from "./Markdown";
 import { Results, useRunFiles, type Shown } from "./RunResults";
 import { agentDecisions } from "./runLines";
 import { attention as countNeeds, type Waiting } from "./attention";
@@ -49,6 +50,7 @@ const ra = runApi();
 type View = "setup" | "run" | "history";
 
 // same test as AUTH_ERROR in editor/runner.py
+const CLI_ERROR = /CLINotFoundError|Claude Code not found|Failed to start Claude Code|WinError 206/i;
 const AUTH_ERROR = /failed to authenticate|oauth (session|token)|not logged in|please run \/login|invalid (x-)?api[ -]?key|authentication_error|could not be refreshed/i;
 
 /** A value kept in this browser (localStorage). */
@@ -65,7 +67,7 @@ const typing = () => {
   return !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
 };
 
-export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFocusNode, onAttention, onOpenRun, onRetrySetting, onRunState, onSave, problems, onProblems }: {
+export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFocusNode, onAttention, onOpenRun, onRetrySetting, onRunState, onSave, problems, onProblems, onAskAssistant }: {
   flow: string; doc: Doc; dirty: boolean; mock: boolean; onTrace: (t: Trace) => void;
   request?: RunRequest | null;
   /** The node selected on the canvas: its step opens in the Current view. */
@@ -85,6 +87,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   onAttention?: (n: number) => void;
   /** Open a run of another flow (the editor switches to that flow first). */
   onOpenRun?: (flow: string, input: string) => void;
+  /** Ask the flow's assistant about this run (a failed run or step): it opens and sends at once. */
+  onAskAssistant?: (run: { id: string; step?: string | null }) => void;
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
@@ -349,6 +353,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const paused = run?.status === "paused";
   const authErr = events.find((e) => e.hint === "auth"
     || (["end", "agent_done", "result", "text"].includes(e.type) && AUTH_ERROR.test(String(e.message ?? e.text ?? ""))));
+  const cliErr = authErr ? undefined : events.find((e) => e.hint === "cli"
+    || (["end", "agent_done"].includes(e.type) && CLI_ERROR.test(String(e.message ?? ""))));
   const ctxSuggest = !running && !!run && lastEnd?.context === "suggest";
   const retrying = running ? steps.filter((s) => s.state === "retrying" && s.retry) : [];
   // changing a recorded decision is the person's own act: it does not count as waiting for them
@@ -366,6 +372,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const outputs = useMemo(() => Object.entries(saved?.outputs ?? {}).filter(([, o]) => Object.keys(o).length)
     .sort(([a], [b]) => (a === lastOut ? -1 : b === lastOut ? 1 : 0)), [saved, lastOut]);
   const typeOf = (agent: string, n: string) => spec.agents[agent]?.outputs?.[n]?.type ?? "text";
+  const descOf = (agent: string, n: string) => spec.agents[agent]?.outputs?.[n]?.description || undefined;
   const usedBy = (agent: string, n: string) => Object.entries(spec.agents).flatMap(([a, x]) =>
     Object.entries(x.inputs ?? {}).filter(([, i]) => i.from === `${agent}.${n}`).map(([k]) => `${a}.${k}`));
   const inputsOf = (node: string): StepInput[] => Object.entries(spec.agents[node]?.inputs ?? {}).map(([name, i]) => {
@@ -489,6 +496,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   const toBottom = () => { body.current?.scrollTo({ top: body.current.scrollHeight, behavior: "smooth" }); setUnseen(0); };
 
   const [shown, setShown] = useState<Shown | null>(null);
+  const [fileShown, setFileShown] = useState<Shown | null>(null);  // a file a name in a text links to, over `shown`
   const [copied, copy] = useCopy();
   const [compare, setCompare] = useState<PastRun | null>(null);
   const openStep = (inp: string, node: string) => (inp === viewIn ? showStep(node) : openPast(inp, node));
@@ -555,6 +563,28 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     if (name.endsWith(".json")) try { value = JSON.parse(f.text); } catch { /* as it is */ }
     setShown({ title: name, value, md: name.endsWith(".md") });
   };
+  /** Names of the run's files in a text (an output, a question) open the file: an image with the
+   * run's other images around it (← →), any other file alone. */
+  const fileLinks = useMemo<FileLinks | null>(() => {
+    if (!viewIn || !runFiles.length) return null;
+    const base = (p: string) => p.split("/").pop()!;
+    const counts = new Map<string, number>();
+    runFiles.forEach((f) => counts.set(base(f.path), (counts.get(base(f.path)) ?? 0) + 1));
+    // a name two files share links only by its path
+    const names = runFiles.flatMap((f) => (counts.get(base(f.path)) === 1 ? [f.path, base(f.path)] : [f.path]));
+    const find = (n: string) => runFiles.find((f) => f.path === n || base(f.path) === n);
+    return {
+      names,
+      title: (n) => t("rp.openFileTitle", { name: n }),
+      open: (n) => {
+        const f = find(n);
+        if (!f) return;
+        const group = f.kind === "image" ? runFiles.filter((x) => x.kind === "image") : [f];
+        const refs = group.map((x) => ({ name: base(x.path), path: x.path }));
+        setFileShown({ title: base(f.path), value: null, md: false, items: viewItems(viewIn, refs), at: group.indexOf(f) });
+      },
+    };
+  }, [viewIn, runFiles, t]);
   const openFolder = () => { if (viewIn) ra.call(`/api/runs/${encodeURIComponent(viewIn)}/reveal`).catch((e) => setRunErr(String(e))); };
   const openWaiting = (w: Waiting) => { setWaitOpen(false); if (w.flow === flow) openPast(w.input); else onOpenRun?.(w.flow, w.input); };
 
@@ -565,7 +595,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
   ) : gate || paused ? (
     view !== "run" || compact ? <button className="primary" onClick={review}>⏸ {t("rp.review")}</button> : null
   ) : canResume && plan && plan.redo.length > 0 ? (
-    <button className="primary" onClick={resume} title={t("rp.resumeTitle", { run: run.input })}>{t("run.resume")}</button>
+    <button className={authErr || cliErr ? "" : "primary"} onClick={resume}
+      title={authErr || cliErr ? t("rp.fixFirst") : t("rp.resumeTitle", { run: run.input })}>{t("run.resume")}</button>
   ) : (
     <button className="btn-run" onClick={() => rerun(run.input, run.mode, run.target)} title={rerunHint}>▶ {t("rp.rerun")}</button>
   );
@@ -666,17 +697,21 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
         {(gate || paused) && view !== "run" && <div className={`rp-wait${need.quiet ? " quiet" : ""}`}>⏸ {gate
           ? t(need.quiet ? "rp.waitsQuiet" : "rp.waitsFor", { label: gate.label }) : t("rp.pausedShort")}</div>}
         {runErr && <p className="field-err small" role="alert">{runErr}</p>}
-        {(primary || secondary) && <div className="rp-actions">{primary}{secondary}</div>}
+        {(primary || secondary || (failMsg && onAskAssistant)) && <div className="rp-actions">{primary}{secondary}
+          {failMsg && onAskAssistant && run && (
+            <button type="button" className="small rp-ask" title={t("rp.askAssistantTitle")}
+              onClick={() => onAskAssistant({ id: run.input, step: failedStep?.node ?? null })}>✦ {t("rp.askAssistant")}</button>)}
+        </div>}
         {planOpen && plan && <ResumePlan plan={plan} keepEdited={keepEdited} setKeepEdited={setKeepEdited} input={run.input} />}
         {noResume && <p className="muted small">{noResume}</p>}
       </>}
     </div>);
 
   const attentionCards = run && (
-    <Attention refEl={attention} authErr={authErr} pending={pending} questions={questions} onQuestion={answerQuestion} notes={notes} setNotes={setNotes} onAnswer={answer}
+    <Attention refEl={attention} authErr={authErr} cliErr={cliErr} pending={pending} questions={questions} onQuestion={answerQuestion} notes={notes} setNotes={setNotes} onAnswer={answer}
         retrying={retrying} onRetry={retry} onRetrySetting={onRetrySetting} turn={changing ? null : turn} onChange={startChange}
         changingFrom={changing && turn ? { ...turn, until: run.held_until } : null} onKeep={keepDecision} retryPolicy={{ transient: spec.retry?.transient ?? 2, wait: spec.retry?.wait ?? 15 }}
-        gate={gate} waitedSince={gateStep?.start} now={now} gateOutputs={gateOutputs} typeOf={typeOf}
+        gate={gate} waitedSince={gateStep?.start} now={now} gateOutputs={gateOutputs} typeOf={typeOf} descOf={descOf}
         note={gateNote} setNote={setGateNote} answered={answeredCount(qAnswers)} onDecide={decide} onStop={stop}
         paused={paused} pausedUntil={run.mode === "until" ? run.target : null} onContinue={cont}
         pausedAgents={steps.filter((s) => s.state === "paused").map((s) => s.node)}
@@ -725,7 +760,9 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           onAsk={running ? undefined : askStep} onLink={linkTo} onClaude={claudeCode}
           onPause={running && graph ? (n) => pauseRun(n) : undefined}
           onOutput={(agent, name) => { setRunView("results"); setHighlight({ agent, name, nonce: Date.now() }); }}
-          onLog={(node) => { setLogOnly({ node, nonce: Date.now() }); setRunView("log"); }} />
+          onLog={(node) => { setLogOnly({ node, nonce: Date.now() }); setRunView("log"); }}
+          onAskError={onAskAssistant && !running && steps.filter((s) => s.state === "failed").length > 1
+            ? (node) => onAskAssistant({ id: run.input, step: node }) : undefined} />
       ) : (
         <LogView events={events} t0={t0} steps={steps.map((s) => s.node)} fileName={viewIn} onStep={showStep} only={logOnly} />)}
       {(runView === "steps" || runView === "log") && !running && nResults > 0 && (
@@ -748,6 +785,7 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
     requestAnimationFrame(() => document.getElementById(`rp-tab-${n}`)?.focus());
   };
   return (
+    <FileLinksCtx.Provider value={fileLinks}>
     <div className="runp">
       <div className="sr-only" aria-live="assertive">{announce}</div>
       {header}
@@ -790,6 +828,8 @@ export function RunPanel({ flow, doc, dirty, mock, onTrace, request, focus, onFo
           download(`${shown.title}${shown.md ? ".md" : typeof shown.value === "string" ? ".txt" : ".json"}`, pretty(shown.value),
             shown.md ? "text/markdown" : "text/plain");
         }} />}
+      {fileShown && <OutputViewer {...fileShown} copied={false} onClose={() => setFileShown(null)} onCopy={() => undefined} onDownload={() => undefined} />}
     </div>
+    </FileLinksCtx.Provider>
   );
 }

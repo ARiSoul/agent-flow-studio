@@ -20,10 +20,6 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import (
-    query,
-)
-
 from .. import schedules as _sched
 from .. import workspaces
 from ..builder import load_flow
@@ -33,6 +29,7 @@ from ..builder.compile import (
 from ..builder.spec import LEGACY_INPUT
 from ..config import settings
 from ..engine import GraphEngine, RouteFn
+from ..sdk_session import query
 from ..tools import io as io_tool
 from ..tools.guards import safe_artifact_path
 from .runs.control import ControlMixin

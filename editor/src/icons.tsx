@@ -38,9 +38,10 @@ const P: Record<string, string[]> = {
   panelBottom: ["M3 4h18v16H3z", "M3 14h18"],
   undo: ["M9 14l-5-5 5-5", "M4 9h10a6 6 0 0 1 0 12h-3"],
   redo: ["M15 14l5-5-5-5", "M20 9H10a6 6 0 0 0 0 12h3"],
+  paperclip: ["M21.4 11l-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6A4 4 0 1 1 18 8.8l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"],
 };
 
-const NOT_AGENT = new Set(["hand", "stop", "panelLeft", "panelRight", "panelBottom", "undo", "redo"]);
+const NOT_AGENT = new Set(["hand", "stop", "panelLeft", "panelRight", "panelBottom", "undo", "redo", "paperclip"]);
 export const ICON_IDS = Object.keys(P).filter((k) => !NOT_AGENT.has(k));
 
 export function Icon({ id, size = 18, className }: { id: string; size?: number; className?: string }) {

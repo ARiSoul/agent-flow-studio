@@ -301,7 +301,7 @@ button.rp-cmp-step:hover, button.rp-cmp-step:focus-visible { text-decoration: un
 .rp-meta-end { margin-left: auto; }
 .rp-held { flex: 1 1 100%; }
 .rp-gate-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.rp-card-actions.rp-sticky { position: sticky; bottom: 0; z-index: 2; background: var(--panel); padding: 6px 0; }
+.rp-card-actions.rp-sticky { position: sticky; bottom: 0; z-index: 2; background: var(--panel); padding: 8px 0; border-top: 1px solid var(--border); }
 /* Run panel, round 9: a decision that waits for its turn, one-row log lines, a clearer list */
 .st-decided { --st: var(--accent); }
 .rp-lines > .ev.deleg { white-space: nowrap; }
@@ -418,13 +418,13 @@ button.small.warn { color: var(--human); border-color: var(--human); }
 .rp-card.decide { border-left-color: var(--human); }
 .rp-card.failed { border-left-color: var(--bad); }
 .rp-card.paused { border-left-color: var(--accent); }
-.rp-card-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.rp-card-head { display: flex; flex-wrap: wrap; row-gap: 0; align-items: center; gap: 8px; min-height: 24px; }
 .rp-card-icon { flex: none; width: 16px; text-align: center; color: var(--muted); font-size: 13px; }
 .rp-card.decide .rp-card-icon { color: var(--human); }
 .rp-card.failed .rp-card-icon { color: var(--bad); }
 .rp-card.paused .rp-card-icon { color: var(--accent); }
-.rp-card-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.rp-card-meta { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.rp-card-title { flex: 1 1 0; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.rp-card-meta { order: 10; flex: 1 0 100%; padding-left: 24px; font-size: 12px; color: var(--muted); }
 .rp-card-ask { margin: 2px 0 0 24px; font-size: 12px; color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
 .rp-card > :not(.rp-card-head):not(.rp-card-ask) { margin-left: 24px; }
 .rp-card-note { margin: 6px 0 0; font-size: 11px; color: var(--muted); line-height: 1.45; }
@@ -472,3 +472,29 @@ button[aria-disabled="true"] { color: var(--muted); border-color: var(--border);
 .rp-assume .rp-evidence { grid-column: 2; }
 .rp-assume-q { border-left-color: var(--bad); }
 .rp-q-options button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+/* "Ask the assistant" on a failed run or step */
+.rp-ask { margin-top: 4px; }
+/* a gate's outputs: what each is for, its files as a gallery, the data ones folded */
+.rp-gate-desc { margin: 2px 0 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.rp-gate-files { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); margin-top: 6px; }
+.rp-gate-files .rp-thumb-btn { cursor: zoom-in; }
+.rp-gate-files .rp-thumb-btn:hover, .rp-gate-files .rp-thumb-btn:focus-visible { border-color: var(--accent); }
+.rp-file-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-gate-other { margin: 8px 0 0 24px; padding-top: 6px; border-top: 1px solid var(--border); }
+.rp-gate-other > summary { cursor: pointer; color: var(--muted); }
+.rp-gate-other .rp-gate-out { margin-left: 0; }
+/* a run file's name in a text opens it */
+button.link.md-file { padding: 0; margin: 0; border: 0; min-height: 0; font: inherit; vertical-align: baseline; cursor: pointer; }
+button.link.md-file code { color: inherit; text-decoration: inherit; }
+/* the viewer: move through an output's files, zoom an image */
+.out-viewer .ov-nav, .out-viewer .ov-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.out-viewer .ov-zoom { padding: 0 6px; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
+.out-viewer .ov-zoom button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.rp-img-view.full { overflow: auto; }
+.rp-tag.neutral { background: var(--panel-2); color: var(--muted); }
+.rp-gate-files .rp-thumb-btn img { background: var(--panel-2); }
+button.primary-soft { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.out-viewer .ov-nav button { min-width: 28px; min-height: 28px; }
+.rp-img-view:not(.full) { height: 100%; align-items: center; justify-content: center; }
+.rp-img-view:not(.full) img { width: auto; max-width: 100%; max-height: 100%; min-width: 0; }
+.rp-img-view.pixel:not(.full) img { width: 100%; }

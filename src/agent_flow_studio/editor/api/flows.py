@@ -37,6 +37,7 @@ from ...publish import (
     terms_in,
 )
 from .. import assistant, lib_assistant, ws_assistant
+from .. import chat_files as assist_files
 from .. import chats as assist_chats
 from .. import commands as assist_commands
 from ..runner import (
@@ -44,6 +45,7 @@ from ..runner import (
 )
 from ..validation import _atomic_write, _public, _structured, _validate
 from ..yaml_io import dump_flow, dump_raw, spec_to_data
+from .chat_files import blocks_for
 from .common import (
     FLOW_NAME,
     PROMPT_PATH,
@@ -184,9 +186,13 @@ def register(app: FastAPI, ctx: Ctx) -> None:
             if cmd is None:
                 raise HTTPException(404, "saved command does not exist")
 
+        files = blocks_for(body.flow, body.chat_id, body.files)
+        run = body.run.model_dump() if body.run else None
+
         async def events():  # type: ignore[no-untyped-def]
             async for ev in assistant.chat(body.message, body.flow, body.spec, prompts,
-                                           body.session_id, lang=body.lang, command=cmd):
+                                           body.session_id, lang=body.lang, command=cmd,
+                                           runner=runner, run=run, files=files):
                 yield assistant.encode(ev)
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
@@ -207,11 +213,14 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         """Workspace assistant (Board): NDJSON events; it only proposes (the editor applies)."""
         cmd = _command(body.command)
         ws, env = workspaces.current(), workspaces.current_env()
+        files = blocks_for("@workspace", body.chat_id, body.files)
+        run = body.run.model_dump() if body.run else None
 
         async def events():  # type: ignore[no-untyped-def]
             with workspaces.using(ws, env):  # the stream runs after the request returned
                 async for ev in ws_assistant.chat(body.message, body.session_id, lang=body.lang,
-                                                  command=cmd):
+                                                  command=cmd, runner=runner, run=run,
+                                                  files=files):
                     yield assistant.encode(ev)
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
@@ -222,11 +231,12 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         and saves)."""
         cmd = _command(body.command)
         ws, env = workspaces.current(), workspaces.current_env()
+        files = blocks_for("@library", body.chat_id, body.files)
 
         async def events():  # type: ignore[no-untyped-def]
             with workspaces.using(ws, env):  # the stream runs after the request returned
                 async for ev in lib_assistant.chat(body.message, body.form, body.session_id,
-                                                   lang=body.lang, command=cmd):
+                                                   lang=body.lang, command=cmd, files=files):
                     yield assistant.encode(ev)
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
@@ -280,6 +290,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     @app.delete("/api/chats/{flow}/{chat_id}", dependencies=[Depends(csrf)])
     def delete_chat(flow: str, chat_id: str) -> dict[str, Any]:
         _chat_call(assist_chats.delete, flow, chat_id)
+        assist_files.remove_all(flow, chat_id)
         return {"deleted": chat_id}
 
     @app.get("/api/commands")

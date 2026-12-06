@@ -1,9 +1,10 @@
 """Runs a flow (flows/<name>/flow.yaml) compiled for the Claude Agent SDK."""
 from collections.abc import AsyncIterator
 
-from claude_agent_sdk import ClaudeAgentOptions, Message, query
+from claude_agent_sdk import ClaudeAgentOptions, Message
 
 from .builder import load_flow
+from .sdk_session import query
 
 
 def build_options(flow: str, resume: str | None = None) -> ClaudeAgentOptions:
