@@ -166,7 +166,7 @@ class AgentSpec(_Strict):
     outputs: dict[str, IOType] = Field(default_factory=dict)
     icon: str | None = Field(default=None, max_length=16)  # editor only: AGENT_ICONS id or emoji
     join: Literal["all", "any"] = "all"  # graph: wait for all incoming branches, or the first
-    max_runs: int = Field(default=3, ge=1, le=20)  # graph: limit for loops (back edges)
+    max_runs: int = Field(default=3, ge=1, le=20)  # graph: limit for loops without a person
     origin: AgentOrigin | None = None  # copied from the agent library (editor only)
     action: ActionCall | None = None  # an action node (graph mode): no prompt, no model
     subflow: SubflowCall | None = None  # a subflow node (graph mode): another flow as one step

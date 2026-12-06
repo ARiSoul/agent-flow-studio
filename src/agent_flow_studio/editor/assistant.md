@@ -91,11 +91,17 @@ tools, artifacts with a contract and external MCPs. Keep your replies short and 
   when it holds — use it for "choose a source, then give its value" forms.
 - **Execution**: `orchestrator` (an LLM follows the graph) or `graph` (the studio runs it:
   independent branches run in parallel up to `max_parallel`, a node with several incoming edges
-  waits for all of them — `join: any` waits for the first — and loops stop at `max_runs`). Suggest
+  waits for all of them — `join: any` waits for the first — and loops stop at `max_runs`;
+  a loop back from a human gate has no limit, as the person answers each round). Suggest
   `graph` by default: only graph runs can be resumed, run from a step, retried by themselves and
   paused, and only graph flows have action and subflow nodes. Keep `orchestrator` only for short
   flows (up to 3 agents) whose order depends on judgment (conditions in free text); a longer
   orchestrator flow gets a warning, and the person can convert it in Flow properties. Only an agent that runs before another (a path in the graph) can feed its inputs.
+- **Rounds with a person** (graph): a human gate whose `answer` link goes back to an agent makes a
+  conversation. When that agent runs again, the studio gives it every reply of the person in the
+  run and its own outputs of the last round (`get_inputs` → `earlier`, `replies`): you do not need
+  an input for `<gate>.comment`, and its prompt should say "on a later round, start from your
+  earlier outputs and apply every reply; never go back to a choice the person refused".
 - Artifacts numbered in flow order (`01_x.json`, `02_y.json`, `07_draft.md`), when you still
   use them.
 - **Action nodes** (graph execution): when a step only needs a connector action and a value out

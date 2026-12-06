@@ -29,6 +29,17 @@ PR #5 (arrange in three ways) is merged. Then, on branch `assistants-see-runs`:
   last points applied): a themed paperclip, one "Ask the assistant" in the action row, the run as
   a chip that links back, and a "Claude Code was not found or did not start" card (setup errors:
   the cause from the error, steps, Copy; Resume is no longer the main button then).
+PR #6 is merged. Then, on `main` (not committed yet):
+- **Rounds with a person reach the agent.** In `class-style-guide` the person answered three times
+  ("at least 5 classes") and the designer kept proposing 3, then the run ended "done" with no
+  word. Measured cause: the designer had no input for `approve_guide.comment` (`get_inputs` gave
+  the same 357 bytes every round), an agent cannot read its own output (each round started from
+  zero), and the 4th round hit `max_runs: 3` (`loop_limit`, all skipped, `done`). Fix in the
+  studio: a step that runs again gets every reply of the run and its last round (`engine._again`,
+  `io.keep_earlier`/`gate_replies`, `get_inputs` → `earlier`/`replies`); a loop out of a human
+  gate has no `max_runs` limit; a loop stopped at its limit says so (end message, log line). The
+  flow's prompt no longer fixes 3 classes and records the person's decisions. Tests in
+  `tests/test_engine.py`; not tried with the real model yet.
 - **A gate's card shows the files to look at.** At the `class-style-guide` gate, "Open mockups"
   showed only a JSON list of paths and SVGs came as text. Decisions taken with the person: a
   gallery in the card, SVG served as an image (strict CSP, `tests/test_run_files.py`), each
@@ -997,3 +1008,6 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-05 · home machine (account B) · A gate's card shows an output's files as a gallery
   (SVG as a safe image), a viewer with ← → and zoom, descriptions, the act-first order (data
   folded), file names as links and "Answer n questions →" (reviews: 9.5/10 and 9/10).
+- 2026-12-06 · home machine (account B) · PR #6 merged. A step sent back by a person gets every reply
+  and its last round; loops out of a human gate have no max_runs limit; a loop stopped at its
+  limit says so. class-style-guide's prompt no longer fixes 3 classes.

@@ -58,6 +58,7 @@ export function line(e: Ev, i18n: Pick<I18n, "t" | "tOr" | "tn">, self = true): 
     case "result": return { kind: "flow", cls: e.is_error ? "err" : "info",
       text: `${t("rp.ev.session", { session: shortId(String(e.session_id ?? "")), turns: tn("rp.turns", Number(e.turns ?? 0)), cost: usd(Number(e.cost ?? 0)) })}${e.model ? ` · ${t("rp.model")} ${shortModel(String(e.model))}` : ""}${e.denials ? tn("run.ev.denials", Number(e.denials)) : ""}` };
     case "skipped": return { kind: "flow", cls: "info", text: t("rp.ev.skipped") };
+    case "loop_limit": return { kind: "errors", cls: "err", text: t("rp.ev.loopLimit", { to: String(e.to), agents: ((e.agents as string[]) ?? []).map((x) => `${x} (max_runs ${(e.max_runs as Record<string, number> | undefined)?.[x] ?? "?"})`).join(", ") }) };
     case "follow_up": return { kind: "flow", cls: "info", text: t("rp.ev.followUp", { names: ((e.missing as string[]) ?? []).join(", ") }) };
     case "edge": {
       const by = String(e.by ?? "always");
