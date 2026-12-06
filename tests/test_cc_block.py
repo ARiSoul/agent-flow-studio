@@ -44,6 +44,22 @@ def test_write_changes_only_the_block():
                        "in rounds, with the person approving each stage.") == out
 
 
+def test_an_unchanged_flow_keeps_the_block_bytes():
+    """Only the description (or an agent) changed: the block a person or Claude Code wrote keeps
+    its comments and style; a change of the flow writes it again."""
+    sk = read_skill(_text())
+    a, b = sk.block_span
+    block = sk.doc.body[a:b].replace("title:", "# the person's note\ntitle:", 1)
+    sk = read_skill(_text().replace(sk.doc.body[a:b], block))
+    assert sk.error is None
+    out = write_skill(sk, sk.flow.model_copy(deep=True), "review-loop", "A new description.")
+    assert block in out and "description: A new description." in out
+    flow = sk.flow.model_copy(deep=True)
+    flow.steps["build"].max_runs = 7
+    out = write_skill(sk, flow, "review-loop", "A new description.")
+    assert "# the person's note" not in out and read_skill(out).flow.steps["build"].max_runs == 7
+
+
 def test_write_without_block_appends_one():
     sk = read_skill("---\nname: x\ndescription: d\n---\nHello\n")
     assert sk.flow is None and sk.error.startswith("the skill has no")
@@ -51,6 +67,13 @@ def test_write_without_block_appends_one():
     out = write_skill(sk, flow, "y", "e")
     assert out.startswith("---\nname: y\ndescription: e\n---\nHello\n\n```yaml flow\n")
     assert read_skill(out).error is None
+
+
+@pytest.mark.parametrize("key", ["two words", "a=b", "1st", "ação"])
+def test_input_keys_fit_the_run_command(key):
+    text = _text().replace("  topic: {type: text, key: true", f"  '{key}': {{type: text, key: true")
+    sk = read_skill(text)
+    assert sk.flow is None and sk.error.startswith(f"input {key!r}: letters, digits and _")
 
 
 def test_two_blocks_is_one_error():

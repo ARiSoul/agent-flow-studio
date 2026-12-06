@@ -58,6 +58,7 @@ from .builder.compile import (
     decide_branch,
     gate_message,
     load_spec,
+    refuse_moved,
 )
 from .builder.graph import back_edges, forward_reach
 from .builder.spec import LEGACY_INPUT
@@ -903,6 +904,7 @@ class GraphEngine:
         child: CompiledGraph | None = None
         try:
             spec, flow_dir = load_spec(call.flow, base=self.compiled.flow_dir.parent)
+            refuse_moved(spec)  # moved to Claude Code since this run was compiled
             child = compile_graph(spec, flow_dir, configure_artifacts=False)
             if child.workspace is not None and child.workspace != self.compiled.workspace:
                 return self._failed(name, f"flow {call.flow} works in another folder "

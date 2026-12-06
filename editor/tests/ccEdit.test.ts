@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ccDropEdges, ccEdgeSides, ccFreeName, ccMakeCopy, ccNewStep, ccOnOf, ccRemoveStep, ccRenameStep, ccSetOn, ccSetTools, ccToolsOf, ccUseAgent } from "../src/ccEdit.ts";
-import type { CCAgentInfo } from "../src/ccFlow.ts";
+import { ccMergeAgents, type CCAgentInfo } from "../src/ccFlow.ts";
 import type { Doc } from "../src/types.ts";
 
 const step = (agent: string) => ({ agent, reads: [], writes: [], shows: [], note: "" });
@@ -129,4 +129,15 @@ test("a deleted step or link takes its side entries with it", () => {
   assert.deepEqual(e.side!.edges.map((x) => [x.from, x.to]), [["a", "ok"]]);
   ccNewStep(e, "b", []);  // a step with the id of an old one starts clean
   assert.notEqual(e.side!.steps.b.agent, "two");
+});
+
+test("after a save, a step switched away and back takes the saved fields, never the ones read at open", () => {
+  const read = [info("two", { body: "old prompt", hash: "h-old" }), info("three")];
+  const saved = ccMergeAgents(read, [info("two", { body: "saved prompt", hash: "h-new" }), info("brand-new")]);
+  assert.deepEqual(saved.map((a) => [a.name, a.hash]), [["two", "h-new"], ["three", undefined], ["brand-new", undefined]]);
+  assert.deepEqual(ccMergeAgents(read, undefined), read);
+  const d = doc();
+  ccUseAgent(d, "b", saved[1]);  // b used "two": switch away…
+  ccUseAgent(d, "b", saved.find((a) => a.name === "two")!);  // …and back
+  assert.equal(d.spec.agents.b.prompt, "saved prompt");
 });

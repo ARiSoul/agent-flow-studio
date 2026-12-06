@@ -72,6 +72,15 @@ def test_project_agent_shadows_user_agent(tmp_path):
         write_agent(found["mine"])
 
 
+def test_a_root_that_is_the_home_folder_keeps_user_agents_read_only():
+    udir = ag.user_agents_dir()
+    udir.mkdir(parents=True, exist_ok=True)
+    (udir / "mine.md").write_text("---\nname: mine\n---\nM\n", encoding="utf-8")
+    home = udir.parent.parent  # its .claude/agents is the user agents folder
+    found = list_agents([home / "x" / ".."])  # also when the path is written another way
+    assert found["mine"].user is True and found["mine"].shadows_user is False
+
+
 @pytest.mark.parametrize("front", [
     'name: a\ndescription: "double: quoted"\ntools: Read, Grep\nmodel: opus\n',
     "name: a\ndescription: |\n  line one\n  line two\ntools: Read,Grep\n",

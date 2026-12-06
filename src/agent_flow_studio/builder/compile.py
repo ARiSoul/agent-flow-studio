@@ -160,6 +160,13 @@ def load_spec(name_or_path: str | Path, base: Path | None = None) -> tuple[FlowS
     return spec, path.parent
 
 
+def refuse_moved(spec: FlowSpec) -> None:
+    """A flow moved to Claude Code (`moved_to`) is a marker, never run: the skill is the flow."""
+    if spec.moved_to:
+        raise FlowError(msg("cc.moved_run", "this flow was moved to Claude Code ({path}): "
+                            "run it there", path=spec.moved_to))
+
+
 def _read_prompt(flow_dir: Path, inline: str | None, file: str | None, what: str) -> str:
     if inline is not None:
         return inline
@@ -1034,8 +1041,13 @@ def _known_providers() -> dict[str, Any]:
         raise FlowError(*e.msgs) from e
 
 
-def load_flow(name: str, *, resume: str | None = None, base: Path | None = None) -> CompiledFlow:
+def load_flow(name: str, *, resume: str | None = None, base: Path | None = None,
+              allow_moved: bool = False) -> CompiledFlow:
+    """The flow compiled to run; a flow moved to Claude Code is refused (`allow_moved`: only to
+    show a saved run of it again)."""
     spec, flow_dir = load_spec(name, base)
+    if not allow_moved:
+        refuse_moved(spec)
     return compile_flow(spec, flow_dir, resume=resume)
 
 
@@ -1080,6 +1092,11 @@ def _check_subflows(spec: FlowSpec, flow_dir: Path, chain: tuple[str, ...] = ())
             errors.append(msg("compile.subflow_invalid", "agent {agent}: flow {flow} is not "
                               "valid: {reason}", agent=repr(n), flow=repr(sub.flow),
                               reason=reason(e)))
+            continue
+        if child.moved_to:
+            errors.append(msg("compile.subflow_moved", "agent {agent}: flow {flow} was moved to "
+                              "Claude Code ({path})", agent=repr(n), flow=repr(sub.flow),
+                              path=child.moved_to))
             continue
         if child.execution != "graph":
             errors.append(msg("compile.subflow_graph", "agent {agent}: flow {flow} must run with "
@@ -1299,6 +1316,8 @@ def compile_graph(spec: FlowSpec, flow_dir: Path, *, resolve_secrets: bool = Tru
     return compiled
 
 
-def load_graph(name: str, *, base: Path | None = None) -> CompiledGraph:
+def load_graph(name: str, *, base: Path | None = None, allow_moved: bool = False) -> CompiledGraph:
     spec, flow_dir = load_spec(name, base)
+    if not allow_moved:
+        refuse_moved(spec)
     return compile_graph(spec, flow_dir)

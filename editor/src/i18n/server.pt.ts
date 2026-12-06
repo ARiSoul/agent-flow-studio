@@ -247,6 +247,7 @@ export const serverPt: Record<string, string> = {
   "compile.subflow_human": "agente {agent}: o fluxo {flow} tem portas humanas ({gates}); um subfluxo não pode pausar (aprova neste fluxo)",
   "compile.subflow_inputs": "agente {agent}: entradas do fluxo {flow}: desconhecidas {unknown}; em falta {lacking}",
   "compile.subflow_invalid": "agente {agent}: o fluxo {flow} não é válido: {reason}",
+  "compile.subflow_moved": "agente {agent}: o fluxo {flow} foi movido para o Claude Code ({path})",
   "compile.subflow_missing": "agente {agent}: o fluxo {flow} não existe neste workspace",
   "compile.subflow_output": "agente {agent}: saída {output}: o fluxo {flow} não tem a saída {source}",
   "spec.subflow_input_reason": "agente {agent}, entrada do subfluxo {name}: {reason}",
@@ -267,6 +268,7 @@ export const serverPt: Record<string, string> = {
   "cc.block_invalid": "o bloco do fluxo não é válido: {where}: {reason}",
   "cc.block_yaml": "o bloco do fluxo não é YAML válido: {reason}",
   "cc.file_name": "{name} não é um nome de ficheiro da pasta de trabalho (sem pastas)",
+  "cc.input_name": "entrada {name}: só letras, dígitos e _ (sem começar por um dígito)",
   "cc.no_block": "a skill não tem nenhum bloco ```yaml flow",
   "cc.step_kind": "um passo é de agente (agent) ou uma porta (gate), não os dois nem nenhum",
   "cc.two_blocks": "a skill tem {n} blocos ```yaml flow; tem de haver um só",
@@ -303,6 +305,7 @@ export const serverPt: Record<string, string> = {
   "cc.move_reads": "estes passos leem ficheiros que nenhum passo escreve: {files}",
   "cc.move_invalid": "o fluxo não é válido: {reason}",
   "cc.move_moved": "o fluxo foi movido para {path}",
+  "cc.moved_run": "este fluxo foi movido para o Claude Code ({path}): corre-o lá",
   "cc.move_root": "{root} não é uma raiz deste espaço de trabalho",
   "publish.private_terms": "este fluxo está num repositório público e nomeia termos privados: {terms}",
 };

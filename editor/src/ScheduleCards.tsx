@@ -7,7 +7,7 @@ import { useI18n } from "./i18n";
 import { Card } from "./RunAttention";
 import { runApi } from "./runActions";
 import { openSchedules } from "./Schedules";
-import { momentText, needsYou, type Attention } from "./schedText";
+import { failedText, momentText, needsYou, type Attention } from "./schedText";
 
 const ra = runApi();
 const enc = encodeURIComponent;
@@ -81,15 +81,15 @@ export function ScheduleCards({ att, reload, flow, onStarted, onOpenRun, onBoard
             </div>
           </Card>);
       })}
-      {errors.map((e) => (
-        <Card key={`e-${e.schedule}`} tone="failed" icon="⏱" title={t(e.kind === "notice" ? "sched.noticeTitle" : e.kind === "task" ? "sched.taskTitle" : "sched.errorTitle", { name: e.title || e.flow })}
-          label={t(e.kind === "notice" ? "sched.noticeTitle" : e.kind === "task" ? "sched.taskTitle" : "sched.errorTitle", { name: e.title || e.flow })} meta={e.ts ? momentText(e.ts, now, t, locale) : undefined}
-          ask={e.message ?? ""}>
+      {errors.map((e) => { const f = failedText(e, t); return (
+        <Card key={`e-${e.schedule}`} tone="failed" icon="⏱" title={f.title}
+          label={f.title} meta={e.ts ? momentText(e.ts, now, t, locale) : undefined}
+          ask={f.body}>
           <div className="row">
             <button className="small" onClick={() => openSchedules({ flow: e.flow })}>{t("sched.openSchedule")}</button>
-            <button className="small" disabled={busy === e.schedule} onClick={() => dismiss(e.schedule, "error")}>{t("sched.dismiss")}</button>
+            {f.dismiss && <button className="small" disabled={busy === e.schedule} onClick={() => dismiss(e.schedule, "error")}>{t("sched.dismiss")}</button>}
           </div>
-        </Card>))}
+        </Card>); })}
       {bad.map((e) => (
         <Card key={`b-${e.schedule}`} tone="failed" icon="⏱" title={t("sched.badTitle", { name: e.title || e.flow })}
           label={t("sched.badTitle", { name: e.title || e.flow })} meta={momentText(e.ended, now, t, locale)}
@@ -134,18 +134,18 @@ export function MissedRows({ att, reload, onOpenRun }: { att: Attention; reload:
             aria-label={`${tn("sched.skipN", m.count)}: ${m.title || m.flow}`}>{tn("sched.skipN", m.count)}</button>
         </div>
       </li>))}
-    {att.errors.map((e) => (
+    {att.errors.map((e) => { const f = failedText(e, t); return (
       <li key={`err-${e.schedule}`} className="board-item failed sched-error">
-        <button className="board-item-main" onClick={() => openSchedules({ flow: e.flow })} title={e.message ?? ""}>
+        <button className="board-item-main" onClick={() => openSchedules({ flow: e.flow })} title={f.body}>
           <span className="board-item-glyph" aria-hidden="true">✕</span>
           <span className="board-item-text">
-            <span className="board-item-title">{t(e.kind === "notice" ? "sched.noticeTitle" : e.kind === "task" ? "sched.taskTitle" : "sched.errorTitle", { name: e.title || e.flow })}</span>
-            <span className="board-item-state">{e.message}</span>
+            <span className="board-item-title">{f.title}</span>
+            <span className="board-item-state">{f.body}</span>
           </span>
         </button>
-        <button className="small" onClick={() => dismiss(e.schedule, "error")}
-          aria-label={`${t("sched.dismiss")}: ${e.title || e.flow}`}>{t("sched.dismiss")}</button>
-      </li>))}
+        {f.dismiss && <button className="small" onClick={() => dismiss(e.schedule, "error")}
+          aria-label={`${t("sched.dismiss")}: ${e.title || e.flow}`}>{t("sched.dismiss")}</button>}
+      </li>); })}
     {att.ended.filter((e) => e.status !== "done").map((e) => (
       <li key={`end-${e.schedule}`} className="board-item failed sched-bad">
         <button className="board-item-main" onClick={() => { onOpenRun?.(e.flow, e.input); void dismiss(e.schedule, "ended"); }}>

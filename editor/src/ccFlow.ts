@@ -65,7 +65,7 @@ export interface CCLoaded {
 /** The open Claude Code flow for the editor's parts (EditorCtx.cc; null for studio flows). */
 export interface CCState { side: CCSide; stamp: string; readOnly: boolean; name: string; agents: CCAgentInfo[]; files: string[] }
 /** A save: the new stamp, the disk version when it changed, read-only, or a problem (422). */
-export type CCSaved = { stamp: string; agent_base?: Record<string, string>; agent_files?: string[] } | { conflict: CCLoaded } | { readOnly: true }
+export type CCSaved = { stamp: string; agent_base?: Record<string, string>; agents?: CCAgentInfo[]; agent_files?: string[] } | { conflict: CCLoaded } | { readOnly: true }
   | { problem: { msg: string; code?: string; params?: Record<string, ServerParam> } };
 
 const path = (name: string) => `/api/cc-flows/${encodeURIComponent(name)}`;
@@ -86,7 +86,7 @@ export const validateCC = (name: string, doc: Doc) =>
  * person confirmed; the server also needs the browser's same-origin request). */
 export async function saveCC(name: string, doc: Doc, base: string, force = false,
   agentBase: Record<string, string> = {}): Promise<CCSaved> {
-  const r = await call<{ stamp?: string; agent_base?: Record<string, string>; agent_files?: string[]; detail?: unknown; disk?: CCLoaded }>(path(name), {
+  const r = await call<{ stamp?: string; agent_base?: Record<string, string>; agents?: CCAgentInfo[]; agent_files?: string[]; detail?: unknown; disk?: CCLoaded }>(path(name), {
     method: "PUT", headers: MUTATE,
     body: JSON.stringify({ spec: doc.spec, side: doc.side ?? {}, base, force, agent_base: agentBase }),
   }, [409]);
@@ -97,7 +97,7 @@ export async function saveCC(name: string, doc: Doc, base: string, force = false
     if (d && typeof d === "object" && "msg" in d) return { problem: d as { msg: string } };
     return { problem: { msg: typeof d === "string" ? d : JSON.stringify(d ?? "invalid") } };
   }
-  return { stamp: r.data.stamp ?? base, agent_base: r.data.agent_base, agent_files: r.data.agent_files };
+  return { stamp: r.data.stamp ?? base, agent_base: r.data.agent_base, agents: r.data.agents, agent_files: r.data.agent_files };
 }
 
 /** The agent hashes after a save: the save's reply names only the agent files it wrote (the
@@ -105,6 +105,15 @@ export async function saveCC(name: string, doc: Doc, base: string, force = false
  * a later switch to one that Claude Code changed is a conflict, never a silent overwrite. */
 export function ccMergeBase(before: Record<string, string>, wrote: Record<string, string> = {}): Record<string, string> {
   return { ...before, ...wrote };
+}
+
+/** The agents after a save: the ones it wrote take their fields as written (a step switched away
+ * and back to one gets the saved edit, never the fields read at open); a new one is added. */
+export function ccMergeAgents(before: CCAgentInfo[], wrote: CCAgentInfo[] = []): CCAgentInfo[] {
+  const byName = new Map(wrote.map((a) => [a.name, a]));
+  const out = before.map((a) => byName.get(a.name) ?? a);
+  for (const a of wrote) if (!before.some((b) => b.name === a.name)) out.push(a);
+  return out;
 }
 
 /** The command that runs the flow in Claude Code (`/<flow> key=value …`) and the root it runs in. */

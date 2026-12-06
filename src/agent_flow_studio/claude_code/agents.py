@@ -70,11 +70,21 @@ def _read_dir(folder: Path, user: bool) -> dict[str, CCAgent]:
     return found
 
 
+def _same_dir(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
 def list_agents(roots: list[Path]) -> dict[str, CCAgent]:
     users = _read_dir(user_agents_dir(), True)
     found: dict[str, CCAgent] = {}
     for root in roots:
-        for name, a in _read_dir(Path(root) / ".claude" / "agents", False).items():
+        folder = Path(root) / ".claude" / "agents"
+        if _same_dir(folder, user_agents_dir()):
+            continue  # a root that is the home folder: those agents stay user agents (read-only)
+        for name, a in _read_dir(folder, False).items():
             if name not in found:
                 found[name] = replace(a, shadows_user=name in users)
     for name, a in users.items():

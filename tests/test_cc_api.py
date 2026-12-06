@@ -80,6 +80,10 @@ def test_list_get_save_round_trip(client, repo):
     r = client.put("/api/cc-flows/review-loop", headers=H,
                    json={"spec": spec, "side": body["side"], "base": body["stamp"]})
     assert r.status_code == 200, r.text
+    # the agents it wrote, with their fields as written (a switch back takes these)
+    (wrote,) = r.json()["agents"]
+    assert wrote["name"] == "designer" and wrote["body"] == "Goal: design it well.\n"
+    assert wrote["hash"] == r.json()["agent_base"]["designer"]
     after = _files(repo)
     agent = ".claude/agents/designer.md"
     assert after[agent].endswith(b"---\nGoal: design it well.\n")
@@ -238,6 +242,13 @@ def test_open_terminal_prompt_quotes_for_each_shell(tmp_path, monkeypatch):
         claude_sessions.open_terminal_prompt(str(tmp_path), "/f a=x&calc")
     with pytest.raises(ValueError):
         claude_sessions.open_terminal_prompt(str(tmp_path / "missing"), "/f")
+    # a `;` in the folder: wt would read the rest as another command line, so no wt
+    odd = tmp_path / "a;b"
+    odd.mkdir()
+    monkeypatch.setattr(sys, "platform", "win32")
+    opened.clear()
+    claude_sessions.open_terminal_prompt(str(odd), "/f")
+    assert opened[0][0] == "powershell"
 
 
 def test_save_refuses_a_view_of_another_flow_or_without_side(client, repo):

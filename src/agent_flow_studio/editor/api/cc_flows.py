@@ -85,6 +85,19 @@ def _agent_files(lf: scan.LoadedFlow) -> list[str]:
     return sorted(p.stem for p in folder.glob("*.md")) if folder.is_dir() else []
 
 
+def _agent_infos(lf: scan.LoadedFlow, only: set[Path] | None = None,
+                 used: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
+    """The agents a step can use (the flow's root, then ~/.claude/agents): the picker, and the
+    fields a step takes when it switches to one (no paths: the server builds them); with `only`,
+    the agent files at those paths."""
+    used = scan.used_by(lf.ref.root) if used is None else used
+    return [{"name": a.name, "description": a.description, "model": a.model,
+             "tools": list(a.tools), "body": a.body, "user": a.user,
+             "shadows_user": a.shadows_user, "used_by": list(used.get(a.name, [])),
+             "hash": _hash(a.path)}
+            for a in lf.agents.values() if only is None or Path(a.path).resolve() in only]
+
+
 def _body(lf: scan.LoadedFlow) -> dict[str, Any]:
     """What the editor draws: the view of the flow, its problems and the disk stamp."""
     assert lf.skill.flow is not None  # load() gives the last good flow of a broken block
@@ -92,13 +105,7 @@ def _body(lf: scan.LoadedFlow) -> dict[str, Any]:
     spec, side = to_view(lf.skill.flow, lf.agents, lf.layout, lf.ref.name, _description(lf),
                          used, rules=rules_state(lf.skill.doc.body),
                          root=scan.root_dir(lf.ref))
-    # the agents a step can use (the flow's root, then ~/.claude/agents): the picker, and the
-    # fields a step takes when it switches to one (no paths: the server builds them)
-    agents = [{"name": a.name, "description": a.description, "model": a.model,
-               "tools": list(a.tools), "body": a.body, "user": a.user,
-               "shadows_user": a.shadows_user, "used_by": list(used.get(a.name, [])),
-               "hash": _hash(a.path)}
-              for a in lf.agents.values()]
+    agents = _agent_infos(lf, used=used)
     return {"spec": spec, "side": side, "problems": lf.problems, "stamp": lf.stamp,
             "read_only": lf.read_only, "root": lf.ref.root,
             "skill_path": str(lf.ref.skill_dir / "SKILL.md"), "agents": agents,
@@ -260,12 +267,14 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         except _Changed:  # an agent this edit newly uses changed in Claude Code
             return JSONResponse({"detail": "changed", "disk": _body(lf)}, status_code=409)
         stamp = _write(lf, texts)
-        # only the agent files this save wrote: the editor holds their fields (its own doc);
-        # an agent it did not write keeps the hash of the fields the editor read (else a later
-        # switch to it would go over a newer Claude Code edit without a conflict)
+        # only the agent files this save wrote: their hashes and fields as written (a later
+        # switch back to one takes these, never the fields read at open); an agent it did not
+        # write keeps the hash of the fields the editor read (else a later switch to it would go
+        # over a newer Claude Code edit without a conflict)
         after = _load(name)
         wrote = {Path(p).resolve() for p, _ in texts}
         return JSONResponse({"stamp": stamp, "agent_base": _hashes(after, wrote),
+                             "agents": _agent_infos(after, wrote),
                              "agent_files": _agent_files(after)})
 
     @app.post("/api/cc-flows/{name}/rules", dependencies=[Depends(csrf)])

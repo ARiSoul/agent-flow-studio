@@ -89,6 +89,13 @@ def resume_command(session_id: str, cwd: str, windows: bool) -> str:
     return f"cd {shlex.quote(cwd)} && claude --resume {session_id}"
 
 
+def _wt(cwd: str) -> str | None:
+    """Windows Terminal, unless the folder has a `;` (wt reads it as the start of another
+    command line): then the plain PowerShell window."""
+    import shutil
+    return None if ";" in cwd else shutil.which("wt")
+
+
 def open_terminal(session_id: str, cwd: str) -> None:
     """Opens the system terminal in `cwd`, going on with the session in Claude Code."""
     import shutil
@@ -98,7 +105,7 @@ def open_terminal(session_id: str, cwd: str) -> None:
         raise ValueError("no such session or folder on this machine")
     resume = f"claude --resume {session_id}"
     if sys.platform == "win32":
-        wt = shutil.which("wt")
+        wt = _wt(cwd)
         if wt:
             subprocess.Popen([wt, "-d", cwd, "powershell", "-NoExit", "-Command", resume])
         else:
@@ -148,7 +155,7 @@ def open_terminal_prompt(cwd: str, prompt: str) -> None:
         script = _PS_PROMPT.format(cwd=_ps_text(cwd), prompt=_ps_text(prompt))
         coded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
         args = ["powershell", "-NoExit", "-EncodedCommand", coded]
-        wt = shutil.which("wt")
+        wt = _wt(cwd)
         if wt:
             subprocess.Popen([wt, "-d", cwd, *args])
         else:

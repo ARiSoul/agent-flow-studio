@@ -14,6 +14,7 @@ from ..messages import MsgError, msg
 from . import doc as _doc
 
 _FILE = re.compile(r"^[\w.-]{1,80}$")
+_INPUT_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")  # as the editor's input rename
 
 
 class _Strict(BaseModel):
@@ -72,6 +73,16 @@ class CCFlow(_Strict):
     inputs: dict[str, CCInput] = {}
     steps: dict[str, CCStep]
     edges: list[CCEdge] = []
+
+    @field_validator("inputs")
+    @classmethod
+    def _input_keys(cls, inputs: dict[str, CCInput]) -> dict[str, CCInput]:
+        # the run command is `/flow key=value …`: a space or `=` in a key would be ambiguous
+        for k in inputs:
+            if not _INPUT_KEY.match(k):
+                raise MsgError(msg("cc.input_name", "input {name}: letters, digits and _ only "
+                                   "(not starting with a digit)", name=repr(k)))
+        return inputs
 
 
 @dataclass
@@ -173,7 +184,9 @@ def write_skill(sk: Skill, flow: CCFlow, name: str, description: str) -> str:
         d = _doc.put(d, "description", description)
     inner = dump_flow(flow).replace("\n", d.eol)
     body = d.body
-    if sk.block_span is not None:
+    if sk.block_span is not None and sk.flow is not None and dump_flow(sk.flow) == dump_flow(flow):
+        pass  # the flow did not change: the block keeps its bytes (comments, style, order)
+    elif sk.block_span is not None:
         body = body[:sk.block_span[0]] + inner + body[sk.block_span[1]:]
     else:
         e = d.eol
