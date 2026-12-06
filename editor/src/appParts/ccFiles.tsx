@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../api";
 import { CCConflict } from "../CCConflict";
-import { ccPollDecision, ccPollFresh, ccValidation, loadCC, saveCC, stampCC, validateCC, type CCLoaded, type CCProblem, type CCState } from "../ccFlow";
+import { ccPollDecision, ccPollFresh, ccValidation, loadCC, saveCC, stampCC, validateCC, type CCAgentInfo, type CCLoaded, type CCProblem, type CCState } from "../ccFlow";
 import { useI18n } from "../i18n";
 import { localizeServer } from "../i18n/server";
 import { ensureLayout, tidy } from "../model";
@@ -14,7 +14,7 @@ import type { EditorCtx } from "./shared";
 export const POLL_MS = 2000;
 
 /** What the editor keeps of the open Claude Code flow besides its doc. */
-interface Meta { name: string; stamp: string; readOnly: boolean; problems: CCProblem[]; skillPath: string; root: string }
+interface Meta { name: string; stamp: string; readOnly: boolean; problems: CCProblem[]; skillPath: string; root: string; agents: CCAgentInfo[] }
 
 export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "doc" | "flash" | "nodeStyle" | "refreshFlows" | "setSaved" | "t">
   & { show: (d: Doc, v: Validation, keep: boolean) => void }) {
@@ -32,8 +32,9 @@ export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "
   /** Shows a version read from the disk (keep: the selection and the view stay). */
   const apply = (name: string, l: CCLoaded, keep: boolean) => {
     if (live.current.c.current !== name) return;  // another flow was opened meanwhile
-    live.current.meta = { name, stamp: l.stamp, readOnly: l.read_only, problems: l.problems, skillPath: l.skill_path, root: l.root };
-    setMeta({ name, stamp: l.stamp, readOnly: l.read_only, problems: l.problems, skillPath: l.skill_path, root: l.root });
+    const m: Meta = { name, stamp: l.stamp, readOnly: l.read_only, problems: l.problems, skillPath: l.skill_path, root: l.root, agents: l.agents ?? [] };
+    live.current.meta = m;
+    setMeta(m);
     live.current.c.show(docOf(l), ccValidation(l.problems), keep);
   };
   /** Forgets the open Claude Code flow at once (a switch, a failed open): no save, no poll. */
@@ -44,6 +45,15 @@ export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "
     asked.current = "";
     try { apply(name, await loadCC(name), false); }
     catch (e) { if (live.current.c.current === name) clear(); throw e; }
+  };
+  /** Reads the open flow again (the studio wrote its files, e.g. the rules); edits here stay. */
+  const reload = async () => {
+    const m = live.current.meta;
+    if (!m) return;
+    try {
+      const l = await loadCC(m.name);
+      if (!live.current.c.dirty) apply(m.name, l, true);
+    } catch { /* the next poll tries again */ }
   };
   const validate = (name: string, doc: Doc): Promise<Validation> | null =>
     meta?.readOnly ? null : validateCC(name, tidy(doc));  // a read-only flow keeps the problems it was read with
@@ -105,8 +115,9 @@ export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "
       onDiscard={() => { apply(meta.name, conflict, true); setConflict(null); }}
       onKeep={async () => { if (await save(true, conflict.stamp)) setConflict(null); }}
       onClose={() => setConflict(null)} />);
-  const cc: CCState | null = meta && c.doc?.side ? { side: c.doc.side, stamp: meta.stamp, readOnly: meta.readOnly } : null;
+  const cc: CCState | null = meta && c.doc?.side
+    ? { side: c.doc.side, stamp: meta.stamp, readOnly: meta.readOnly, name: meta.name, agents: meta.agents } : null;
   /** The first problem of a read-only flow, in the UI language (the banner's reason). */
   const readOnlyReason = meta?.readOnly ? meta.problems.map((p) => localizeServer(p, p.msg, lang))[0] ?? "" : null;
-  return { meta, cc, open, clear, validate, save, conflictWindow, readOnlyReason };
+  return { meta, cc, open, clear, reload, validate, save, conflictWindow, readOnlyReason };
 }

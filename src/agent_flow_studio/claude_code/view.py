@@ -213,7 +213,13 @@ def from_view(spec: dict, side: dict, agents: dict[str, CCAgent],
                                 **common)
             if base.user:
                 continue  # a user agent is read-only: its edits are dropped
-            extras = [t for t in base.tools if t not in NATIVE_TO_TOOL]
+            # the tools a view cannot name (WebFetch, mcp__…): the editor's list when it sent
+            # one for this agent, else the file's own
+            sent = side.get("agents_extra_tools", {}).get(fname)
+            if isinstance(sent, list) and all(isinstance(t, str) for t in sent):
+                extras = [t for t in sent if t not in NATIVE_TO_TOOL]
+            else:
+                extras = [t for t in base.tools if t not in NATIVE_TO_TOOL]
             desc = a.get("description", "")
             if desc == (base.description or fname):
                 desc = base.description  # shown as the file name only because it was empty

@@ -124,7 +124,10 @@ button.primary:disabled, button.primary[aria-disabled="true"] { background: var(
   .tb-zone { gap: 4px; }
   .tb-seg button { padding: 0 8px; }
   .tb-flow select { max-width: 200px; }
+  .tb-run .tb-run-long { display: none; }
 }
+/* "Run in Claude Code" says only "Claude Code" when the bar is narrow (the name stays whole) */
+@media (min-width: 1321px) { .tb-run .tb-run-short { display: none; } }
 .tb-conn { display: inline-flex; align-items: center; gap: 6px; }
 
 .tb-flowmenu { height: 30px; padding: 0 8px; display: inline-flex; align-items: center; gap: 2px; }
@@ -268,3 +271,13 @@ button.primary:disabled, button.primary[aria-disabled="true"] { background: var(
 .cc-conflict-body > p { margin: 0 0 8px; }
 .cc-conflict .cc-part { margin: 10px 0; }
 .cc-conflict .cc-part-title { font-size: 13px; margin: 0 0 4px; }
+/* "Run in Claude Code" (window and flow section): the command to paste */
+.cc-run .cc-command { display: block; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 6px; white-space: pre-wrap; word-break: break-all; user-select: all; }
+.cc-run .row { gap: 8px; flex-wrap: wrap; }
+/* a step whose agent is the user's own (read-only here) */
+.cc-user-line { padding: 6px 8px; border: 1px solid var(--human); background: var(--human-soft); border-radius: 6px; }
+/* the block's inputs in the flow's properties */
+.cc-inputs .cc-input { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px 8px; margin: 0 0 8px; }
+.cc-inputs .cc-input legend { padding: 0 4px; font-size: 12px; color: var(--muted); }
+.modal-body > .cc-run { padding: 12px 16px 16px; }

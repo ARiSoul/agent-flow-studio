@@ -60,12 +60,19 @@ def _description(lf: scan.LoadedFlow) -> str:
 def _body(lf: scan.LoadedFlow) -> dict[str, Any]:
     """What the editor draws: the view of the flow, its problems and the disk stamp."""
     assert lf.skill.flow is not None  # load() gives the last good flow of a broken block
+    used = scan.used_by(lf.ref.root)
     spec, side = to_view(lf.skill.flow, lf.agents, lf.layout, lf.ref.name, _description(lf),
-                         scan.used_by(lf.ref.root), rules=rules_state(lf.skill.doc.body),
+                         used, rules=rules_state(lf.skill.doc.body),
                          root=scan.root_dir(lf.ref))
+    # the agents a step can use (the flow's root, then ~/.claude/agents): the picker, and the
+    # fields a step takes when it switches to one (no paths: the server builds them)
+    agents = [{"name": a.name, "description": a.description, "model": a.model,
+               "tools": list(a.tools), "body": a.body, "user": a.user,
+               "shadows_user": a.shadows_user, "used_by": list(used.get(a.name, []))}
+              for a in lf.agents.values()]
     return {"spec": spec, "side": side, "problems": lf.problems, "stamp": lf.stamp,
             "read_only": lf.read_only, "root": lf.ref.root,
-            "skill_path": str(lf.ref.skill_dir / "SKILL.md")}
+            "skill_path": str(lf.ref.skill_dir / "SKILL.md"), "agents": agents}
 
 
 def _from(lf: scan.LoadedFlow, body: ViewBody) -> tuple[CCFlow, dict[str, CCAgent], dict]:

@@ -40,6 +40,7 @@ def test_catalog_and_list(client: TestClient):
     cat = client.get("/api/catalog").json()
     assert "artifacts.read_artifact" in {t["id"] for t in cat["tools"]}
     assert isinstance(cat["contracts"], dict)
+    assert cat["cc_tools"] == ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebFetch", "WebSearch"]
     flows = client.get("/api/flows").json()
     assert flows == [{"name": "pipeline", "title": "Example pipeline (tests)", "valid": True,
                       "location": "local", "public": False, "agents": 7, "gates": 6}]

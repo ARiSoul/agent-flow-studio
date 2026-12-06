@@ -12,6 +12,7 @@ import type { useLibraryActions } from "./libraryActions";
 import type { useNodeActions } from "./nodeActions";
 import type { EditorCtx } from "./shared";
 
+const CC_KINDS: string[] = ["agent", "human", "stop"];  // the steps of a Claude Code flow
 const ROWS_PAD = 32;  // px between the canvas's sides and the rows
 const ROWS_TOP = 60;  // px above the first row (under the canvas tools)
 
@@ -30,7 +31,9 @@ export function useCanvasMenus(c: Pick<EditorCtx, "addNode" | "clip" | "copyAgen
     const items: MenuItem[] = [
       { label: t("menu.properties"), onSelect: () => showProps({ kind: "node", id }) },
     ];
-    if (a) items.push(
+    // a Claude Code step: no studio runs, library, icon, ports or start here (the block's order is the start)
+    if (a && doc.side) items.push({ kind: "sep" }, { label: t("menu.rename"), hint: "F2", onSelect: () => renameDialog(id) });
+    else if (a) items.push(
       { label: t("insp.testAgent"), title: t("insp.testAgentTitle"), onSelect: () => requestRun("agent", id) },
       { label: t("insp.runUntil"), title: t("insp.runUntilTitle"), onSelect: () => requestRun("until", id) },
       { label: t("insp.runFrom"), title: t("insp.runFromTitle"), onSelect: () => requestRun("from", id) },
@@ -101,7 +104,7 @@ export function useCanvasMenus(c: Pick<EditorCtx, "addNode" | "clip" | "copyAgen
   const paneMenu = (x: number, y: number) => {
     const at = rf.screenToFlowPosition({ x, y });
     setMenu({ x, y, items: [
-      ...PALETTE.map((p) => ({ label: t(`menu.add.${p.kind}`), onSelect: () => addNode(p.kind, at) })),
+      ...PALETTE.filter((p) => !doc?.side || CC_KINDS.includes(p.kind)).map((p) => ({ label: t(`menu.add.${p.kind}`), onSelect: () => addNode(p.kind, at) })),
       { label: clip.current ? t("menu.pasteNamed", { name: clip.current.base }) : t("menu.paste"), hint: "Ctrl+V",
         disabled: !clip.current, onSelect: () => pasteNode(clip.current, at) },
       { kind: "sep" },

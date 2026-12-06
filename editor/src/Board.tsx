@@ -28,6 +28,8 @@ import { useProd } from "./envKind";
 import { openSchedules, useSchedules } from "./Schedules";
 import { MissedRows, useScheduleAttention } from "./ScheduleCards";
 import { momentText, needsYou, whenText } from "./schedText";
+import { listCC } from "./ccFlow";
+import { copyRunCommand } from "./CCRun";
 
 /** Port rows shown per column; the rest is "+n more". */
 const MAX_ROWS = 4;
@@ -62,7 +64,7 @@ export function runTone(f: BoardFlow): "bad" | "warn" | "ok" | "none" | "other" 
   return r.status === "done" ? "ok" : "other";
 }
 
-type Handlers = { open: (n: string) => void; run: (n: string) => void; openRun: (n: string, input: string) => void;
+type Handlers = { open: (n: string) => void; run: (n: string) => void; ccRun: (n: string) => void; openRun: (n: string, input: string) => void;
   fix: (n: string) => void; menu: (n: string, x: number, y: number) => void };
 type CardData = { flow: BoardFlow; on: Handlers; prod: boolean; sched?: string };
 
@@ -111,6 +113,7 @@ function FlowCard({ data }: NodeProps<Node<CardData>>) {
       <div className="board-id">
         <span className="mono">{f.name}</span>
         {f.execution === "orchestrator" && <span className="port-tag">{t("board.orchestratorTag")}</span>}
+        {f.kind === "claude-code" && <span className="port-tag cc-tag">{t("cc.tag")}</span>}
         {data.sched && <span className="board-sched" title={t("sched.title")}>⏱ {data.sched}</span>}
       </div>
       {f.description && <div className="node-desc" title={f.description}>{f.description}</div>}
@@ -138,14 +141,17 @@ function FlowCard({ data }: NodeProps<Node<CardData>>) {
           </div>
         </div>)}
       <div className="board-run">
-        <RunRow f={f} on={on} />
+        {f.kind === "claude-code" ? <div className="board-run-info none"><span className="board-run-text">{t("cc.boardRuns")}</span></div>
+          : <RunRow f={f} on={on} />}
         <div className="board-acts">
           {f.valid
             ? <button className="small nodrag" aria-label={t("board.openFlow", { title: f.title })}
               onClick={() => on.open(f.name)}>{t("board.open")}</button>
             : <button className="small nodrag" aria-label={t("board.fixFlow", { title: f.title })}
               onClick={() => on.fix(f.name)}>{t("board.fixInEditor")}</button>}
-          {f.valid && (tone === "warn" && r
+          {f.valid && f.kind === "claude-code" && <button className="small nodrag btn-run" title={t("cc.boardRunTitle")}
+            aria-label={t("cc.boardRunLabel", { title: f.title })} onClick={() => on.ccRun(f.name)}>▶ {t("cc.boardRun")}</button>}
+          {f.valid && f.kind !== "claude-code" && (tone === "warn" && r
             ? <button className="small nodrag board-needs-btn" aria-label={t("board.needsYouFlow", { title: f.title })}
               title={t("board.needsYouTitle")} onClick={() => on.openRun(f.name, r.input)}>? {t("board.answer")}</button>
             : <button className={`small nodrag btn-run${prod ? " prod" : ""}`} title={t("board.runTitle")}
@@ -267,8 +273,11 @@ function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: Worksp
   const latest = useRef(a);
   latest.current = a;
   const menuRef = useRef<(n: string, x: number, y: number) => void>(() => undefined);
+  const ccRunRef = useRef((n: string) => copyRunCommand(n, t, flash));
+  ccRunRef.current = (n: string) => copyRunCommand(n, t, flash);
   const on = useMemo<Handlers>(() => ({
     open: (n) => latest.current.onOpen(n), run: (n) => latest.current.onRun(n),
+    ccRun: (n) => ccRunRef.current(n),
     openRun: (n, i) => latest.current.onOpenRun(n, i), fix: (n) => latest.current.onFix(n),
     menu: (n, x, y) => menuRef.current(n, x, y),
   }), []);
@@ -374,6 +383,10 @@ function BoardCanvas({ ws, flash, flows, reload, onContext, ...a }: { ws: Worksp
   };
   const cardMenu = (name: string, x: number, y: number) => {
     const f = flows.find((x) => x.name === name);
+    if (f?.kind === "claude-code") return setMenu({ x, y, title: f.title, items: [  // its files are Claude Code's
+      f.valid ? { label: t("board.open"), onSelect: () => a.onOpen(name) } : { label: t("board.fixInEditor"), onSelect: () => a.onFix(name) },
+      { label: t("cc.boardRunMenu"), title: t("cc.boardRunTitle"), disabled: !f.valid, onSelect: () => copyRunCommand(name, t, flash) },
+    ] });
     setMenu({ x, y, title: f?.title ?? name, items: [
       f?.valid === false
         ? { label: t("board.fixInEditor"), onSelect: () => a.onFix(name) }
@@ -574,11 +587,16 @@ function BoardView({ ws, flash, onSaved, side, onSide, onConnectors, onCatalog, 
   const known = useRef(acts);
   known.current = acts;
   const load = useCallback(() => {
-    api.board().then((b) => {
-      setFlows(b.flows);
+    Promise.all([api.board(), listCC()]).then(([b, cc]) => {
+      // the Claude Code flows of the workspace's roots: cards with no ports and no runs here
+      const studio = new Set(b.flows.map((f) => f.name));
+      const all: BoardFlow[] = [...b.flows, ...cc.filter((f) => !studio.has(f.name)).map((f): BoardFlow => ({
+        name: f.name, title: f.title, valid: f.valid, inputs: {}, outputs: [], subflows: [], handoffs: [],
+        kind: "claude-code", ...(f.error ? { error: { msg: f.error } } : {}) }))];
+      setFlows(all);
       // a flow added or removed outside the editor (a file, the assistant): its flow list follows
       const names = new Set(known.current.flowsKey.split(",").filter(Boolean));
-      if (b.flows.length !== names.size || b.flows.some((f) => !names.has(f.name))) known.current.onFlowsChanged();
+      if (all.length !== names.size || all.some((f) => !names.has(f.name))) known.current.onFlowsChanged();
     }).catch((e) => flash(String(e), true));
   }, [flash]);
   useEffect(() => { load(); }, [load, acts.flowsKey]);  // flowsKey: a flow was created or deleted

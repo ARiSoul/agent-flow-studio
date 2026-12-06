@@ -1,6 +1,7 @@
 /** Shared parts of the Inspector panels: props, small parsers, the prompt editor, the model note. */
 import { useRef } from "react";
 import { useI18n } from "../i18n";
+import type { CCState } from "../ccFlow";
 import type { Catalog, Doc, Selection, Validation } from "../types";
 
 export type Update = (fn: (d: Doc) => void) => void;
@@ -16,6 +17,11 @@ export interface Props {
   /** Opens the Providers window (on one provider): from every model field. */
   openProviders?: (focus?: string) => void;
   flows?: string[];  // the other flows of this workspace (subflow nodes)
+  /** The open Claude Code flow: its own panels (CCPanels.tsx) instead of the studio's. */
+  cc?: CCState | null;
+  dirty?: boolean;
+  /** Reads the Claude Code flow from the disk again (after the studio wrote its rules). */
+  ccReload?: () => void;
   library?: {
     state: (id: string) => string; has: (lib: string) => boolean;
     update: (id: string) => void; detach: (id: string) => void; save: (id: string) => void;

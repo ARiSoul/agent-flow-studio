@@ -16,6 +16,7 @@ export type AgentNodeData = {
   name: string; agent: AgentRaw; start: boolean; error: boolean; issue?: NodeIssue; run?: NodeRun;
   ins: Port[]; outs: Port[]; style?: NodeStyle; lib?: OriginState;
   model?: AgentModel | null;  // null: the node runs no model (action, subflow)
+  noPorts?: boolean;  // a Claude Code step: it reads and writes files, it has no typed ports
 };
 /** The model an agent runs with, and where it comes from (its own, the flow's, above). */
 export type AgentModel = ModelOf & { text?: string | null };  // text: an alias with its exact model
@@ -192,7 +193,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
           <StepHandle type="target" near />
           <AgentIcon icon={a.icon} size={34} />
           <RunDot run={data.run} />
-          <RingPorts ins={data.ins} outs={data.outs} labels={!!selected} />
+          {!data.noPorts && <RingPorts ins={data.ins} outs={data.outs} labels={!!selected} />}
           <StepHandle type="source" near />
         </div>
         <div className="avatar-name" title={data.name}>{data.name}</div>
@@ -224,7 +225,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
           <LibBadge agent={a} lib={data.lib} />
           <RunningBadge run={data.run} />
         </div>}
-        <Ports ins={data.ins} outs={data.outs} compact />
+        {!data.noPorts && <Ports ins={data.ins} outs={data.outs} compact />}
         <KitBar run={data.run} />
         <StepHandle type="source" near />
       </div>
@@ -264,7 +265,7 @@ export function AgentNode({ data, selected }: NodeProps<AgentNodeT>) {
           </span>
         )}
       </div>
-      <Ports ins={data.ins} outs={data.outs} />
+      {!data.noPorts && <Ports ins={data.ins} outs={data.outs} />}
       <KitBar run={data.run} />
       <StepHandle type="source" near />
     </div>

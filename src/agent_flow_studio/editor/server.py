@@ -24,6 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .. import cli_models, workspaces
 from ..builder.catalog import BUILTIN_SERVERS, BUILTIN_TOOLS, CONTRACTS, MODELS
 from ..builder.compile import flows_dir, model_ref
+from ..claude_code.agents import CC_TOOLS
 from ..config import settings
 from ..providers import summary as provider_summary
 from .api import cc_flows as cc_flows_routes
@@ -107,6 +108,7 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
             # the models of this machine's Claude Code: the real model of `default` (a session
             # with no model) and of each alias (asked when the editor starts)
             "cli_models": cli_models.summary(),
+            "cc_tools": list(CC_TOOLS),  # the tool names of a Claude Code agent file
             "providers": provider_summary(),  # no secrets: only whether the key is set
             # what a flow with no model runs on, and where it comes from (workspace, studio,
             # env = AFS_MODEL); None: the Claude CLI's default

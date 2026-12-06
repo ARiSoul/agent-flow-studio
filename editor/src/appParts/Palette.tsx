@@ -30,7 +30,12 @@ function Section({ id, title, open, toggle, extra, children }: {
   );
 }
 
-export function Palette({ catalog, library, addNode, insertLibrary, manage }: {
+/** The tiles of a Claude Code flow: its blocks have agent steps, human gates and stops only. */
+const CC_KINDS: PaletteKind[] = ["agent", "human", "stop"];
+
+export function Palette({ cc = false, catalog, library, addNode, insertLibrary, manage }: {
+  /** A Claude Code flow: only its kinds of step; no studio library or tools. */
+  cc?: boolean;
   catalog: Catalog; library: LibraryAgent[];
   addNode: (kind: PaletteKind) => void; insertLibrary: (l: LibraryAgent) => void; manage: () => void;
 }) {
@@ -50,7 +55,7 @@ export function Palette({ catalog, library, addNode, insertLibrary, manage }: {
     <aside className="palette" aria-label={t("palette.label")}>
       <Section id="add" title={t("palette.add")} open={open.add} toggle={() => toggle("add")}>
         <div className="pal-grid">
-          {PALETTE.map((p) => (
+          {PALETTE.filter((p) => !cc || CC_KINDS.includes(p.kind)).map((p) => (
             <div key={p.kind} className={`pal tile ${p.kind}`} draggable role="button" tabIndex={0}
               title={t(p.hint)} aria-label={t(p.label)} aria-description={t(p.hint)}
               onDragStart={(e) => { e.dataTransfer.setData("application/x-flow-node", p.kind); e.dataTransfer.effectAllowed = "move"; }}
@@ -65,7 +70,7 @@ export function Palette({ catalog, library, addNode, insertLibrary, manage }: {
         <p className="pal-hint" aria-hidden="true">{hint ? t(PALETTE.find((p) => p.kind === hint)!.hint) : t("palette.tileHint")}</p>
       </Section>
 
-      <Section id="lib" title={t("palette.library")} open={open.lib} toggle={() => toggle("lib")}
+      {!cc && <Section id="lib" title={t("palette.library")} open={open.lib} toggle={() => toggle("lib")}
         extra={<button className="link small" onClick={manage} title={t("libm.manage")}>{t("libm.manage")}</button>}>
         {library.length >= SEARCH_FROM && <input className="pal-search" type="search" value={q} placeholder={t("palette.searchLib")}
           aria-label={t("palette.searchLib")} onChange={(e) => setQ(e.target.value)} />}
@@ -81,16 +86,16 @@ export function Palette({ catalog, library, addNode, insertLibrary, manage }: {
               <span className="pal-desc">{l.description}</span>
             </div>))}
         </div>
-      </Section>
+      </Section>}
 
-      <Section id="tools" title={t("palette.tools")} open={open.tools} toggle={() => toggle("tools")}>
+      {!cc && <Section id="tools" title={t("palette.tools")} open={open.tools} toggle={() => toggle("tools")}>
         <ul className="catalog">
           {catalog.servers.map((s) => (
             <li key={s}><b>{s}</b>
               <ul>{catalog.tools.filter((x) => x.server === s).map((x) => <li key={x.id} title={x.description}>{x.name}</li>)}</ul>
             </li>))}
         </ul>
-      </Section>
+      </Section>}
     </aside>
   );
 }

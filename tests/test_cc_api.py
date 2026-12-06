@@ -61,6 +61,11 @@ def test_list_get_save_round_trip(client, repo):
     assert Path(body["skill_path"]) == repo / ".claude" / "skills" / "review-loop" / "SKILL.md"
     assert body["side"]["steps"]["build"]["used_by"] == ["review-loop"]
     assert body["side"]["rules"] == "ok"
+    names = {a["name"]: a for a in body["agents"]}
+    assert {"designer", "builder", "critic", "finisher"} <= set(names)
+    assert names["builder"]["used_by"] == ["review-loop"] and names["builder"]["user"] is False
+    assert set(names["builder"]) == {"name", "description", "model", "tools", "body", "user",
+                                     "shadows_user", "used_by"}
     before = _files(repo)
     # nothing changed: nothing is written, the stamp stays
     r = client.put("/api/cc-flows/review-loop", headers=H,

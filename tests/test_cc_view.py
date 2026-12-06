@@ -228,3 +228,16 @@ def test_new_agent_never_lands_on_an_existing_file(ref):
 def test_new_agent_name_edge_cases(ref, bad):
     with pytest.raises(ValueError, match="not a valid agent name"):
         _new(ref, bad)
+
+
+def test_extra_tools_follow_the_editor(ref):
+    _flow, agents, _ = ref
+    agents["builder"].tools = ["Read", "WebFetch"]
+    spec, side = _view(ref)
+    side["agents_extra_tools"]["builder"] = ["WebSearch"]  # WebFetch off, WebSearch on
+    _, ag2, _ = V.from_view(spec, side, ref[1], root=ref[2])
+    assert ag2["builder"].tools == ["Read", "WebSearch"]
+    spec, side2 = _view(ref)
+    side2["agents_extra_tools"]["builder"] = "WebSearch"  # not a list: the file's own stay
+    _, ag3, _ = V.from_view(spec, side2, ref[1], root=ref[2])
+    assert ag3["builder"].tools == ["Read", "WebFetch"]

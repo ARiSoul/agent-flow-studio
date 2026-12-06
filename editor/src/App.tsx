@@ -36,6 +36,8 @@ import { useCanvasMenus } from "./appParts/menus";
 import { useFlowFiles } from "./appParts/flowFiles";
 import { useCCFiles } from "./appParts/ccFiles";
 import { ccKeepSelection, listCC, mergeFlows } from "./ccFlow";
+import { ccNewStep } from "./ccEdit";
+import { CCRunWindow } from "./CCRun";
 import { FIT, firstView, freeSpot, linkAfter, withPlaceholderWarnings } from "./appParts/layoutHelpers";
 import { useCanvasHandlers } from "./appParts/canvasHandlers";
 import { useShortcuts } from "./appParts/shortcuts";
@@ -96,6 +98,7 @@ function Editor() {
   const [showStudio, setShowStudio] = useState(false);
   const [showSched, setShowSched] = useState<{ flow?: string; inputs?: Record<string, unknown> } | null>(null);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [ccRun, setCcRun] = useState(false);  // the "Run in Claude Code" window
   const [runReq, setRunReq] = useState<RunRequest | null>(null);
   const [runNeeds, setRunNeeds] = useState(0);
   const [runState, setRunState] = useState<"idle" | "running" | "gate">("idle");  // gates and approvals that wait in the Run panel
@@ -139,7 +142,7 @@ function Editor() {
   /** Another environment: the variables and approvals change, the flows stay. */
   const refreshEnv = () => {
     api.catalog().then(setCatalog).catch(() => undefined);
-    if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
+    if (doc && current && !doc.side) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
   };
   /** "Copy to workspace…" works on the saved files: unsaved changes would not go with it. */
   const copyFlow = (how: "copy" | "move" = "copy") => {
@@ -349,6 +352,7 @@ function Editor() {
       else d.spec.gates = { ...d.spec.gates, [id]: newGate(kind, t(`node.${kind}`)) };
       d.spec.layout = { ...d.spec.layout, [id]: { x: Math.round(p.x), y: Math.round(p.y) } };
       linkAfter(d.spec, kind, id, spot?.anchor, t("node.approved"));
+      if (d.side) ccNewStep(d, id, ccFiles.cc?.agents ?? []);  // a Claude Code step: its side, a new agent file
     });
     setSel({ kind: "node", id });
   };
@@ -384,12 +388,12 @@ function Editor() {
     {showConns && <Connections onClose={() => {
         setShowConns(false);
         api.catalog().then(setCatalog).catch(() => undefined);
-        if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
+        if (doc && current && !doc.side) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
       }} />}
     {showProviders && <Providers focus={showProviders.focus ?? null} onClose={() => {
         setShowProviders(null);
         api.catalog().then(setCatalog).catch(() => undefined);
-        if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
+        if (doc && current && !doc.side) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
       }} />}
     {showStudio && <StudioWindow flash={flash} onClose={() => {
         setShowStudio(false);
@@ -405,7 +409,10 @@ function Editor() {
           reveal(el, "center"); el?.focus();
         }, 300);
       }} />}
+    {ccRun && ccFiles.cc && <CCRunWindow name={ccFiles.cc.name} inputs={ccFiles.cc.side.inputs} onClose={() => setCcRun(false)} />}
   </>;
+  const isCC = !!(ccFiles.meta || doc?.side);  // a Claude Code flow: no Run panel, no flow assistant
+  const tabNow = isCC ? "props" : right;
   const board = view === "board" && !!catalog.workspace;
   const envKind = catalog.workspace && (catalog.workspace.environments?.length ?? 0) > 0 ? catalog.workspace.kind ?? "dev" : null;
   const statusKind = !val ? "pending" : !val.ok ? "bad" : warnings.length ? "warn" : "ok";
@@ -440,7 +447,7 @@ function Editor() {
     { kind: "sep" },
     { label: t("app.deleteFlow"), danger: true, onSelect: deleteFlow },
   ] });
-  runFlowRef.current = runFlow;
+  runFlowRef.current = isCC ? () => setCcRun(true) : runFlow;
   const header = (
     <header className={`topbar${envKind ? ` env-${envKind}` : ""}`}>
       <div className="tb-zone">
@@ -492,11 +499,15 @@ function Editor() {
             ? <button className="primary tb-save" onClick={save} aria-keyshortcuts="Control+S" title={t("app.saveTitle")}>
                 {t("app.save")}<kbd aria-hidden="true">Ctrl+S</kbd></button>
             : <button className="tb-saved" aria-disabled="true" title={t("app.allSaved")} onClick={() => undefined}>✓ {t("app.saved")}</button>}
-          <button className={`tb-run btn-run ${runShown}${envKind === "prod" ? " prod" : ""}`} onClick={runFlow} aria-keyshortcuts="Control+Enter"
-            aria-label={runShown === "running" ? t("app.runningLabel") : runShown === "gate" ? t("app.needsYouLabel") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}
-            title={runShown === "idle" ? t("app.runFlowTitle") : t("app.openRun")}>
-            <span aria-hidden="true">{runShown === "running" ? "●" : runShown === "gate" ? "?" : "▶"}</span>
-            {runShown === "running" ? t("app.running") : runShown === "gate" ? t("app.needsYou") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}</button>
+          {isCC
+            ? <button className="tb-run btn-run idle" onClick={() => setCcRun(true)} aria-keyshortcuts="Control+Enter" title={t("cc.runButtonTitle")}
+                aria-label={t("cc.runButton")}><span aria-hidden="true">▶</span>
+                <span className="tb-run-long" aria-hidden="true">{t("cc.runButton")}</span><span className="tb-run-short" aria-hidden="true">{t("cc.tag")}</span></button>
+            : <button className={`tb-run btn-run ${runShown}${envKind === "prod" ? " prod" : ""}`} onClick={runFlow} aria-keyshortcuts="Control+Enter"
+                aria-label={runShown === "running" ? t("app.runningLabel") : runShown === "gate" ? t("app.needsYouLabel") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}
+                title={runShown === "idle" ? t("app.runFlowTitle") : t("app.openRun")}>
+                <span aria-hidden="true">{runShown === "running" ? "●" : runShown === "gate" ? "?" : "▶"}</span>
+                {runShown === "running" ? t("app.running") : runShown === "gate" ? t("app.needsYou") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}</button>}
         </>}
         <button className="tb-connmenu" aria-haspopup="menu" aria-label={t("app.connections")} title={t("app.connectionsTitle")}
           onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenu({ x: r.right - 180, y: r.bottom + 2, title: t("app.connections"), items: [
@@ -552,7 +563,7 @@ function Editor() {
     } as CSSProperties}>
       {header}
 
-      <Palette catalog={catalog} library={library} addNode={(k) => addNode(k)} insertLibrary={(l) => insertLibrary(l)}
+      <Palette cc={isCC} catalog={catalog} library={library} addNode={(k) => addNode(k)} insertLibrary={(l) => insertLibrary(l)}
         manage={() => setShowLibrary(true)} />
 
       <main className={`canvas${assistBusy ? " busy" : ""}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}
@@ -587,7 +598,7 @@ function Editor() {
           </ReactFlow>
           </ArrangeCtx.Provider>
         )}
-        {doc && current && !guideHidden(current) && guideOff >= 0 && (
+        {doc && current && !isCC && !guideHidden(current) && guideOff >= 0 && (
           <BuildGuide flow={current} doc={doc} val={val} dirty={dirty} runKey={`${runState}:${guideOff}`}
             onSelect={(n) => { setSel({ kind: "node", id: n }); setRight("props"); }}
             onField={(n, field) => {  // the node's properties, at the field the step is about
@@ -617,8 +628,8 @@ function Editor() {
               aria-label={t("app.arrangeHow")} title={t("app.arrangeHow")}
               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); arrangeMenu(r.left, r.bottom + 4); }}>▾</button>
           </span>
-          <button className={showData ? "on" : ""} aria-pressed={showData} onClick={toggleData}
-            title={t("app.dataLinksTitle")}>{t("app.dataLinks")}</button>
+          {!isCC && <button className={showData ? "on" : ""} aria-pressed={showData} onClick={toggleData}
+            title={t("app.dataLinksTitle")}>{t("app.dataLinks")}</button>}
         </div>}
         {ccFiles.readOnlyReason !== null && <div className="cc-readonly" role="status">
           <strong>{t("cc.readOnlyTitle")}</strong> {t("cc.readOnly")}{ccFiles.readOnlyReason && <> <span className="cc-reason">{ccFiles.readOnlyReason}</span></>}</div>}
@@ -627,16 +638,16 @@ function Editor() {
 
       <aside className="right">
         <div className="right-tabs">
-          <button className={right === "props" ? "on" : ""} onClick={() => setRight("props")}>{t("tabs.properties")}</button>
-          <button className={right === "chat" ? "on" : ""} onClick={() => setRight("chat")}>
+          <button className={tabNow === "props" ? "on" : ""} onClick={() => setRight("props")}>{t("tabs.properties")}</button>
+          {!isCC && <><button className={right === "chat" ? "on" : ""} onClick={() => setRight("chat")}>
             {t("tabs.assistant")}{assistBusy ? " ●" : ""}</button>
           <button className={right === "run" ? "on" : ""} onClick={() => setRight("run")}
             title={runNeeds ? t("rp.needsYouBody", { n: String(runNeeds) }) : undefined}>
-            {t("tabs.run")}{runNeeds > 0 && <span className="rp-count" aria-label={t("rp.needsYouBody", { n: String(runNeeds) })}>{runNeeds}</span>}</button>
+            {t("tabs.run")}{runNeeds > 0 && <span className="rp-count" aria-label={t("rp.needsYouBody", { n: String(runNeeds) })}>{runNeeds}</span>}</button></>}
         </div>
-        {doc && <div className="right-body" hidden={right !== "props"}>
+        {doc && <div className="right-body" hidden={tabNow !== "props"}>
           <Inspector doc={doc} sel={sel} catalog={catalog} val={val} update={update} select={setSel} remove={remove}
-            flows={flows.map((f) => f.name)}
+            flows={flows.map((f) => f.name)} cc={ccFiles.cc} dirty={dirty} ccReload={ccFiles.reload}
             openProviders={(focus) => setShowProviders({ focus })}
             library={{ state: libState, update: updateFromLibrary, detach: detachFromLibrary, save: saveToLibrary,
               has: (lib) => library.some((l) => l.id === lib) }}
@@ -646,7 +657,7 @@ function Editor() {
               setRight("run");
             }} />
         </div>}
-        {doc && current && <div className="right-body" hidden={right !== "chat"}>
+        {doc && current && !isCC && <div className="right-body" hidden={right !== "chat"}>
           <Chat key={current} flow={current} lang={lang} doc={doc} onBusy={setAssistBusy}
             first={assistGoal?.flow === current ? assistGoal : null} onFirstSent={clearGoal}
             ask={askRun?.flow === current ? askRun : null} onAskSent={() => setAskRun(null)}
@@ -655,7 +666,7 @@ function Editor() {
             update((x) => { x.spec = n.spec; x.prompts = n.prompts; });
           }} />
         </div>}
-        {doc && current && <div className="right-body" hidden={right !== "run"}>
+        {doc && current && !isCC && <div className="right-body" hidden={right !== "run"}>
           <RunPanel key={current} flow={current} doc={doc} dirty={dirty} mock={catalog.mock} onTrace={setTrace} request={runReq}
             focus={sel?.kind === "node" ? sel.id : null} onFocusNode={(id) => setSel({ kind: "node", id })} onAttention={setRunNeeds}
             onRunState={setRunState} onSave={save} problems={errors.length}

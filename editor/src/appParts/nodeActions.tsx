@@ -2,12 +2,13 @@
  * duplicate, model, rename, ports. */
 import { type MenuItem } from "../ContextMenu";
 import { clone, nodeNames, renameNode, SLUG, uniqueKey } from "../model";
+import { ccNewStep, ccRenameStep } from "../ccEdit";
 import type { Selection } from "../types";
 import { type Clip } from "./shared";
 import type { EditorCtx } from "./shared";
 
-export function useNodeActions(c: Pick<EditorCtx, "catalog" | "clip" | "dialog" | "doc" | "flash" | "rf" | "setRight" | "setRunReq" | "setSel" | "t" | "update">) {
-  const { catalog, clip, dialog, doc, flash, rf, setRight, setRunReq, setSel, t, update } = c;
+export function useNodeActions(c: Pick<EditorCtx, "catalog" | "cc" | "clip" | "dialog" | "doc" | "flash" | "rf" | "setRight" | "setRunReq" | "setSel" | "t" | "update">) {
+  const { catalog, cc, clip, dialog, doc, flash, rf, setRight, setRunReq, setSel, t, update } = c;
   // ---- node operations (context menu and shortcuts)
   const showProps = (s: Selection) => { setSel(s); setRight("props"); };
   const requestRun = (mode: "agent" | "until" | "from", target: string) => {
@@ -42,6 +43,11 @@ export function useNodeActions(c: Pick<EditorCtx, "catalog" | "clip" | "dialog" 
         d.spec.agents[id] = a;
       } else if (c.gate) d.spec.gates = { ...d.spec.gates, [id]: clone(c.gate) };
       d.spec.layout = { ...d.spec.layout, [id]: { x: Math.round(p.x), y: Math.round(p.y) } };
+      if (d.side) {  // a Claude Code step: the copy uses the same agent file (when it is in this flow)
+        const src = d.side.steps[c.base];
+        if (src && (c.agent ? src.agent : !src.agent)) { d.side.steps[id] = clone(src); d.side.order.push(id); }
+        else ccNewStep(d, id, cc?.agents ?? []);
+      }
     });
     setSel({ kind: "node", id });
     if (droppedWrites) flash(t("menu.writesNotCopied"));
@@ -83,7 +89,7 @@ export function useNodeActions(c: Pick<EditorCtx, "catalog" | "clip" | "dialog" 
           : v.trim() !== id && nodeNames(doc.spec).includes(v.trim()) ? t("insp.nameTaken") : null }],
     });
     if (!r || r.name === id) return;
-    update((d) => renameNode(d.spec, id, r.name));
+    update((d) => { renameNode(d.spec, id, r.name); ccRenameStep(d, id, r.name); });
     setSel({ kind: "node", id: r.name });
   };
   const addPort = (id: string, side: "in" | "out") => {

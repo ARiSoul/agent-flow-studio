@@ -37,6 +37,17 @@ export interface CCSide {
   layout_extra: Record<string, unknown>;
   rules: string;
 }
+/** An agent a step can use: the flow's root's `.claude/agents`, then `~/.claude/agents` (user). */
+export interface CCAgentInfo {
+  name: string;
+  description: string;
+  model: string | null;
+  tools: string[];  // Claude Code names; [] = every tool
+  body: string;
+  user: boolean;
+  shadows_user: boolean;
+  used_by: string[];
+}
 export interface CCProblem { code: string; msg: string; params?: Record<string, ServerParam>; nodes: string[] }
 /** GET /api/cc-flows/{name}. */
 export interface CCLoaded {
@@ -47,9 +58,10 @@ export interface CCLoaded {
   read_only: boolean;
   root: string;
   skill_path: string;
+  agents?: CCAgentInfo[];
 }
 /** The open Claude Code flow for the editor's parts (EditorCtx.cc; null for studio flows). */
-export interface CCState { side: CCSide; stamp: string; readOnly: boolean }
+export interface CCState { side: CCSide; stamp: string; readOnly: boolean; name: string; agents: CCAgentInfo[] }
 /** A save: the new stamp, the disk version when it changed, read-only, or a problem (422). */
 export type CCSaved = { stamp: string } | { conflict: CCLoaded } | { readOnly: true }
   | { problem: { msg: string; code?: string; params?: Record<string, ServerParam> } };
@@ -83,6 +95,18 @@ export async function saveCC(name: string, doc: Doc, base: string, force = false
   }
   return { stamp: r.data.stamp ?? base };
 }
+
+/** The command that runs the flow in Claude Code (`/<flow> key=value …`) and the root it runs in. */
+export const ccRunCommand = (name: string, inputs: Record<string, unknown> = {}) =>
+  call<{ command: string; cwd: string }>(`${path(name)}/run-command?inputs=${encodeURIComponent(JSON.stringify(inputs))}`)
+    .then((r) => { if (r.status === 422) throw new Error(JSON.stringify((r.data as { detail?: unknown }).detail)); return r.data; });
+/** Opens a terminal in the flow's root with `claude` and the command (the person asked for it). */
+export const ccTerminal = (name: string, inputs: Record<string, unknown> = {}) =>
+  call<{ ok: boolean; command: string }>(`${path(name)}/terminal`, { method: "POST", headers: MUTATE, body: JSON.stringify({ inputs }) })
+    .then((r) => { if (r.status === 422) throw new Error(JSON.stringify((r.data as { detail?: unknown }).detail)); return r.data; });
+/** Writes the current conducting rules into the skill (a new or old section). */
+export const ccPutRules = (name: string) =>
+  call<{ stamp: string }>(`${path(name)}/rules`, { method: "POST", headers: MUTATE }).then((r) => r.data.stamp);
 
 /** A new disk stamp: nothing to do, reload it (no edits here), or ask the person (edits here). */
 export function ccDirtyConflict(localDirty: boolean, base: string, disk: string): "none" | "reload" | "ask" {
