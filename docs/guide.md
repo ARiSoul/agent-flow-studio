@@ -470,6 +470,64 @@ to. Library inputs have no `from` and the library never keeps autonomy "autonomo
 agent-flow-studio-flows agents
 ```
 
+## Flows that live in Claude Code
+A flow can live as Claude Code files in a root of a workspace. Claude Code is the source of truth
+and runs the flow. The studio draws it, edits the same files and reloads them when they change on
+disk. There is one copy and no `flow.yaml` for it. Only a flow moved with **Move to Claude Code**
+works this way. New flows, templates, the Agent library and the assistants are unchanged.
+
+**Files** (in one root):
+- `.claude/agents/<agent>.md`: one subagent (frontmatter `name`, `description`, `tools`, `model`;
+  the body is its prompt). Several flows can share an agent.
+- `.claude/skills/<flow>/SKILL.md`: the flow. Frontmatter, the conducting rules, free text, and
+  one fenced block with the info string `yaml flow`.
+- `.claude/skills/<flow>/studio.json`: positions and arrange only.
+- `.work/<flow>/<key>/`: the state of a run, written by Claude Code (`inputs.md`, `replies.md`,
+  `state.md`, `rounds.md` and the agents' files).
+
+**Move a flow.** Open the flow, then Flow ▾ > Move to Claude Code. The plan shows first and writes
+nothing: the root to use (pick one if the workspace has several), each agent file, the steps, and
+what has no equivalent (connectors, action nodes, subflows, external MCPs, `auto`, provider
+models, `show_if`, retry, context modes, schedules). Approvals and autonomy of the studio do not
+travel with the flow. Confirm to write the files. The old `flow.yaml` stays and is marked
+`moved_to`; the studio opens the new form from then on. Only workspaces with roots can move flows.
+
+**The flow block.** Claude Code reads it as it is. It has `version`, `title`, `inputs` (types
+`text`, `number`, `choice`, `bool`, `path`; one may be `key: true` and names the work folder),
+`steps` and `edges`. A step is an agent step (`agent`, `reads`, `writes`, `note`, `max_runs`) or a
+gate (`gate: human | stop`, `shows`, `note`, `message`). An edge has `from`, `to` and optionally
+`on` (`approve` or `reply`, out of a human gate), `when` (natural language) and `label`. Several
+edges out of an agent step with no `on` and no `when` start those agents together; a step with
+several incoming edges waits for all of them. The model and the tools of an agent come from its
+file, never from the block.
+
+**The conducting rules.** A marked section (`studio:rules v1`) tells the conductor how to run the
+block. It is the same in every flow. If it is missing, the editor says so and offers **Add**. The
+studio never updates it by itself, because Claude Code or you may have edited it.
+
+**Edit.** Change the canvas or the inspector, then Save. The studio writes only the parts it owns:
+the frontmatter keys `name` and `description`, the rules section, the flow block and the agent
+files. Text outside them is kept byte for byte. Known limit: a save re-writes the whole flow
+block, so comments and flow-style formatting inside the block are not kept.
+Agents in `~/.claude/agents` are read-only: use **Make a copy** to get a project agent. A project
+agent with the same name shadows the user one. Saving into a root that is a public repository
+runs the private-terms check.
+
+**Changes on disk.** The editor checks the files every 2 seconds. A change reloads the flow. If
+you have unsaved edits, the editor shows what changed and the disk wins. The server refuses a save
+over a file that changed since you loaded it (409). **Keep mine and save over it** is the only way
+to overwrite, and only a person can choose it.
+
+**Run.** **Run in Claude Code** copies `/<flow> <inputs>` and can open a terminal with `claude` in
+the root. The studio does not run the flow, so the Run panel and the chat are hidden for it. The
+Board draws these flows with a Claude Code tag.
+
+**Safety.** Rules 1, 6 and 7 of the studio (read-only by default, autonomy, guard hook) apply to
+the studio's own engine and to the sessions it starts. A flow that you run in Claude Code is
+protected by your own Claude Code permissions and by the conducting rules. The studio writes no
+`settings.json` and no hook. To check a flow with a real model, follow
+[claude-code-flows-check.md](claude-code-flows-check.md).
+
 ## Writes with autonomy
 In the flow you set the **autonomy** (approve each write · approve only in production · autonomous)
 and the **workspace** (folder/repository, environment, protected branches); each agent can override

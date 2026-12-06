@@ -4,6 +4,18 @@ Hand-over file between machines/accounts. **When you start:** read this. **When 
 update "Current state" and "Next steps", add a line to the "Log" (date, machine/account in generic
 terms — no emails —, what was done) and commit + push.
 
+## Where we stopped (2026-12-06, Claude Code flows)
+
+Branch `claude-code-flows` (not merged): flows that live as Claude Code files. Design in
+`docs/superpowers/specs/2026-12-06-claude-code-flows-design.md`. Done: `claude_code/` backend
+(doc, agents, block, rules, check, scan, view, move), the API (`cc_flows.py`, `cc_move.py`), the
+editor (view, edit, 2 s poll, conflict card, Move to Claude Code, Board), docs. Claude Code is the
+source of truth; the studio edits the owned parts only and never overwrites a changed file (409).
+Known limit: a save re-writes the whole `yaml flow` block (its comments are not kept).
+Next, in order: (1) final review of the whole branch; (2) PR; (3) the manual check with a real
+model in `docs/claude-code-flows-check.md`, notes here; (4) the run viewer (per-step state, model,
+tokens and cost from Claude Code transcripts), designed apart.
+
 ## Where we stopped (2026-12-05, home machine / account B)
 
 PR #5 (arrange in three ways) is merged. Then, on branch `assistants-see-runs`:
@@ -1057,3 +1069,4 @@ start the editor or the CLI (the studio does not read `.env`).
   answered; a question card shows only while its agent waits.
 - 2026-12-06 · home machine (account B) · PR #9 merged; checked with the real model. Schedule test race
   fixed; the E2E server prints slow and open requests when a test fails.
+- 2026-12-06 · Claude Code flows (branch `claude-code-flows`) · Docs: CLAUDE.md bullet, README, guide section, manual check `docs/claude-code-flows-check.md`; full verification run.

@@ -29,6 +29,7 @@ stops for your approval before an agent writes. Everything runs on your machine.
 | **Agent library** | Keep generic agents and copy them into flows. A copy shows when the library has a newer version. |
 | **Models** | Claude by default. Amazon Bedrock, Google Vertex, Microsoft Foundry or any gateway that speaks the Anthropic API (for example, LiteLLM). |
 | **Claude Code** | Continue a step in Claude Code. Start and follow runs from Claude Code through an MCP server. |
+| **Claude Code flows** | Move a flow into Claude Code files (subagents plus a conducting skill). Claude Code runs it; the studio draws it and edits the same files. See the [guide](docs/guide.md#flows-that-live-in-claude-code). |
 
 The editor is in English, Portuguese and Spanish. It has five themes and can follow the system's
 light or dark mode.

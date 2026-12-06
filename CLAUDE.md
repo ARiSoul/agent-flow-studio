@@ -409,6 +409,22 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   `POST /api/runs/{id}/questions/{qid}` (`person_only`; Bash to it is denied). Editor: the
   RunAttention card, `runLines` lines, Results "Decided by the agents" (`runLines.agentDecisions`).
   E2E: `tests/e2e/test_questions_e2e.py`, `test_inherit_e2e.py` (`FakeModel.asks`).
+- **Claude Code flows** (`claude_code/`; design in `docs/superpowers/specs/2026-12-06-claude-code-flows-design.md`):
+  a flow moved with "Move to Claude Code" lives as `<root>/.claude/agents/<agent>.md` + `<root>/.claude/skills/<flow>/SKILL.md`
+  (+ `studio.json` for positions); Claude Code runs it and is the source of truth, the studio is a view/editor, one
+  direction. `doc.py` parses/renders a SKILL.md byte-preserving; the studio owns only the frontmatter `name`/`description`,
+  the marked rules section (`rules.py` + `rules.md`, `studio:rules vN`, never updated by itself) and the one ```` ```yaml flow ````
+  block (`block.py`; a save re-writes the whole block, so comments inside it are lost); `agents.py` reads/writes agent files;
+  `check.py` validates; `scan.py` lists flows of the roots (+ `extensions/*/.claude`), user agents (`~/.claude/agents`,
+  read-only, "Make a copy"), name clashes and public-repo roots (`private_terms.txt`); `view.py` = `to_view`/`from_view`
+  (the editor's flow shape); `move.py` = plan/apply with rollback, marks the old `flow.yaml` `moved_to`. API: `editor/api/cc_flows.py`
+  (list/get/stamp/validate/PUT/rules/run-command/terminal) and `cc_move.py` (`/api/flows/{name}/to-claude-code[/apply]`). A PUT
+  carries the base stamp + per-agent hashes: a file changed on disk since → 409 with the disk version; only `force` ("Keep mine",
+  `person_only`) overwrites. Editor: `ccFlow.ts`, `appParts/ccFiles.tsx` (load/save/poll every 2 s), `CCConflict.tsx`,
+  `CCPanels.tsx`, `inspectorPanels/CCStepSec.tsx`, `ccEdit.ts`, `MoveToCC.tsx`, `ccMove.ts`; the Run panel and chat are hidden for
+  these flows ("Run in Claude Code" copies `/<flow>`). Only workspaces with roots. Rules 1, 6 and 7 apply to the studio engine and
+  the sessions it starts, not to a flow the person runs in Claude Code (safety = their Claude Code permissions + the conducting
+  rules; no generated settings or hooks; approvals/autonomy do not travel). Manual check: `docs/claude-code-flows-check.md`.
 - `extensions.py`: loads `extensions/<name>/` (TOOL_GROUPS, CONTRACTS, REPORTS).
 - Frontend in `editor/` (Vite + React + @xyflow/react, i18n in `editor/src/i18n/`) → build in
   `src/agent_flow_studio/editor/static/`. `App.tsx` is the Editor (state, canvas handlers, layout)
