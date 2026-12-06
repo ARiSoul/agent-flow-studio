@@ -326,7 +326,9 @@ def _flow_text(d: Path) -> str:
 def _in_public_repo(path: Path) -> bool:
     """True when the path is inside this git repository and git would commit it (not ignored).
     Extensions are their own (private) places, so only local paths are checked."""
-    probe = path if path.exists() else path.parent
+    probe = path
+    while not probe.exists() and probe.parent != probe:  # a file still to be written
+        probe = probe.parent
     try:
         r = subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=str(probe if probe.is_dir()
                            else probe.parent), capture_output=True, timeout=5, check=False)

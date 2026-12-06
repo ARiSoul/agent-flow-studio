@@ -27,6 +27,7 @@ from ..builder.compile import flows_dir, model_ref
 from ..config import settings
 from ..providers import summary as provider_summary
 from .api import cc_flows as cc_flows_routes
+from .api import cc_move as cc_move_routes
 from .api import chat_files as chat_files_routes
 from .api import connectors as connectors_routes
 from .api import flows as flows_routes
@@ -147,6 +148,7 @@ def create_app(base: Path | None = None, allowed_hosts: list[str] | None = None)
     providers_routes.register(app, ctx)
     flows_routes.register(app, ctx)
     cc_flows_routes.register(app, ctx)
+    cc_move_routes.register(app, ctx)
     runs_routes.register(app, ctx)
     schedules_routes.register(app, ctx)
     workspaces_routes.register(app, ctx)

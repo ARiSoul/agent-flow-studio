@@ -85,12 +85,13 @@ def list_agents(roots: list[Path]) -> dict[str, CCAgent]:
 def agent_text(a: CCAgent) -> str:
     """The agent file's new text: only the changed frontmatter keys and the body differ."""
     path = Path(a.path)
+    new = False
     try:
         d = _doc.parse(path.read_bytes().decode("utf-8"))
     except FileNotFoundError:
-        d = _doc.parse("")
+        d, new = _doc.parse(""), True
     cur_name = _doc.get(d, "name")
-    if (str(cur_name) if cur_name else path.stem) != a.name:
+    if new or (str(cur_name) if cur_name else path.stem) != a.name:  # a new file names itself
         d = _doc.put(d, "name", a.name)
     cur_desc = _doc.get(d, "description")
     if (cur_desc if isinstance(cur_desc, str) else "") != a.description:
