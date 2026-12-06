@@ -137,3 +137,18 @@ export function agentDecisions(events: Ev[]): AgentDecisions {
   return { assumptions: events.filter((e) => e.type === "assumption" && !e.sub),
     unanswered: events.filter((e) => e.type === "question" && !e.sub && byNobody.has(e.id)) };
 }
+
+/** The questions an agent still waits on: asked, not answered, and its step has not ended or
+ * started again since, nor the run (a question of a session that is gone cannot be answered). */
+export function openQuestions(events: Ev[]): Ev[] {
+  const open = new Map<string, Ev>();
+  for (const e of events) {
+    if (e.type === "question" && e.id) open.set(String(e.id), e);
+    else if (e.type === "answer") open.delete(String(e.id));
+    else if (["start", "end", "resume"].includes(e.type)) open.clear();
+    else if (["agent_done", "delegate", "paused"].includes(e.type) && e.agent) {
+      for (const [id, q] of open) if (q.agent === e.agent && q.sub === e.sub) open.delete(id);
+    }
+  }
+  return [...open.values()];
+}

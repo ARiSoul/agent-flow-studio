@@ -29,7 +29,19 @@ PR #5 (arrange in three ways) is merged. Then, on branch `assistants-see-runs`:
   last points applied): a themed paperclip, one "Ask the assistant" in the action row, the run as
   a chip that links back, and a "Claude Code was not found or did not start" card (setup errors:
   the cause from the error, steps, Copy; Resume is no longer the main button then).
-PR #7 is merged. Then, on branch `earlier-rounds-readable`:
+PR #8 is merged. Then, on branch `resume-keeps-round`:
+- **A resumed round lost the round the person answered.** The person resumed `class-style-guide`
+  after its step had ended in error mid-round: `keep_earlier` saved that interrupted round's one
+  output (mockups) over round 2 (questions, guide, guide_data), so the new round had no questions.
+  And the old question's card stayed on screen: "Send answer" failed (its session was gone). Fix:
+  `keep_earlier` never replaces a round already kept with the same or a later number;
+  `runLines.openQuestions` shows only questions an agent still waits on. The run's round 2 was put
+  back from the agent's own saved tool result (the old file is in the session's scratchpad).
+  Tests: `tests/test_engine.py`, `editor/tests/openQuestions.test.ts`. The CI's E2E job failed three
+  times on three different tests that pass locally (library copy, Enter on a Board card, a closed
+  section): flaky on the CI runner, passed when run again.
+
+PR #7 is merged. Then, on branch `earlier-rounds-readable` (merged as PR #8):
 - **A new round could not reread its own questions.** In `class-style-guide` the designer asked
   the person, every round, what each chosen letter meant ("I cannot reread the text of the
   options"). Measured cause (the agent's session `0ac6af5a…`): `get_inputs` gave `earlier` whole
@@ -1030,3 +1042,5 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-06 · home machine (account B) · PR #7 merged. A new round sees its last questions whole
   and reads its long outputs as files in pieces; an answer by letter carries the option's words;
   an agent may Read its own session's large tool results.
+- 2026-12-06 · home machine (account B) · PR #8 merged. A resumed round keeps the round the person
+  answered; a question card shows only while its agent waits.

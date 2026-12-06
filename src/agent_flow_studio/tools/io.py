@@ -158,9 +158,10 @@ def gate_replies(run_id: str) -> list[dict[str, Any]]:
 
 def keep_earlier(run_id: str, agent: str, round_: int) -> None:
     """Before a step runs again: its outputs of the last round, so the new round starts from
-    them (a step cannot take its own output as an input)."""
+    them (a step cannot take its own output as an input). A round already kept stays: a resumed
+    step runs its interrupted round again, and that round's few outputs are not a finished one."""
     last = outputs(run_id, agent)
-    if not last:
+    if not last or int(earlier(run_id, agent).get("round") or 0) >= round_:
         return
     _write_json(_io_path(run_id, agent + EARLIER_SUFFIX), {"round": round_, "outputs": last})
     d = run_dir(run_id) / EARLIER_DIR / agent  # each output also as a file `read_file` reads
