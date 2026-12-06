@@ -488,17 +488,23 @@ works this way. New flows, templates, the Agent library and the assistants are u
 **Move a flow.** Open the flow, then Flow ▾ > Move to Claude Code. The plan shows first and writes
 nothing: the root to use (pick one if the workspace has several), each agent file, the steps, and
 what has no equivalent (connectors, action nodes, subflows, external MCPs, `auto`, provider
-models, `show_if`, retry, context modes, schedules). Approvals and autonomy of the studio do not
-travel with the flow. Confirm to write the files. The old `flow.yaml` stays and is marked
-`moved_to`; the studio opens the new form from then on. Only workspaces with roots can move flows.
+models — the agent gets the session's model —, `show_if`, retry, context settings, schedules).
+Approvals and autonomy of the studio do not travel with the flow. Confirm to write the files. The
+old `flow.yaml` stays and is marked `moved_to`; the studio opens the new form from then on and
+never runs the old one: the Board shows the Claude Code card, a run, a queued run or a subflow node
+of it is refused, and its schedules stop and show as "Stopped: … moved to Claude Code" until you
+pause or delete them. Only workspaces with roots can move flows.
 
-**The flow block.** Claude Code reads it as it is. It has `version`, `title`, `inputs` (types
-`text`, `number`, `choice`, `bool`, `path`; one may be `key: true` and names the work folder),
-`steps` and `edges`. A step is an agent step (`agent`, `reads`, `writes`, `note`, `max_runs`) or a
-gate (`gate: human | stop`, `shows`, `note`, `message`). An edge has `from`, `to` and optionally
+**The flow block.** Claude Code reads it as it is. It has `version`, `title`, `inputs`, `steps`
+and `edges`. An input has a `type` (`text`, `number`, `choice`, `bool`, `path`) and optionally
+`optional: true`, a `default`, `options` (for `choice`) and a `description`; one input may be
+`key: true` and names the work folder. Input names use letters, digits and `_` (the run command is
+`/<flow> name=value`). A step is an agent step (`agent`, `reads`, `writes`, `note`, `max_runs`,
+`join: all | any`) or a gate (`gate: human | stop`, `shows`, `note`, `message`). An edge has `from`, `to` and optionally
 `on` (`approve` or `reply`, out of a human gate), `when` (natural language) and `label`. Several
 edges out of an agent step with no `on` and no `when` start those agents together; a step with
-several incoming edges waits for all of them. The model and the tools of an agent come from its
+several incoming edges waits for all of them (`join: all`, the default) or starts at the first
+one (`join: any`). The model and the tools of an agent come from its
 file, never from the block.
 
 **The conducting rules.** A marked section (`studio:rules v1`) tells the conductor how to run the
@@ -507,8 +513,9 @@ studio never updates it by itself, because Claude Code or you may have edited it
 
 **Edit.** Change the canvas or the inspector, then Save. The studio writes only the parts it owns:
 the frontmatter keys `name` and `description`, the rules section, the flow block and the agent
-files. Text outside them is kept byte for byte. Known limit: a save re-writes the whole flow
-block, so comments and flow-style formatting inside the block are not kept.
+files. Text outside them is kept byte for byte. Known limit: a save that changes the flow re-writes
+the whole flow block, so comments and flow-style formatting inside the block are not kept; a save
+that changes only the description or an agent leaves the block as it is.
 Agents in `~/.claude/agents` are read-only: use **Make a copy** to get a project agent. A project
 agent with the same name shadows the user one. Saving into a root that is a public repository
 runs the private-terms check.

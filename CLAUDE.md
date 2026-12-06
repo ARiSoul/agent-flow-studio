@@ -414,12 +414,15 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   (+ `studio.json` for positions); Claude Code runs it and is the source of truth, the studio is a view/editor, one
   direction. `doc.py` parses/renders a SKILL.md byte-preserving; the studio owns only the frontmatter `name`/`description`,
   the marked rules section (`rules.py` + `rules.md`, `studio:rules vN`, never updated by itself) and the one ```` ```yaml flow ````
-  block (`block.py`; a save re-writes the whole block, so comments inside it are lost); `agents.py` reads/writes agent files;
+  block (`block.py`; a save that changes the flow re-writes the whole block, so comments inside it are lost; an unchanged flow
+  keeps the block's bytes; input names `[A-Za-z_]\w*`); `agents.py` reads/writes agent files;
   `check.py` validates; `scan.py` lists flows of the roots (+ `extensions/*/.claude`), user agents (`~/.claude/agents`,
   read-only, "Make a copy"), name clashes and public-repo roots (`private_terms.txt`); `view.py` = `to_view`/`from_view`
-  (the editor's flow shape); `move.py` = plan/apply with rollback, marks the old `flow.yaml` `moved_to`. API: `editor/api/cc_flows.py`
+  (the editor's flow shape); `move.py` = plan/apply with rollback, marks the old `flow.yaml` `moved_to` (never live:
+  `/api/board` skips it, `load_flow`/`load_graph` refuse it with `cc.moved_run` unless `allow_moved` (open a saved run), subflows
+  `compile.subflow_moved`, its schedules stop and show a `kind: moved` attention item). API: `editor/api/cc_flows.py`
   (list/get/stamp/validate/PUT/rules/run-command/terminal) and `cc_move.py` (`/api/flows/{name}/to-claude-code[/apply]`). A PUT
-  carries the base stamp + per-agent hashes: a file changed on disk since → 409 with the disk version; only `force` ("Keep mine",
+  carries the base stamp + per-agent hashes (its reply: the written agents' hashes and fields, `ccMergeAgents`): a file changed on disk since → 409 with the disk version; only `force` ("Keep mine",
   `person_only`) overwrites. Editor: `ccFlow.ts`, `appParts/ccFiles.tsx` (load/save/poll every 2 s), `CCConflict.tsx`,
   `CCPanels.tsx`, `inspectorPanels/CCStepSec.tsx`, `ccEdit.ts`, `MoveToCC.tsx`, `ccMove.ts`; the Run panel and chat are hidden for
   these flows ("Run in Claude Code" copies `/<flow>`). Only workspaces with roots. Rules 1, 6 and 7 apply to the studio engine and
