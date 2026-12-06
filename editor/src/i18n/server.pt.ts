@@ -297,6 +297,7 @@ export const serverPt: Record<string, string> = {
   "cc.move_name": "estes nomes não podem ser nomes do Claude Code: {names}",
   "cc.move_exists": "estes ficheiros já existem: {paths}",
   "cc.move_vars": "as variáveis do espaço de trabalho foram preenchidas com os valores do ambiente atual; os ficheiros movidos ficam com esses valores",
+  "cc.move_roots": "estas raízes ficam escritas como pastas desta máquina (outras máquinas podem tê-las noutro sítio): {roots}",
   "cc.move_done": "foi acrescentado um passo de paragem {step}: estas portas humanas terminam o fluxo quando aprovadas",
   "cc.move_dropped": "estas ligações ficam de fora com um nó que não passa: {links}",
   "cc.move_reads": "estes passos leem ficheiros que nenhum passo escreve: {files}",

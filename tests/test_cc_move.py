@@ -211,6 +211,47 @@ def test_vars_are_filled_in(ws):
     assert [(x["code"], x["nodes"]) for x in p.info] == [("cc.move_vars", ["a", "s"])]
 
 
+def test_roots_are_filled_in(ws, tmp_path):
+    _, w = ws
+    ws_file = w.folder / "workspace.yaml"
+    data = yaml.safe_load(ws_file.read_text(encoding="utf-8"))
+    (tmp_path / "docs").mkdir()
+    data["roots"]["docs"] = {"path": str(tmp_path / "docs")}
+    ws_file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with workspaces.using(workspaces.get("w")):
+        spec = _spec(agents={
+            "a": {"description": "A", "prompt_file": "prompts/a.md"},
+            "b": {"description": "B", "prompt": "See {roots.docs}/guide.md."}},
+            edges=[{"from": "a", "to": "b"}])
+        # the target root is the folder Claude Code works in: "."
+        p = move.plan(spec, {"prompts/a.md": "Look in {roots.app}/src."}, "app")
+        only_own = move.plan(_spec(agents={"a": {"description": "A",
+                                                 "prompt": "Look in {roots.app}"}}), {}, "app")
+    a, b = p.agents
+    assert a.body == "Look in ./src."
+    assert only_own.agents[0].body == "Look in ." and only_own.info == []
+    # another root stays a folder of this machine, and the plan says so
+    assert b.body == f"See {(tmp_path / 'docs').resolve()}/guide.md."
+    assert [(x["code"], x["nodes"], x["params"]) for x in p.info] == [
+        ("cc.move_roots", ["b"], {"roots": "docs"})]
+
+
+def test_existing_skill_folder_is_refused(ws):
+    root, w = ws
+    folder = root / ".claude" / "skills" / "pipeline"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("mine", encoding="utf-8")
+    spec, prompts = _pipeline(w)
+    p = move.plan(spec, prompts, "app")
+    assert {f["kind"]: f["exists"] for f in p.files if f["kind"] != "agent"} == {
+        "skill": True, "studio": True}
+    with pytest.raises(move.MoveRefused) as e:
+        move.apply(p, w.flows_dir / "pipeline")
+    assert e.value.item["code"] == "cc.move_exists" and e.value.paths == [str(folder)]
+    assert [x.name for x in (root / ".claude").rglob("*") if x.is_file()] == ["notes.md"]
+    assert b"moved_to" not in (w.flows_dir / "pipeline" / "flow.yaml").read_bytes()
+
+
 def test_skill_name_uses_hyphens(ws):
     p = move.plan(_spec(name="my_flow"), {}, "app")
     assert p.name == "my-flow" and p.agents[0].name == "my-flow-a"

@@ -34,6 +34,7 @@ _FILES_SERVERS = ("io", "artifacts")  # their work becomes files of the work fol
 _GATE_IF = re.compile(r"""^\s*([a-z][a-z0-9_]*)\.decision\s*(==|!=)\s*(["'])(\w+)\3\s*$""")
 _OPS = re.compile(r"""("[^"]*"|'[^']*')|(==|!=|>=|<=|>|<)|\bvars\.([a-z][a-z0-9_]*)""")
 _VAR_REF = re.compile(r"(?<!\{)\{vars\.([a-z][a-z0-9_]{0,39})\}(?!\})")
+_ROOT_REF = re.compile(r"(?<!\{)\{roots\.([a-z][a-z0-9_]{0,39})\}(?!\})")
 _VAR_NAME = re.compile(r"\bvars\.([a-z][a-z0-9_]*)")
 _OP_WORDS = {"==": "is", "!=": "is not", ">=": "is at least", "<=": "is at most",
              ">": "is more than", "<": "is less than"}
@@ -124,43 +125,69 @@ def _scheduled(name: str) -> bool:
         return False
 
 
-def _substituted(spec: FlowSpec, prompts: dict[str, str]
-                 ) -> tuple[FlowSpec, dict[str, str], dict[str, str], list[str] | None]:
+@dataclass
+class _Filled:
+    spec: FlowSpec
+    prompts: dict[str, str]
+    values: dict[str, str]  # the workspace variables of the current environment
+    env_nodes: list[str] | None  # nodes whose text depends on the environment (None: nothing)
+    other_roots: dict[str, list[str]]  # node ("" = the flow) -> other roots it names
+
+
+def _own_root(node: Any, ref: re.Pattern[str]) -> Any:
+    """`{roots.<target>}` as `.` (Claude Code works in the target root); `if`/layout untouched."""
+    if isinstance(node, str):
+        return ref.sub(".", node)
+    if isinstance(node, list):
+        return [_own_root(x, ref) for x in node]
+    if isinstance(node, dict):
+        return {k: (v if k in ("if", "layout") else _own_root(v, ref)) for k, v in node.items()}
+    return node
+
+
+def _substituted(spec: FlowSpec, prompts: dict[str, str], root: str) -> _Filled:
     """The flow and prompts with the workspace's {vars.x}/{roots.x} filled in for the current
-    environment (as a run sees them; `if` keeps `vars.x` as names), the variables' values, and
-    the nodes whose text depends on the environment (None: nothing does). Unknown references
-    raise MsgError."""
+    environment (as a run sees them; `if` keeps `vars.x` as names). `{roots.<root>}` becomes
+    `.`; another root becomes its absolute path on this machine. Unknown references raise
+    MsgError."""
     from .. import workspaces
     ws = workspaces.current()
     values = workspaces.resolved()[0]
     by_env = {k for e in (ws.spec.environments.values() if ws.spec else ()) for k in e.vars}
+    own = re.compile(r"(?<!\{)\{roots\." + re.escape(root) + r"\}(?!\})")
     data, unknown = workspaces.substitute(
-        spec.model_dump(mode="json", by_alias=True, exclude_defaults=True))
+        _own_root(spec.model_dump(mode="json", by_alias=True, exclude_defaults=True), own))
     new_prompts: dict[str, str] = {}
     for k, v in prompts.items():
-        new_prompts[k], u = workspaces.substitute_text(v)
+        new_prompts[k], u = workspaces.substitute_text(own.sub(".", v))
         unknown |= u
     if unknown:
         raise workspaces.unknown_error(unknown)
     raw = spec.model_dump(mode="json", by_alias=True)
 
-    def env_dep(node: Any) -> bool:
-        text = json.dumps(node, ensure_ascii=False)
-        return any(n in by_env for n in _VAR_REF.findall(text))
+    def text_of(node: Any) -> str:
+        return json.dumps(node, ensure_ascii=False)
 
-    nodes: list[str] = []
+    parts: list[tuple[str, str, str]] = []  # (node, text, if text)
     for an, a in raw["agents"].items():
-        own = [a, prompts.get(a.get("prompt_file") or "", "")]
-        if env_dep(own):
-            nodes.append(an)
-    nodes += [g for g, gs in raw["gates"].items() if env_dep(gs)]
-    for e in raw["edges"]:
-        if (env_dep({k: v for k, v in e.items() if k != "if"})
-                or any(n in by_env for n in _VAR_NAME.findall(e.get("if") or ""))):
-            nodes.append(e["from"])
-    top = {k: v for k, v in raw.items() if k not in ("agents", "gates", "edges")}
-    dep = list(dict.fromkeys(nodes)) if nodes or env_dep(top) else None
-    return FlowSpec.model_validate(data), new_prompts, values, dep
+        parts.append((an, text_of([a, prompts.get(a.get("prompt_file") or "", "")]), ""))
+    parts += [(g, text_of(gs), "") for g, gs in raw["gates"].items()]
+    parts += [(e["from"], text_of({k: v for k, v in e.items() if k != "if"}), e.get("if") or "")
+              for e in raw["edges"]]
+    parts.append(("", text_of({k: v for k, v in raw.items()
+                               if k not in ("agents", "gates", "edges")}), ""))
+    env_nodes: list[str] = []
+    other: dict[str, list[str]] = {}
+    for node, text, cond in parts:
+        if (any(n in by_env for n in _VAR_REF.findall(text))
+                or any(n in by_env for n in _VAR_NAME.findall(cond))):
+            env_nodes.append(node)
+        for r in _ROOT_REF.findall(text):
+            if r != root and r not in other.setdefault(node, []):
+                other[node].append(r)
+    dep = [n for n in dict.fromkeys(env_nodes) if n] if env_nodes else None
+    return _Filled(FlowSpec.model_validate(data), new_prompts, values, dep,
+                   {n: rs for n, rs in other.items() if rs})
 
 
 def _bridged(spec: FlowSpec) -> list[str]:
@@ -358,13 +385,20 @@ def plan(spec: FlowSpec, prompts: dict[str, str], root: str) -> MovePlan:
     from ..builder.compile import model_ref
 
     base = workspaces.current().root_paths()[root]
-    spec, prompts, values, env_nodes = _substituted(spec, prompts)
+    filled = _substituted(spec, prompts, root)
+    spec, prompts, values = filled.spec, filled.prompts, filled.values
     sname = skill_name(spec.name)
     info: list[dict[str, Any]] = []
-    if env_nodes is not None:
+    if filled.env_nodes is not None:
         info.append(_item(msg("cc.move_vars",
                               "workspace variables were filled in with the values of the current "
-                              "environment; the moved files keep those values"), env_nodes))
+                              "environment; the moved files keep those values"), filled.env_nodes))
+    if filled.other_roots:
+        names = list(dict.fromkeys(r for rs in filled.other_roots.values() for r in rs))
+        info.append(_item(msg("cc.move_roots",
+                              "these roots are written as folders of this machine (other machines "
+                              "may keep them elsewhere): {roots}", roots=", ".join(names)),
+                          [n for n in filled.other_roots if n]))
     lost = _lost(spec)
     bridged = _bridged(spec)
     reads, writes, notes = _files(spec)
@@ -440,9 +474,11 @@ def plan(spec: FlowSpec, prompts: dict[str, str], root: str) -> MovePlan:
     skill = base / ".claude" / "skills" / sname
     files = [{"path": str(a.path), "kind": "agent", "exists": _exists(a.path)}
              for a in agents.values()]
+    folder = _exists(skill)  # an existing skill folder is never written into
     files += [{"path": str(skill / "SKILL.md"), "kind": "skill",
-               "exists": _exists(skill / "SKILL.md")},
-              {"path": str(skill / LAYOUT), "kind": "studio", "exists": _exists(skill / LAYOUT)}]
+               "exists": folder or _exists(skill / "SKILL.md")},
+              {"path": str(skill / LAYOUT), "kind": "studio",
+               "exists": folder or _exists(skill / LAYOUT)}]
     layout = {k: v.model_dump(exclude_none=True) for k, v in spec.layout.items() if k in steps}
     return MovePlan(files, flow, [agents[s] for s in order if s in agents], lost, when_from_if,
                     info, sname, spec.description or spec.title, root, layout)
@@ -494,7 +530,9 @@ def apply(p: MovePlan, flow_dir: Path, *, public: bool = False) -> None:
     if any(x["code"] == "cc.move_name" for x in p.lost):
         raise MoveRefused(next(x for x in p.lost if x["code"] == "cc.move_name"))
     out = texts(p)
-    taken = [str(path) for path, _ in out if _exists(path)]
+    skill = Path(p.files[-1]["path"]).parent
+    taken = [str(skill)] if _exists(skill) else []  # never into a skill folder that exists
+    taken += [str(path) for path, _ in out if _exists(path)]
     if taken:
         raise MoveRefused(_item(msg("cc.move_exists", "these files exist already: {paths}",
                                     paths=", ".join(taken)), []), taken)
