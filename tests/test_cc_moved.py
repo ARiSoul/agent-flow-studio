@@ -135,3 +135,29 @@ def test_a_schedule_of_a_moved_flow_stops_and_says_so(shop, tmp_path):
         "kind": "daily", "time": "09:00"}, inputs={"feature": {"value": "login"}})})
     with workspaces.using(shop):
         assert [e for e in rn.schedule_attention()["errors"] if e.get("kind") == "moved"] == []
+
+
+def test_a_gate_decision_goes_on_when_the_flow_moved_during_the_run(tmp_path, monkeypatch):
+    """Decisions are never refused: an orchestrator run waiting at a gate when its flow moved
+    still loads the flow to go on (the move only stops new runs)."""
+    from types import SimpleNamespace
+
+    from agent_flow_studio.editor.runs import control
+
+    seen: dict = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake_load(name, **kw):
+        seen.update(kw)
+        raise Stop
+
+    monkeypatch.setattr(control, "load_flow", fake_load)
+    rn = Runner(tmp_path / "flows", agent_query({}))
+    monkeypatch.setattr(rn, "_refresh_policy", lambda run: None)
+    run = SimpleNamespace(after=None, engine=None, flow="analysis", session_id="s",
+                          base=tmp_path / "flows", workspace="studio", environment=None)
+    with pytest.raises(Stop):
+        rn._continue_gate(run, {"gate": "g", "label": "G"}, "approve", "")  # type: ignore[arg-type]
+    assert seen.get("allow_moved") is True
