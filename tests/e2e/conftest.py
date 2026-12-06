@@ -201,7 +201,24 @@ def studio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: FakeModel) ->
     monkeypatch.setattr(server_mod, "Runner", lambda base, **k: Runner(base, query_fn=model))
     app = server_mod.create_app(flows, allowed_hosts=["127.0.0.1", "localhost"])
     STATE["runner"] = app.state.runner  # tests that drive the runner itself (its clock)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    # requests that took long, and those still open: printed when a test fails (CI evidence)
+    slow: list[str] = []
+    going: dict[int, tuple[str, float]] = {}
+    STATE["slow"], STATE["going"] = slow, going
+
+    async def timed(scope: dict, receive: Any, send: Any) -> None:
+        start, path = time.monotonic(), str(scope.get("path", ""))
+        stream = path.endswith("/events") or path.startswith("/api/assist")  # open on purpose
+        if scope.get("type") == "http" and not stream:
+            going[id(scope)] = (f"{scope.get('method')} {path}", start)
+        try:
+            await app(scope, receive, send)
+        finally:
+            going.pop(id(scope), None)
+            took = time.monotonic() - start
+            if scope.get("type") == "http" and took > 1.0 and not stream:
+                slow.append(f"{scope.get('method')} {path} took {took:.1f} s")
+    server = uvicorn.Server(uvicorn.Config(timed, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     for _ in range(200):
@@ -256,6 +273,11 @@ def page(browser: Any, studio: str, request: pytest.FixtureRequest) -> Iterator[
     yield p
     shots = os.getenv("AFS_E2E_SHOTS")
     rep = getattr(request.node, "rep_call", None)
+    if rep is not None and rep.failed:  # in the test's output: what the server was slow at
+        now = time.monotonic()
+        print("slow requests:", STATE.get("slow") or "none over 1 s")
+        print("still open:", [f"{w} for {now - t:.1f} s" for w, t in
+                              (STATE.get("going") or {}).values()] or "none")
     if shots and rep is not None and rep.failed:
         Path(shots).mkdir(parents=True, exist_ok=True)
         p.screenshot(path=str(Path(shots) / f"{request.node.name}.png"), full_page=True)

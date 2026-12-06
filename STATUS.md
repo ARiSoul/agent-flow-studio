@@ -29,7 +29,18 @@ PR #5 (arrange in three ways) is merged. Then, on branch `assistants-see-runs`:
   last points applied): a themed paperclip, one "Ask the assistant" in the action row, the run as
   a chip that links back, and a "Claude Code was not found or did not start" card (setup errors:
   the cause from the error, steps, Copy; Resume is no longer the main button then).
-PR #8 is merged. Then, on branch `resume-keeps-round`:
+PR #9 is merged. Then, on branch `fix-flaky-tests`:
+- **Checked with the real model:** `class-style-guide` resumed after #9 kept round 2, read its
+  outputs with `read_file` in pieces, applied the letters (Q2 = A, Q4 = C "up to x1.40") without
+  asking, and stopped at the gate.
+- **CI red on main twice more.** `tests/test_schedules.py::test_the_message_after_a_run_is_sent_
+  only_when_approved`: a real race in the test's `_tick` (the message is a task made when the run
+  ends; `asyncio.run` returned and cancelled it). `_tick` now waits until no task is left.
+  The E2E failures (four different tests, each passes locally: 12 of 12 for the schedules one)
+  have no proven cause: the CI screenshot shows "Save schedule" still busy after 5 s. The E2E
+  server now records requests over 1 s and those still open, printed when a test fails.
+
+PR #8 is merged. Then, on branch `resume-keeps-round` (merged as PR #9):
 - **A resumed round lost the round the person answered.** The person resumed `class-style-guide`
   after its step had ended in error mid-round: `keep_earlier` saved that interrupted round's one
   output (mockups) over round 2 (questions, guide, guide_data), so the new round had no questions.
@@ -1044,3 +1055,5 @@ start the editor or the CLI (the studio does not read `.env`).
   an agent may Read its own session's large tool results.
 - 2026-12-06 · home machine (account B) · PR #8 merged. A resumed round keeps the round the person
   answered; a question card shows only while its agent waits.
+- 2026-12-06 · home machine (account B) · PR #9 merged; checked with the real model. Schedule test race
+  fixed; the E2E server prints slow and open requests when a test fails.

@@ -99,15 +99,18 @@ def _runner(tmp_path):
 
 
 def _tick(rn: Runner, at: str):
-    """One tick of the queue clock at that local time; waits for the runs it started."""
+    """One tick of the queue clock at that local time; waits for the runs it started and for
+    what their end started (a message after the run is a task made when the run ends: when
+    `asyncio.run` returns first, that task is cancelled before it sends)."""
+    def busy() -> bool:
+        return bool(rn._sched_tasks) or any(r.task and not r.task.done()
+                                            for r in rn.runs.values())
+
     async def go():
         rn.clock = lambda: ts(at)
         rn.tick()
-        while rn._sched_tasks:  # inputs read by a connector, then the start
+        while busy():  # inputs read by a connector, the start, the run, its message
             await asyncio.sleep(0.01)
-        for r in list(rn.runs.values()):
-            while r.task and not r.task.done():
-                await asyncio.sleep(0.01)
     asyncio.run(go())
 
 
