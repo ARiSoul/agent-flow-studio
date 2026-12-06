@@ -280,4 +280,5 @@ export const serverEs: Record<string, string> = {
   "cc.unreachable": "estos pasos no son alcanzables desde {first}: {steps}",
   "cc.key_twice": "solo una entrada puede ser la clave: {inputs}",
   "cc.stop_has_out": "{step} es una puerta de parada: nada puede venir después",
+  "cc.name_taken": "otro flujo ya se llama {name}",
 };

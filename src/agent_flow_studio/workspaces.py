@@ -181,6 +181,10 @@ class Workspace:
                  for n, r in self.spec.roots.items()}
         return values, roots, (e.kind if e else None)
 
+    def root_paths(self) -> dict[str, Path]:
+        """The roots as absolute paths (no environment needed)."""
+        return {n: Path(p) for n, p in self.resolve(None)[1].items()}
+
     def known_vars(self) -> set[str]:
         """Names a flow may use: the workspace's, or ones every environment defines."""
         if self.spec is None:
