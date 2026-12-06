@@ -1,5 +1,5 @@
 // Small parts shared by the views of the Run panel.
-import { answeredCount, splitQuestions, type Answers } from "./questions";
+import { answeredCount, optionsOf, splitQuestions, type Answers } from "./questions";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { useI18n, type I18n } from "./i18n";
@@ -184,7 +184,8 @@ export function OutputViewer({ title: title0, value, md, media: media0, items, a
                 {p.question && p.key && <GrowingTextarea minRows={1} className="q-answer" value={reply!.answers[p.key]?.answer ?? ""}
                   aria-label={t("rp.qAnswerTo", { q: p.question })} placeholder={t("rp.qAnswer")}
                   onChange={(e) => { const answer = e.target.value; const k = p.key!, q = p.question!;
-                    reply!.setAnswers((a) => ({ ...a, [k]: { question: q, answer } })); }} />}
+                    const options = optionsOf(parts, n);
+                    reply!.setAnswers((a) => ({ ...a, [k]: { question: q, answer, options } })); }} />}
               </div>))}</div>
             : typeof value === "string" ? (raw ? <pre className="mono">{text0}</pre> : <Markdown text={value} />)
             : raw ? <pre className="mono">{text0}</pre> : <JsonTree value={value} />}

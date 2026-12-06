@@ -232,6 +232,38 @@ def _show(v: Any) -> tuple[str, bool]:
     return text, False
 
 
+MAX_ASKED = 12_000  # characters of a step's last-round questions in its new round's message
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def _asks(text: str) -> bool:
+    """A Markdown text with a line that asks something (ends with "?"), outside code blocks:
+    the same rule as the editor's `splitQuestions`, where the person answers under each one."""
+    fenced = False
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and re.search(r"\?[*_`)\]\s]*$", line):
+            return True
+    return False
+
+
+def _asked(outputs: dict[str, Any]) -> list[str]:
+    """The last round's text outputs that asked the person something, whole (up to
+    `MAX_ASKED`): the replies answer them by number and letter, so the new round must see the
+    questions and their options without a tool call."""
+    out: list[str] = []
+    left = MAX_ASKED
+    for name, v in outputs.items():
+        if not isinstance(v, str) or not _asks(v) or left <= 0:
+            continue
+        text = v if len(v) <= left else v[:left] + "… (the rest: read its file above)"
+        left -= len(text)
+        out += [(f"\nWhat you asked the person in the last round (`{name}`), the text the "
+                 "replies below answer:"), "<<<", text, ">>>"]
+    return out
+
+
 @dataclass
 class _SubHost:
     """The host of a nested run (subflow): its cost goes to the parent when it ends."""
@@ -995,10 +1027,15 @@ class GraphEngine:
         replies = [r for r in io_tool.gate_replies(self.run_id)
                    if (r.get("comment") or "").strip() or r.get("decision") != "approve"]
         lines = ["", f"## This step runs again (round {self.runs[name]})",
-                 (f"You already ran {self.runs[name] - 1} time(s) in this run. Your outputs of "
-                  "the last round are in `get_inputs` → `earlier.outputs` (its files stay in the "
-                  "run folder). Start from them: apply every reply below, keep what the person "
+                 (f"You already ran {self.runs[name] - 1} time(s) in this run. Start from your "
+                  "outputs of the last round: apply every reply below, keep what the person "
                   "did not ask to change, and never go back to a choice the person refused.")]
+        files = io_tool.earlier_files(self.run_id, name)
+        if files:
+            lines.append("\nYour outputs of the last round (read them with `read_file`, path in "
+                         "the run folder; the files they name stay in the run folder):")
+            lines += [f"- `{n}`: {f['path']} ({f['chars']} characters)" for n, f in files.items()]
+        lines += _asked(before.get("outputs") or {})
         if replies:
             lines.append("\nThe person's replies in this run, oldest first (the last one is new; "
                          "earlier ones still hold unless a later one changes them):")

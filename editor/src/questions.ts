@@ -4,7 +4,7 @@
 /** A piece of the Markdown, and the question it ends with (if any). */
 export type Part = { md: string; key?: string; question?: string };
 /** What the person wrote under a question (`key` keeps questions with the same words apart). */
-export type Answers = Record<string, { question: string; answer: string }>;
+export type Answers = Record<string, { question: string; answer: string; options?: Record<string, string> }>;
 
 const FENCE = /^\s*(```|~~~)/;
 const MARKS = /^\s*(?:[-*+]|\d+[.)]|#{1,6})\s+/;  // a list item or a heading
@@ -39,11 +39,48 @@ export function splitQuestions(md: string): Part[] {
   return parts;
 }
 
-/** The comment the gate gets: each answered question with its answer, then the general note. */
+const ROW = /^\s*\|\s*(?:\*\*)?([A-H])(?:\*\*)?\s*\|\s*([^|]*?)\s*\|/;  // | A | text | …
+const ITEM = /^\s*(?:[-*+]\s+)?(?:\*\*)?\(?([A-H])(?:[).:]|\*\*\s*[—–-]|\s+[—–-])(?:\*\*)?\s+(.+)$/;  // - **A.** text
+const MAX_OPTION = 160;
+
+/** The options (letter → its words) of the question that ends part `i`: its indented lines
+ * and the next part up to the next question (a table or a list right under the question). */
+export function optionsOf(parts: Part[], i: number): Record<string, string> {
+  const own = parts[i]?.md.split(/\r?\n/) ?? [];
+  const at = own.findIndex((l) => parts[i].question && plain(l) === parts[i].question);
+  const next = parts[i + 1]?.md.split(/\r?\n/) ?? [];
+  const lines = [...own.slice(at + 1), ...(parts[i + 1]?.question ? next.slice(0, -1) : next)];
+  const out: Record<string, string> = {};
+  for (const l of lines) {
+    const m = ROW.exec(l) ?? ITEM.exec(l);
+    if (!m || out[m[1]]) continue;
+    // only the bold, code and link marks: "_" in file names and a leading "+" are words here
+    const words = m[2].replace(/\*\*|`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
+    if (words) out[m[1]] = words.length > MAX_OPTION ? `${words.slice(0, MAX_OPTION)}…` : words;
+  }
+  return out;
+}
+
+/** The letters an answer chooses ("A", "A+C", "B, C", "A and B. Bigger, please"), or [] when it
+ * does not start with option letters only. */
+export function chosenLetters(answer: string): string[] {
+  const m = /^\s*([A-H](?:\s*(?:[+,&/]|and|e|y)\s*[A-H])*)(?=\s*(?:$|[.,;:—–(-]))/.exec(answer);
+  return m ? [...new Set(m[1].match(/[A-H]/g) ?? [])] : [];
+}
+
+/** An answer with the words of the options it chooses, so whoever reads it later (the agent in
+ * its next round) knows what each letter meant. */
+export function withOptions(answer: string, options: Record<string, string>): string {
+  const said = chosenLetters(answer).filter((l) => options[l]).map((l) => `${l} = ${options[l]}`);
+  return said.length ? `${answer}\n(${said.join("; ")})` : answer;
+}
+
+/** The comment the gate gets: each answered question with its answer (a chosen letter with the
+ * words of its option), then the general note. */
 export function composeAnswers(answers: Answers, note: string): string {
   const done = Object.entries(answers).filter(([, x]) => x.answer.trim())
     .sort(([a], [b]) => Number(a.split(":")[0]) - Number(b.split(":")[0]));
-  const blocks = done.map(([, x]) => `Q: ${x.question}\nA: ${x.answer.trim()}`);
+  const blocks = done.map(([, x]) => `Q: ${x.question}\nA: ${withOptions(x.answer.trim(), x.options ?? {})}`);
   return [blocks.length ? `Answers to the questions:\n\n${blocks.join("\n\n")}` : "", note.trim()]
     .filter(Boolean).join("\n\n");
 }

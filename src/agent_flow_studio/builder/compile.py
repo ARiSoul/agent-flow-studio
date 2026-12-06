@@ -37,7 +37,7 @@ from ..tools import io as io_tool
 from ..tools.common import err, ok
 from . import expr
 from .catalog import BUILTIN_SERVERS, BUILTIN_TOOLS, CONTRACTS
-from .graph import parallel_groups
+from .graph import parallel_groups, runs_again
 from .spec import AgentSpec, Edge, ExternalMcp, FlowSpec
 from .types import IOType
 
@@ -214,6 +214,8 @@ def io_tools(spec: FlowSpec, agent: str) -> list[str]:
     if a.outputs:
         out.append("mcp__io__set_output")
     files = file_tools(spec, agent)
+    if a.outputs and runs_again(spec, agent):  # its last round's outputs are files of the run
+        files.add("read_file")
     out += [f"mcp__io__{t}" for t in ("read_file", "view_image", "view_video") if t in files]
     if not a.runs_itself and not _system_flow(spec):  # ask a person, or say what it decided
         out += ["mcp__io__ask_person", "mcp__io__note_assumption"]

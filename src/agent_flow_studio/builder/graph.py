@@ -67,6 +67,14 @@ def forward_reach(spec: FlowSpec, node: str, back: set[int] | None = None) -> se
     return seen
 
 
+def runs_again(spec: FlowSpec, node: str, back: set[int] | None = None) -> bool:
+    """`node` is inside a loop of a graph flow (it may run more than once in a run)."""
+    if spec.execution != "graph":
+        return False
+    back = back_edges(spec) if back is None else back
+    return any(node in forward_reach(spec, spec.edges[i].to, back) for i in back)
+
+
 def depths(spec: FlowSpec, back: set[int] | None = None) -> dict[str, int]:
     """Longest forward path from `start` to each reachable node (agents and gates). An input
     `from` another agent counts as an edge too (the consumer runs after its source)."""

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from claude_agent_sdk import HookContext, HookJSONOutput, HookMatcher
@@ -69,6 +70,8 @@ def make_guard(allowed: Iterable[str], per_agent: Mapping[str, Iterable[str]] | 
             conn = (input_data.get("tool_input") or {}).get("connection")
             if conn not in agent_conns.get(agent, frozenset()):
                 return _deny(f"Connector '{conn}' is not assigned to subagent '{agent}'.")
+        if name == "Read" and agent is not None and _own_result(input_data):
+            return {}  # its own tool result that Claude Code put in a file (read only)
         if policy is not None:
             why = await policy.check(name, agent, input_data.get("tool_input") or {})
             if why:
@@ -84,6 +87,23 @@ def make_guard(allowed: Iterable[str], per_agent: Mapping[str, Iterable[str]] | 
         return {}
 
     return guard_and_audit
+
+
+def _own_result(input_data: Mapping[str, Any]) -> bool:
+    """A Read of a tool result of this same session that Claude Code saved in a file: a result
+    too large for the message is replaced by a preview and its path (`<persisted-output>`), in
+    `<transcript without .jsonl>/tool-results/` (or a subagent's folder under it). Only that
+    session's folder, never another session's."""
+    transcript = str(input_data.get("transcript_path") or "")
+    raw = str((input_data.get("tool_input") or {}).get("file_path") or "")
+    if not transcript.endswith(".jsonl") or not raw:
+        return False
+    try:
+        own = Path(transcript).with_suffix("").resolve()
+        p = Path(raw).resolve()
+    except (OSError, ValueError):
+        return False
+    return own in p.parents and "tool-results" in p.relative_to(own).parts[:-1]
 
 
 def _audit_input(name: str, data: Any) -> Any:

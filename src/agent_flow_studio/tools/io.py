@@ -42,7 +42,12 @@ HANDOFF_FILE = "_handoff.json"  # where flow inputs came from: input -> {flow, r
 GIVEN_SUFFIX = ".given.json"  # free inputs given to an agent (agent test mode)
 OUTPUTS_DIR = "outputs"  # runs/<id>/outputs/: text and markdown outputs as files
 PREVIOUS_DIR = ".previous"  # runs/.previous/<flow>.json: outputs of the last finished run
+EARLIER_DIR = "earlier"  # runs/<id>/earlier/<agent>/<output>.<ext>: the last round, readable
+EARLIER_INLINE = 400  # an earlier output up to this many characters (JSON) stays in get_inputs
 MAX_READ = 200_000
+# read_file gives a text in pieces: Claude Code replaces a large tool result by a short preview
+# (the rest goes to a file of the session), so a long answer would never reach the agent
+PIECE = 20_000
 _FILE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 
 _spec: FlowSpec | None = None
@@ -155,13 +160,53 @@ def keep_earlier(run_id: str, agent: str, round_: int) -> None:
     """Before a step runs again: its outputs of the last round, so the new round starts from
     them (a step cannot take its own output as an input)."""
     last = outputs(run_id, agent)
-    if last:
-        _write_json(_io_path(run_id, agent + EARLIER_SUFFIX), {"round": round_, "outputs": last})
+    if not last:
+        return
+    _write_json(_io_path(run_id, agent + EARLIER_SUFFIX), {"round": round_, "outputs": last})
+    d = run_dir(run_id) / EARLIER_DIR / agent  # each output also as a file `read_file` reads
+    if d.is_dir():
+        for f in d.iterdir():
+            if f.is_file():
+                f.unlink()
+    d.mkdir(parents=True, exist_ok=True)
+    for name, value in last.items():
+        if not _FILE_NAME.match(name):
+            continue
+        if isinstance(value, str):
+            (d / f"{name}.md").write_text(value, encoding="utf-8")
+        else:
+            (d / f"{name}.json").write_text(json.dumps(value, ensure_ascii=False, indent=2),
+                                            encoding="utf-8")
 
 
 def earlier(run_id: str, agent: str) -> dict[str, Any]:
     """{round, outputs} of the step's last round, or {} (it did not run before in this run)."""
     return _read_json(_io_path(run_id, agent + EARLIER_SUFFIX))
+
+
+def earlier_files(run_id: str, agent: str) -> dict[str, dict[str, Any]]:
+    """output → {path, chars} of the step's last round as files of the run (`read_file`)."""
+    d = run_dir(run_id) / EARLIER_DIR / agent
+    if not d.is_dir():
+        return {}
+    return {f.stem: {"path": f"{EARLIER_DIR}/{agent}/{f.name}",
+                     "chars": len(f.read_text(encoding="utf-8"))}
+            for f in sorted(d.iterdir()) if f.is_file()}
+
+
+def earlier_view(run_id: str, agent: str) -> dict[str, Any]:
+    """The last round as `get_inputs` gives it: short values as they are, long ones as the file
+    to read (the whole of them would make the tool result too large to reach the agent)."""
+    before = earlier(run_id, agent)
+    if not before:
+        return {}
+    files = earlier_files(run_id, agent)
+    shown: dict[str, Any] = {}
+    for name, value in (before.get("outputs") or {}).items():
+        small = len(json.dumps(value, ensure_ascii=False)) <= EARLIER_INLINE
+        shown[name] = value if small or name not in files else {"read_file": files[name]["path"],
+                                                                "chars": files[name]["chars"]}
+    return {"round": before.get("round"), "outputs": shown}
 
 
 def clear_outputs(run_id: str, agent: str) -> None:
@@ -377,7 +422,7 @@ async def get_inputs(args):
     out: dict[str, Any] = {"inputs": values, "missing": missing,
                            "outputs_to_save": {n: t.type + ("[]" if t.multiple else "")
                                                for n, t in a.outputs.items()}}
-    before = earlier(args["run_id"], args["agent"])
+    before = earlier_view(args["run_id"], args["agent"])
     if before:  # this step runs again: start from its last round and the person's replies
         out["earlier"] = before
         out["replies"] = gate_replies(args["run_id"])
@@ -405,12 +450,30 @@ async def set_output(args):
     return ok(out)
 
 
-@tool("read_file", "Reads a text file of the run (an uploaded input or a file output), by its "
-      "path in the run folder, e.g. inputs/docs/notes.md.",
-      {"run_id": str, "agent": str, "path": str})
+def read_piece(run_id: str, rel: str, offset: int = 0) -> str:
+    """`PIECE` characters of a text file of the run from `offset`, with how to read on."""
+    text = read_run_file(run_id, rel)
+    offset = max(0, offset)
+    piece = text[offset:offset + PIECE]
+    end = offset + len(piece)
+    if end < len(text):
+        piece += (f"\n\n[characters {offset}-{end} of {len(text)}: call read_file with "
+                  f"offset={end} for the rest]")
+    elif offset:
+        piece += f"\n\n[characters {offset}-{end} of {len(text)}: the end]"
+    return piece
+
+
+@tool("read_file", "Reads a text file of the run (an uploaded input, a file output, a file of "
+      "your last round), by its path in the run folder, e.g. inputs/docs/notes.md. A long file "
+      f"comes in pieces of {PIECE} characters: read on with `offset`.",
+      {"type": "object", "properties": {
+          "run_id": {"type": "string"}, "agent": {"type": "string"}, "path": {"type": "string"},
+          "offset": {"type": "integer", "minimum": 0}},
+       "required": ["run_id", "agent", "path"]})
 async def read_file(args):
     try:
-        return ok(read_run_file(args["run_id"], args["path"]))
+        return ok(read_piece(args["run_id"], args["path"], int(args.get("offset") or 0)))
     except ValueError as e:
         return err(str(e))
 

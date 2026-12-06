@@ -29,7 +29,23 @@ PR #5 (arrange in three ways) is merged. Then, on branch `assistants-see-runs`:
   last points applied): a themed paperclip, one "Ask the assistant" in the action row, the run as
   a chip that links back, and a "Claude Code was not found or did not start" card (setup errors:
   the cause from the error, steps, Copy; Resume is no longer the main button then).
-PR #6 is merged. Then, on `main` (not committed yet):
+PR #7 is merged. Then, on branch `earlier-rounds-readable`:
+- **A new round could not reread its own questions.** In `class-style-guide` the designer asked
+  the person, every round, what each chosen letter meant ("I cannot reread the text of the
+  options"). Measured cause (the agent's session `0ac6af5a…`): `get_inputs` gave `earlier` whole
+  (55.4 KB); Claude Code replaces a tool result that large by a 2 KB preview and saves the rest in
+  `~/.claude/projects/<repo>/<session>/tool-results/`; the guard hook refused that Read (outside
+  the workspace); `read_file` could not reach `io/`, and `context.*` was not in the flow's list.
+  Decisions taken with the person: both fixes. (A) the hook lets an agent Read only its own
+  session's `tool-results/` (`hooks._own_result`). (B) the last round is kept as files
+  `earlier/<agent>/<output>.md|json`; `get_inputs` names long ones (`read_file` path + size);
+  `read_file` gives 20,000-character pieces with `offset`; agents inside a loop get `read_file`;
+  the new round's message has the last round's questions whole; a gate answer by letter is saved
+  with the option's words ("A+C\n(A = …; C = …)"). Tests: `tests/test_writes.py`,
+  `tests/test_engine.py`, `editor/tests/questions.test.ts` (also checked on the real round-2
+  questions). Not tried with the real model yet.
+
+PR #6 is merged. Then, on `main` (merged as PR #7):
 - **Rounds with a person reach the agent.** In `class-style-guide` the person answered three times
   ("at least 5 classes") and the designer kept proposing 3, then the run ended "done" with no
   word. Measured cause: the designer had no input for `approve_guide.comment` (`get_inputs` gave
@@ -1011,3 +1027,6 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-06 · home machine (account B) · PR #6 merged. A step sent back by a person gets every reply
   and its last round; loops out of a human gate have no max_runs limit; a loop stopped at its
   limit says so. class-style-guide's prompt no longer fixes 3 classes.
+- 2026-12-06 · home machine (account B) · PR #7 merged. A new round sees its last questions whole
+  and reads its long outputs as files in pieces; an answer by letter carries the option's words;
+  an agent may Read its own session's large tool results.
