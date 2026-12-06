@@ -211,6 +211,7 @@ function Editor() {
     }, 50);
   };
   const ccFiles = useCCFiles({ current, dialog, dirty, doc, flash, nodeStyle, refreshFlows, setSaved, t, show });
+  const curKind = flows.find((f) => f.name === current && !f.clash)?.kind;  // the same name can change kind (a move)
   useEffect(() => {
     if (!current) return;
     try { localStorage.setItem(LAST_FLOW_KEY, current); } catch { /* storage not available */ }
@@ -229,7 +230,7 @@ function Editor() {
       if (currentRef.current === name) setDoc((d) => (d?.side ? null : d));  // a Claude Code doc never stays under a studio name
       flash(String(e), true);
     });
-  }, [current, rf]);  // eslint-disable-line react-hooks/exhaustive-deps -- the flow list of this render
+  }, [current, curKind, rf]);  // eslint-disable-line react-hooks/exhaustive-deps -- the flow list of this render
 
   // ---- validate (debounced) on every change
   useEffect(() => {
@@ -415,9 +416,9 @@ function Editor() {
       onMoved={async (name) => {
         setShowMove(false);
         await refreshFlows();  // first: the studio flow now hides, the Claude Code flow is listed
-        // the new flow can carry the studio flow's name: leave it first so the effect opens it again
-        setCurrent(null); setDoc(null); setSaved("");
-        setTimeout(() => { setCurrent(name); setView("flow"); setSel(null); flash(t("ccmove.moved", { name })); }, 0);
+        // the new flow can carry the studio flow's name: the load effect keys on the kind too
+        if (/[#&]run=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);  // no studio run request for it
+        setView("flow"); setSel(null); flash(t("ccmove.moved", { name }));
       }} />}
     {ccRun && ccFiles.cc && <CCRunWindow name={ccFiles.cc.name} inputs={ccFiles.cc.side.inputs} onClose={() => setCcRun(false)} />}
   </>;

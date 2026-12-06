@@ -21,10 +21,11 @@ export interface MoveFailure extends MoveMsg { paths?: string[]; private_terms?:
 const url = (name: string) => `/api/flows/${encodeURIComponent(name)}/to-claude-code`;
 const body = (root: string) => JSON.stringify({ root });
 
-function failure(status: number, data: unknown): MoveFailure {
+export function failure(status: number, data: unknown): MoveFailure {
   const d = (data as { detail?: unknown }).detail;
   if (d && typeof d === "object" && "msg" in d) return d as MoveFailure;
-  return { code: "", msg: typeof d === "string" ? d : `HTTP ${status}` };
+  const first = Array.isArray(d) ? (d[0] as { msg?: string } | undefined)?.msg : undefined;
+  return { code: "", msg: typeof d === "string" ? d : first ?? `HTTP ${status}` };
 }
 
 export async function planMove(name: string, root: string): Promise<{ plan: MovePlan } | { error: MoveFailure }> {

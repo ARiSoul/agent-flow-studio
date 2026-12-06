@@ -30,18 +30,26 @@ export function MoveToCC({ flow, roots, onMoved, onClose }: {
     setBusy(true); setError(null);
     try {
       const r = await applyMove(flow, root);
-      if ("error" in r) setError(r.error); else onMoved(r.name);
+      if ("error" in r) {
+        setError(r.error);
+        planMove(flow, root).then((p) => { if ("plan" in p) setPlan(p.plan); }).catch(() => undefined);  // the tags are current
+      } else onMoved(r.name);
     } catch (e) { setError({ code: "", msg: String((e as Error)?.message ?? e) }); }
     setBusy(false);
   };
-  const blocked = !plan || plan.problems.length > 0;
+  const taken = plan?.files.some((f) => f.exists) ?? false;
+  const badName = plan?.lost.some((m) => m.code === "cc.move_name") ?? false;
+  const why = !plan ? "" : plan.problems.length ? t("ccmove.blockedProblems") : badName ? t("ccmove.blockedName")
+    : taken ? t("ccmove.blockedExists") : "";
+  const blocked = !plan || why !== "";
   const errText = error && (error.private_terms
     ? t("loc.blocked", { terms: error.private_terms.join(", ") })
-    : `${say(error)}${error.paths?.length && !error.code.endsWith("move_exists") ? `: ${error.paths.join(", ")}` : ""}`);
+    : `${say(error)}${error.paths?.length && !error.code.endsWith("move_exists") ? `: ${error.paths.map(relPath).join(", ")}` : ""}`);
 
   return (
     <Modal title={t("ccmove.title", { name: flow })} onClose={onClose} wide className="cc-move" live={plan ? t("ccmove.ready") : ""}
       foot={<>
+        {why && <span className="cc-move-why" role="status">{why}</span>}
         <span className="grow" />
         <button onClick={onClose}>{t("ccmove.cancel")}</button>
         <button className="primary" disabled={blocked || busy} onClick={move}>{t("ccmove.move")}</button>

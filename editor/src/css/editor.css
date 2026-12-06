@@ -291,3 +291,4 @@ button.primary:disabled, button.primary[aria-disabled="true"] { background: var(
 .cc-move-error { padding: 6px 8px; border: 1px solid var(--bad); background: var(--bad-soft); border-radius: 6px; margin: 8px 0; }
 .cc-move .cc-move-when { border-collapse: collapse; width: 100%; font-size: 12px; }
 .cc-move .cc-move-when th, .cc-move .cc-move-when td { border: 1px solid var(--border); padding: 3px 6px; text-align: left; vertical-align: top; }
+.cc-move-why { color: var(--bad); font-size: 12px; align-self: center; }
