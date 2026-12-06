@@ -80,9 +80,14 @@ export function ccUseAgent(d: Doc, id: string, info: CCAgentInfo): void {
   if (!other) d.side!.agents_extra_tools[info.name] = info.tools.filter((t) => !(t in NATIVE));
 }
 
+/** The agent names a new agent never takes: the agents, the root's agent file stems, the steps'. */
+export function ccTakenNames(doc: Doc, agents: CCAgentInfo[], files: string[] = []): Set<string> {
+  return new Set([...agents.map((a) => a.name), ...files, ...Object.keys(doc.spec.agents).map((s) => ccAgentOf(doc, s))]);
+}
+
 /** A free agent name from `base` (`base`, `base-2`, …) that no agent file and no step uses. */
-export function ccFreeName(base: string, doc: Doc, agents: CCAgentInfo[]): string {
-  const taken = new Set([...agents.map((a) => a.name), ...Object.keys(doc.spec.agents).map((s) => ccAgentOf(doc, s))]);
+export function ccFreeName(base: string, doc: Doc, agents: CCAgentInfo[], files: string[] = []): string {
+  const taken = ccTakenNames(doc, agents, files);
   let b = base.toLowerCase().replace(/_/g, "-").replace(/[^a-z0-9-]/g, "").replace(/^-+/, "").slice(0, 56) || "agent";
   if (!AGENT_NAME.test(b)) b = "agent";
   let n = b, i = 2;
@@ -156,13 +161,26 @@ export function ccRenameStep(d: Doc, from: string, to: string): void {
   }
 }
 
+/** What a Claude Code agent file holds of a step: a pasted studio agent loses the rest (ports,
+ * connectors, autonomy, context, action, subflow…) and a model Claude Code does not know. */
+export function ccCleanAgent(a: AgentRaw, models: string[]): AgentRaw {
+  const out: AgentRaw = { description: a.description, prompt: a.prompt ?? "", tools: a.tools ?? [] };
+  if (a.model && !a.model.includes("/") && models.includes(a.model)) out.model = a.model;
+  if (a.max_runs !== undefined) out.max_runs = a.max_runs;
+  if (a.join) out.join = a.join;
+  return out;
+}
+
 /** A step added on the canvas: its side entry (a new agent step names a new agent file with the
- * default tools), and a link out of a human gate goes on approve (no `if` here). */
-export function ccNewStep(d: Doc, id: string, agents: CCAgentInfo[]): void {
+ * default tools), and a link out of a human gate goes on approve (no `if` here). `models`: the
+ * Claude Code models (a pasted step keeps only one of them); `files`: the root's agent files. */
+export function ccNewStep(d: Doc, id: string, agents: CCAgentInfo[], models: string[] = [], files: string[] = []): void {
+  if (d.side?.steps[id]) delete d.side.steps[id];  // never the side of a step deleted before
   const st = ccStep(d, id);
   if (!d.side!.order.includes(id)) d.side!.order.push(id);
   if (id in d.spec.agents) {
-    st.agent = ccFreeName(id, d, agents);
+    d.spec.agents[id] = ccCleanAgent(d.spec.agents[id], models);
+    st.agent = ccFreeName(id, d, agents, files);
     st.user = false;
     d.spec.agents[id].tools = DEFAULT_TOOLS.map((t) => NATIVE[t]);
     d.side!.agents_extra_tools[st.agent] = [];
@@ -175,4 +193,23 @@ export function ccNewStep(d: Doc, id: string, agents: CCAgentInfo[]): void {
       ccSetOn(d, i, "approve");
     }
   });
+}
+
+/** A deleted step: its side entry, its place in the order and the side entries of its links go
+ * (a new step or link with the same name would take them back). Call before removeNode. */
+export function ccRemoveStep(d: Doc, id: string): void {
+  const s = d.side;
+  if (!s) return;
+  delete s.steps[id];
+  s.order = s.order.filter((x) => x !== id);
+  s.edges = s.edges.filter((e) => e.from !== id && e.to !== id);
+}
+
+/** Deleted links (view indexes): their side entries go too. Call before the spec edges change. */
+export function ccDropEdges(d: Doc, drop: Set<number>): void {
+  const s = d.side;
+  if (!s || !drop.size) return;
+  const sides = ccEdgeSides(d);
+  const gone = new Set([...drop].map((i) => sides[i]).filter((k): k is number => k !== null && k !== undefined));
+  s.edges = s.edges.filter((_, k) => !gone.has(k));
 }

@@ -32,18 +32,32 @@ def _model_ok(model: str, known: Collection[str], cli_known: bool) -> bool:
     return not cli_known and bool(_CLAUDE_ID.match(model))
 
 
+def known_models(models: Collection[str] | None = None) -> tuple[list[str], bool]:
+    """The model names an agent file may use, and whether the CLI's exact ids are known."""
+    if models is None:
+        known = _known_models()
+        return known, len(known) > len(CC_MODELS)
+    known = list(models)
+    return known, any(m not in CC_MODELS for m in known)
+
+
+def agent_issues(a: CCAgent, known: Collection[str], cli_known: bool) -> list[Msg]:
+    """What is wrong in an agent file's tools and model (unknown tool, unknown model)."""
+    out = [msg("cc.tool_unknown", "{agent} lists an unknown tool: {tool}", agent=a.name, tool=t)
+           for t in a.tools if t not in CC_TOOLS and not t.startswith("mcp__")]
+    if a.model and not _model_ok(a.model, known, cli_known):
+        out.append(msg("cc.model_unknown", "{agent} uses an unknown model: {model}",
+                       agent=a.name, model=a.model))
+    return out
+
+
 def check(flow: CCFlow, agents: dict[str, CCAgent], models: Collection[str] | None = None,
           roots: Sequence[Path] = ()) -> list[dict[str, Any]]:
     """Every problem of the flow as `{code, msg, params, nodes}` (the shape of the editor's
     validation). `models` = the known model names (default: the aliases + the CLI's ids); with no
     exact id known, any `claude-*` id is accepted. `roots` tells an unreadable agent file from a
     missing one."""
-    if models is None:
-        known = _known_models()
-        cli_known = len(known) > len(CC_MODELS)
-    else:
-        known = list(models)
-        cli_known = any(m not in CC_MODELS for m in known)
+    known, cli_known = known_models(models)
     out: list[dict[str, Any]] = []
     steps = flow.steps
 
@@ -60,13 +74,7 @@ def check(flow: CCFlow, agents: dict[str, CCAgent], models: Collection[str] | No
                 out.append(_problem(msg("cc.agent_missing", "{agent} is not an agent file",
                                         agent=step.agent), [sid]))
             continue
-        for t in a.tools:
-            if t not in CC_TOOLS and not t.startswith("mcp__"):
-                out.append(_problem(msg("cc.tool_unknown", "{agent} lists an unknown tool: {tool}",
-                                        agent=a.name, tool=t), [sid]))
-        if a.model and not _model_ok(a.model, known, cli_known):
-            out.append(_problem(msg("cc.model_unknown", "{agent} uses an unknown model: {model}",
-                                    agent=a.name, model=a.model), [sid]))
+        out.extend(_problem(m, [sid]) for m in agent_issues(a, known, cli_known))
 
     ends_ok: list[tuple[str, str]] = []
     for e in flow.edges:

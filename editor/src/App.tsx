@@ -36,7 +36,7 @@ import { useCanvasMenus } from "./appParts/menus";
 import { useFlowFiles } from "./appParts/flowFiles";
 import { useCCFiles } from "./appParts/ccFiles";
 import { ccKeepSelection, listCC, mergeFlows } from "./ccFlow";
-import { ccNewStep } from "./ccEdit";
+import { ccDropEdges, ccNewStep, ccRemoveStep } from "./ccEdit";
 import { CCRunWindow } from "./CCRun";
 import { FIT, firstView, freeSpot, linkAfter, withPlaceholderWarnings } from "./appParts/layoutHelpers";
 import { useCanvasHandlers } from "./appParts/canvasHandlers";
@@ -257,9 +257,9 @@ function Editor() {
     if (!s || !doc) return;
     if (s.kind === "node") {
       if (s.id === doc.spec.start) return flash(t("app.cantDeleteStart"), true);
-      update((d) => removeNode(d.spec, s.id));
+      update((d) => { ccRemoveStep(d, s.id); removeNode(d.spec, s.id); });
     } else if (s.kind === "data") update((d) => { const i = d.spec.agents[s.agent]?.inputs?.[s.input]; if (i) delete i.from; });
-    else update((d) => { d.spec.edges = (d.spec.edges ?? []).filter((_, i) => i !== s.index); });
+    else update((d) => { ccDropEdges(d, new Set([s.index])); d.spec.edges = (d.spec.edges ?? []).filter((_, i) => i !== s.index); });
     setSel(null);
   }, [doc, update, t]);
 
@@ -352,7 +352,7 @@ function Editor() {
       else d.spec.gates = { ...d.spec.gates, [id]: newGate(kind, t(`node.${kind}`)) };
       d.spec.layout = { ...d.spec.layout, [id]: { x: Math.round(p.x), y: Math.round(p.y) } };
       linkAfter(d.spec, kind, id, spot?.anchor, t("node.approved"));
-      if (d.side) ccNewStep(d, id, ccFiles.cc?.agents ?? []);  // a Claude Code step: its side, a new agent file
+      if (d.side) ccNewStep(d, id, ccFiles.cc?.agents ?? [], [], ccFiles.cc?.files);  // a Claude Code step: its side, a new agent file
     });
     setSel({ kind: "node", id });
   };

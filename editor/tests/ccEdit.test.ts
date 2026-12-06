@@ -1,7 +1,7 @@
 // Edits of a Claude Code flow's view that keep spec and side in step (ccEdit.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ccEdgeSides, ccFreeName, ccMakeCopy, ccNewStep, ccOnOf, ccRenameStep, ccSetOn, ccSetTools, ccToolsOf, ccUseAgent } from "../src/ccEdit.ts";
+import { ccDropEdges, ccEdgeSides, ccFreeName, ccMakeCopy, ccNewStep, ccOnOf, ccRemoveStep, ccRenameStep, ccSetOn, ccSetTools, ccToolsOf, ccUseAgent } from "../src/ccEdit.ts";
 import type { CCAgentInfo } from "../src/ccFlow.ts";
 import type { Doc } from "../src/types.ts";
 
@@ -98,4 +98,35 @@ test("a new step: a new agent file with the default tools; out of a human gate o
   assert.equal(d.spec.edges![i].if, undefined);
   assert.equal(d.spec.edges![i].label, "approve");
   assert.ok(d.side!.order.includes("agent_2"));
+});
+
+test("a pasted studio step: no provider model, no studio-only fields, a name no agent file has", () => {
+  const d = doc();
+  d.spec.agents.coder = { description: "C", prompt: "p", tools: ["connections.http_get"], model: "bedrock/claude-x",
+    connections: ["api"], autonomy: "auto", inputs: { x: {} }, max_runs: 4 };
+  ccNewStep(d, "coder", [], ["sonnet", "opus"], ["coder"]);  // coder.md exists with another name inside
+  assert.equal(d.side!.steps.coder.agent, "coder-2");
+  const a = d.spec.agents.coder;
+  assert.equal(a.model, undefined);
+  assert.deepEqual(a.tools, ["workspace.read", "workspace.glob", "workspace.grep", "workspace.write"]);
+  assert.equal(a.connections, undefined);
+  assert.equal(a.autonomy, undefined);
+  assert.equal(a.max_runs, 4);
+  d.spec.agents.x = { description: "X", prompt: "", model: "sonnet" };
+  ccNewStep(d, "x", [], ["sonnet"]);
+  assert.equal(d.spec.agents.x.model, "sonnet");
+  assert.equal(ccFreeName("one", d, [], ["one"]), "one-2");
+});
+
+test("a deleted step or link takes its side entries with it", () => {
+  const d = doc();
+  ccRemoveStep(d, "ok");
+  assert.ok(!("ok" in d.side!.steps));
+  assert.ok(!d.side!.order.includes("ok"));
+  assert.equal(d.side!.edges.length, 0);
+  const e = doc();
+  ccDropEdges(e, new Set([1]));
+  assert.deepEqual(e.side!.edges.map((x) => [x.from, x.to]), [["a", "ok"]]);
+  ccNewStep(e, "b", []);  // a step with the id of an old one starts clean
+  assert.notEqual(e.side!.steps.b.agent, "two");
 });

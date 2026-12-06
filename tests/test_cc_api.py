@@ -65,7 +65,7 @@ def test_list_get_save_round_trip(client, repo):
     assert {"designer", "builder", "critic", "finisher"} <= set(names)
     assert names["builder"]["used_by"] == ["review-loop"] and names["builder"]["user"] is False
     assert set(names["builder"]) == {"name", "description", "model", "tools", "body", "user",
-                                     "shadows_user", "used_by"}
+                                     "shadows_user", "used_by", "hash"}
     before = _files(repo)
     # nothing changed: nothing is written, the stamp stays
     r = client.put("/api/cc-flows/review-loop", headers=H,
@@ -250,4 +250,70 @@ def test_save_refuses_a_view_of_another_flow_or_without_side(client, repo):
     r = client.put("/api/cc-flows/review-loop", headers=H,
                    json={"spec": body["spec"], "base": body["stamp"]})
     assert r.status_code == 422  # no side: not a Claude Code view
+    assert _files(repo) == before
+
+
+NATIVE = {"Read": "workspace.read", "Glob": "workspace.glob", "Grep": "workspace.grep",
+          "Edit": "workspace.edit", "Write": "workspace.write", "Bash": "workspace.bash"}
+
+
+def _use(body: dict, step: str, name: str) -> dict:
+    """`step` switched to agent `name` with its fields as the GET gave them (ccUseAgent)."""
+    info = next(a for a in body["agents"] if a["name"] == name)
+    body["spec"]["agents"][step].update(
+        description=info["description"] or name, prompt=info["body"],
+        tools=[NATIVE[t] for t in info["tools"]], model=info["model"])
+    body["side"]["steps"][step]["agent"] = name
+    return body
+
+
+def _put(client, body: dict, base: dict) -> object:
+    return client.put("/api/cc-flows/review-loop", headers=H, json={
+        "spec": body["spec"], "side": body["side"], "base": body["stamp"], "agent_base": base})
+
+
+def test_a_newly_used_agent_changed_on_disk_is_a_conflict(client, repo):
+    helper = repo / ".claude/agents/helper.md"
+    helper.write_bytes(b"---\nname: helper\ndescription: Helps.\ntools: Read\n---\nOld body\n")
+    body = client.get("/api/cc-flows/review-loop").json()
+    assert "helper" in body["agent_files"]
+    base = {a["name"]: a["hash"] for a in body["agents"]}
+    newer = b"---\nname: helper\ndescription: Helps.\ntools: Read\n---\nNEW body from CC\n"
+    helper.write_bytes(newer)  # changed in Claude Code after the editor read it
+    _use(body, "critic", "helper")  # the reviewer's case: only the switch, with the GET fields
+    r = _put(client, body, base)
+    assert r.status_code == 409 and r.json()["detail"] == "changed"
+    disk = {a["name"]: a for a in r.json()["disk"]["agents"]}
+    assert "NEW body from CC" in disk["helper"]["body"]
+    assert helper.read_bytes() == newer
+    # with the hash it has now, an edit goes through and the reply has the new hashes
+    base["helper"] = disk["helper"]["hash"]
+    body["spec"]["agents"]["critic"]["prompt"] = "Mine on top\n"
+    r = _put(client, body, base)
+    assert r.status_code == 200, r.text
+    assert helper.read_bytes().endswith(b"---\nMine on top\n")
+    assert r.json()["agent_base"]["helper"] not in (base["helper"], "-")
+
+
+def test_an_agent_made_on_disk_after_the_read_is_a_conflict(client, repo):
+    body = client.get("/api/cc-flows/review-loop").json()
+    base = {a["name"]: a["hash"] for a in body["agents"]}
+    body["side"]["steps"]["critic"]["agent"] = "fresh"  # a new agent: Save would create it
+    made = b"---\nname: fresh\ndescription: Made in CC.\ntools: Read\n---\nMine.\n"
+    (repo / ".claude/agents/fresh.md").write_bytes(made)
+    r = _put(client, body, base)
+    assert r.status_code == 409
+    assert (repo / ".claude/agents/fresh.md").read_bytes() == made
+
+
+def test_save_refuses_provider_models_and_studio_tools(client, repo):
+    before = _files(repo)
+    for field, value, code in (("model", "bedrock/claude-x", "cc.model_unknown"),
+                               ("tools", ["workspace.read", "connections.http_get"],
+                                "cc.tool_unknown")):
+        body = client.get("/api/cc-flows/review-loop").json()
+        body["spec"]["agents"]["design"][field] = value
+        r = client.put("/api/cc-flows/review-loop", headers=H,
+                       json={"spec": body["spec"], "side": body["side"], "base": body["stamp"]})
+        assert r.status_code == 422 and r.json()["detail"]["code"] == code, r.text
     assert _files(repo) == before

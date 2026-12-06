@@ -3,6 +3,7 @@ validate, save over the disk version only when it did not change, the conducting
 command that runs one in Claude Code. The studio never runs these flows."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import replace
@@ -18,7 +19,7 @@ from ...claude_code import doc as cc_doc
 from ...claude_code import scan
 from ...claude_code.agents import CCAgent, agent_text
 from ...claude_code.block import CCFlow, write_skill
-from ...claude_code.check import check
+from ...claude_code.check import agent_issues, check, known_models
 from ...claude_code.rules import put_rules, rules_state
 from ...claude_code.view import from_view, to_view
 from ...messages import msg
@@ -37,6 +38,13 @@ class SaveBody(ViewBody):
     side: dict[str, Any]  # required: a body without it is not a Claude Code view
     base: str = Field(max_length=128)
     force: bool = False  # save over a disk change: the person confirmed (person_only)
+    # agent name -> the content hash of its file when the editor read it (GET `agents[].hash`):
+    # an agent file the save writes that the flow's stamp does not cover must still match it
+    agent_base: dict[str, str] = Field(default_factory=dict, max_length=500)
+
+
+class _Changed(Exception):
+    """An agent file the save would write changed since the editor read it."""
 
 
 class RunInputs(BaseModel):
@@ -50,6 +58,18 @@ def _load(name: str) -> scan.LoadedFlow:
         raise HTTPException(404, f"no Claude Code flow named {name}") from e
     except (OSError, ValueError) as e:  # the skill changed or went away while it was read
         raise HTTPException(409, f"the skill could not be read: {e}") from e
+
+
+def _hash(path: Path) -> str:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return "-"
+
+
+def _hashes(lf: scan.LoadedFlow) -> dict[str, str]:
+    """The content hash of every agent file the flow could use (user agents too)."""
+    return {a.name: _hash(a.path) for a in lf.agents.values()}
 
 
 def _description(lf: scan.LoadedFlow) -> str:
@@ -68,11 +88,16 @@ def _body(lf: scan.LoadedFlow) -> dict[str, Any]:
     # fields a step takes when it switches to one (no paths: the server builds them)
     agents = [{"name": a.name, "description": a.description, "model": a.model,
                "tools": list(a.tools), "body": a.body, "user": a.user,
-               "shadows_user": a.shadows_user, "used_by": list(used.get(a.name, []))}
+               "shadows_user": a.shadows_user, "used_by": list(used.get(a.name, [])),
+               "hash": _hash(a.path)}
               for a in lf.agents.values()]
+    # the stems of the root's agent files: a new agent never takes one (its name may differ)
+    folder = scan.root_dir(lf.ref) / ".claude" / "agents"
+    files = sorted(p.stem for p in folder.glob("*.md")) if folder.is_dir() else []
     return {"spec": spec, "side": side, "problems": lf.problems, "stamp": lf.stamp,
             "read_only": lf.read_only, "root": lf.ref.root,
-            "skill_path": str(lf.ref.skill_dir / "SKILL.md"), "agents": agents}
+            "skill_path": str(lf.ref.skill_dir / "SKILL.md"), "agents": agents,
+            "agent_files": files}
 
 
 def _from(lf: scan.LoadedFlow, body: ViewBody) -> tuple[CCFlow, dict[str, CCAgent], dict]:
@@ -96,19 +121,31 @@ def _read(path: Path) -> str | None:
         return None
 
 
-def _texts(lf: scan.LoadedFlow, body: ViewBody) -> list[tuple[Path, str]]:
-    """Every file the save changes, with its new text; nothing is written here."""
+def _texts(lf: scan.LoadedFlow, body: ViewBody,
+           agent_base: dict[str, str] | None = None) -> list[tuple[Path, str]]:
+    """Every file the save changes, with its new text; nothing is written here. With
+    `agent_base`, an existing agent file that the flow did not use when it was loaded (so its
+    stamp does not cover it) must still have the hash the editor read, else `_Changed`."""
     try:
         flow, agents, layout = _from(lf, body)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    used = {s.agent for s in (lf.skill.flow.steps.values() if lf.skill.flow else []) if s.agent}
+    known, cli_known = known_models()
     out: list[tuple[Path, str]] = []
     for a in agents.values():
         if a.user:
             continue  # read-only (from_view never returns one)
         text = agent_text(a)
-        if text != _read(Path(a.path)):
-            out.append((Path(a.path), text))
+        if text == _read(Path(a.path)):
+            continue
+        issues = agent_issues(a, known, cli_known)
+        if issues:  # never a provider model or a studio tool in a Claude Code agent file
+            m = issues[0]
+            raise HTTPException(422, {"code": m.code, "msg": str(m), "params": m.to_json()["params"]})
+        if agent_base is not None and a.name in lf.agents and a.name not in used                 and agent_base.get(a.name) != _hash(a.path):
+            raise _Changed(a.name)
+        out.append((Path(a.path), text))
     desc = body.spec.get("description", _description(lf))
     if not isinstance(desc, str):
         raise HTTPException(422, "the description is text")
@@ -213,7 +250,12 @@ def register(app: FastAPI, ctx: Ctx) -> None:
             return JSONResponse({"detail": "read_only"}, status_code=409)
         if lf.stamp != body.base and not body.force:
             return JSONResponse({"detail": "changed", "disk": _body(lf)}, status_code=409)
-        return JSONResponse({"stamp": _write(lf, _texts(lf, body))})
+        try:
+            texts = _texts(lf, body, None if body.force else body.agent_base)
+        except _Changed:  # an agent this edit newly uses changed in Claude Code
+            return JSONResponse({"detail": "changed", "disk": _body(lf)}, status_code=409)
+        stamp = _write(lf, texts)
+        return JSONResponse({"stamp": stamp, "agent_base": _hashes(_load(name))})
 
     @app.post("/api/cc-flows/{name}/rules", dependencies=[Depends(csrf)])
     def rules(name: str) -> dict[str, str]:

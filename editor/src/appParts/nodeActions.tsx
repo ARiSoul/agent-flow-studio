@@ -7,8 +7,8 @@ import type { Selection } from "../types";
 import { type Clip } from "./shared";
 import type { EditorCtx } from "./shared";
 
-export function useNodeActions(c: Pick<EditorCtx, "catalog" | "cc" | "clip" | "dialog" | "doc" | "flash" | "rf" | "setRight" | "setRunReq" | "setSel" | "t" | "update">) {
-  const { catalog, cc, clip, dialog, doc, flash, rf, setRight, setRunReq, setSel, t, update } = c;
+export function useNodeActions(c: Pick<EditorCtx, "catalog" | "cc" | "clip" | "current" | "dialog" | "doc" | "flash" | "rf" | "setRight" | "setRunReq" | "setSel" | "t" | "update">) {
+  const { catalog, cc, clip, current, dialog, doc, flash, rf, setRight, setRunReq, setSel, t, update } = c;
   // ---- node operations (context menu and shortcuts)
   const showProps = (s: Selection) => { setSel(s); setRight("props"); };
   const requestRun = (mode: "agent" | "until" | "from", target: string) => {
@@ -19,7 +19,8 @@ export function useNodeActions(c: Pick<EditorCtx, "catalog" | "cc" | "clip" | "d
     if (!doc) return null;
     const s = doc.spec, a = s.agents[id], g = s.gates?.[id];
     if (!a && !g) return null;
-    const c: Clip = { base: id, agent: a && clone(a), gate: g && clone(g),
+    const side = doc.side?.steps[id];
+    const c: Clip = { base: id, agent: a && clone(a), gate: g && clone(g), flow: current, side: side && clone(side),
       prompt: a?.prompt_file ? doc.prompts[a.prompt_file] : undefined };
     clip.current = c;
     if (!quiet) flash(t("menu.copied", { name: id }));
@@ -43,10 +44,9 @@ export function useNodeActions(c: Pick<EditorCtx, "catalog" | "cc" | "clip" | "d
         d.spec.agents[id] = a;
       } else if (c.gate) d.spec.gates = { ...d.spec.gates, [id]: clone(c.gate) };
       d.spec.layout = { ...d.spec.layout, [id]: { x: Math.round(p.x), y: Math.round(p.y) } };
-      if (d.side) {  // a Claude Code step: the copy uses the same agent file (when it is in this flow)
-        const src = d.side.steps[c.base];
-        if (src && (c.agent ? src.agent : !src.agent)) { d.side.steps[id] = clone(src); d.side.order.push(id); }
-        else ccNewStep(d, id, cc?.agents ?? []);
+      if (d.side) {  // a Claude Code step: a copy within the flow uses the same agent file
+        if (c.side && c.flow === current) { d.side.steps[id] = clone(c.side); d.side.order.push(id); }
+        else ccNewStep(d, id, cc?.agents ?? [], (catalog?.models ?? []).filter((m) => !m.includes("/")), cc?.files);
       }
     });
     setSel({ kind: "node", id });

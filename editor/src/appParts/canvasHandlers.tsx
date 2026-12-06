@@ -1,5 +1,6 @@
 /** The canvas handlers of the editor: moves and resizes (into the layout), selection, Delete,
  * and new links (a control link between nodes, or a data link from an output dot to an input). */
+import { ccDropEdges, ccRemoveStep } from "../ccEdit";
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import type { Connection, Edge, EdgeChange, IsValidConnection, Node, NodeChange } from "@xyflow/react";
 import { removeNode, setSavedSize, uniqueKey, type NodeStyle } from "../model";
@@ -57,9 +58,10 @@ export function useCanvasHandlers({ doc, update, setSel, setDims, nodeStyle, fla
     const links = es.filter((e) => e.id.startsWith("d:")).map((e) => parseDataEdge(e.id));
     if (!ids.length && !drop.size && !links.length) return;
     update((d: Doc) => {
+      ccDropEdges(d, drop);  // a Claude Code flow: the side entries of the links go too
       d.spec.edges = (d.spec.edges ?? []).filter((_, i) => !drop.has(i));
       for (const l of links) { const i = d.spec.agents[l.agent]?.inputs?.[l.input]; if (i) delete i.from; }
-      for (const id of ids) removeNode(d.spec, id);
+      for (const id of ids) { ccRemoveStep(d, id); removeNode(d.spec, id); }
     });
     setSel(null);
   }, [doc, update, t, flash, setSel]);

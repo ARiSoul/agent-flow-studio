@@ -2,7 +2,7 @@
  * the user's, tagged), who else uses that file, and the step's own `reads` / `writes` / `note`.
  * A user agent (~/.claude/agents) is read-only here: "Make a copy" names a new project agent,
  * written by the next Save. */
-import { AGENT_NAME, ccAgentOf, ccFreeName, ccMakeCopy, ccStep, ccUseAgent } from "../ccEdit";
+import { AGENT_NAME, ccAgentOf, ccFreeName, ccMakeCopy, ccStep, ccTakenNames, ccUseAgent } from "../ccEdit";
 import type { CCState } from "../ccFlow";
 import { useDialog } from "../Dialog";
 import { Field, ListInput } from "../fields";
@@ -20,9 +20,9 @@ export function CCStepSec({ id, doc, update, cc }: { id: string; doc: Doc; updat
   const used = (st?.used_by ?? []).filter((f) => f !== cc.name);
   const set = (fn: (s: NonNullable<typeof st>) => void) => update((d) => fn(ccStep(d, id)));
   const copy = async () => {
-    const taken = new Set([...cc.agents.map((a) => a.name), ...Object.keys(doc.spec.agents).map((s) => ccAgentOf(doc, s))]);
+    const taken = ccTakenNames(doc, cc.agents, cc.files);
     const r = await dialog.form({ title: t("cc.copyTitle", { name }), ok: t("cc.copyOk"), message: t("cc.copyMessage"),
-      fields: [{ key: "name", label: t("cc.agentName"), value: ccFreeName(`${name}-copy`, doc, cc.agents), hint: t("cc.agentNameHint"),
+      fields: [{ key: "name", label: t("cc.agentName"), value: ccFreeName(`${name}-copy`, doc, cc.agents, cc.files), hint: t("cc.agentNameHint"),
         validate: (v) => !AGENT_NAME.test(v.trim()) ? t("cc.agentNameHint") : taken.has(v.trim()) ? t("cc.agentNameTaken") : null }] });
     if (r) update((d) => ccMakeCopy(d, id, r.name.trim()));
   };

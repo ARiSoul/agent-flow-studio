@@ -14,7 +14,9 @@ import type { EditorCtx } from "./shared";
 export const POLL_MS = 2000;
 
 /** What the editor keeps of the open Claude Code flow besides its doc. */
-interface Meta { name: string; stamp: string; readOnly: boolean; problems: CCProblem[]; skillPath: string; root: string; agents: CCAgentInfo[] }
+interface Meta { name: string; stamp: string; readOnly: boolean; problems: CCProblem[]; skillPath: string; root: string; agents: CCAgentInfo[];
+  /** Agent name -> its file's hash as read: a Save over a newer file is a conflict. */
+  agentBase: Record<string, string>; files: string[] }
 
 export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "doc" | "flash" | "nodeStyle" | "refreshFlows" | "setSaved" | "t">
   & { show: (d: Doc, v: Validation, keep: boolean) => void }) {
@@ -32,7 +34,8 @@ export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "
   /** Shows a version read from the disk (keep: the selection and the view stay). */
   const apply = (name: string, l: CCLoaded, keep: boolean) => {
     if (live.current.c.current !== name) return;  // another flow was opened meanwhile
-    const m: Meta = { name, stamp: l.stamp, readOnly: l.read_only, problems: l.problems, skillPath: l.skill_path, root: l.root, agents: l.agents ?? [] };
+    const m: Meta = { name, stamp: l.stamp, readOnly: l.read_only, problems: l.problems, skillPath: l.skill_path, root: l.root, agents: l.agents ?? [],
+      agentBase: Object.fromEntries((l.agents ?? []).filter((a) => a.hash).map((a) => [a.name, a.hash!])), files: l.agent_files ?? [] };
     live.current.meta = m;
     setMeta(m);
     live.current.c.show(docOf(l), ccValidation(l.problems), keep);
@@ -66,10 +69,11 @@ export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "
     saving.current = true;
     saves.current++;
     try {
-      const r = await saveCC(m.name, tidy(doc), base ?? m.stamp, force);
+      const r = await saveCC(m.name, tidy(doc), base ?? m.stamp, force, m.agentBase);
       if ("stamp" in r) {
-        setMeta((x) => (x && x.name === m.name ? { ...x, stamp: r.stamp } : x));
-        live.current.meta = { ...m, stamp: r.stamp };
+        const agentBase = r.agent_base ?? m.agentBase;
+        setMeta((x) => (x && x.name === m.name ? { ...x, stamp: r.stamp, agentBase } : x));
+        live.current.meta = { ...m, stamp: r.stamp, agentBase };
         setSaved(JSON.stringify(doc));
         flash(t("cc.saved", { name: m.name }));
         refreshFlows();
@@ -116,7 +120,7 @@ export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "
       onKeep={async () => { if (await save(true, conflict.stamp)) setConflict(null); }}
       onClose={() => setConflict(null)} />);
   const cc: CCState | null = meta && c.doc?.side
-    ? { side: c.doc.side, stamp: meta.stamp, readOnly: meta.readOnly, name: meta.name, agents: meta.agents } : null;
+    ? { side: c.doc.side, stamp: meta.stamp, readOnly: meta.readOnly, name: meta.name, agents: meta.agents, files: meta.files } : null;
   /** The first problem of a read-only flow, in the UI language (the banner's reason). */
   const readOnlyReason = meta?.readOnly ? meta.problems.map((p) => localizeServer(p, p.msg, lang))[0] ?? "" : null;
   return { meta, cc, open, clear, reload, validate, save, conflictWindow, readOnlyReason };

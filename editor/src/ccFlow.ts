@@ -47,6 +47,7 @@ export interface CCAgentInfo {
   user: boolean;
   shadows_user: boolean;
   used_by: string[];
+  hash?: string;  // the file's content hash when it was read: Save sends it back (agent_base)
 }
 export interface CCProblem { code: string; msg: string; params?: Record<string, ServerParam>; nodes: string[] }
 /** GET /api/cc-flows/{name}. */
@@ -59,11 +60,12 @@ export interface CCLoaded {
   root: string;
   skill_path: string;
   agents?: CCAgentInfo[];
+  agent_files?: string[];  // the stems of the root's agent files (a new agent never takes one)
 }
 /** The open Claude Code flow for the editor's parts (EditorCtx.cc; null for studio flows). */
-export interface CCState { side: CCSide; stamp: string; readOnly: boolean; name: string; agents: CCAgentInfo[] }
+export interface CCState { side: CCSide; stamp: string; readOnly: boolean; name: string; agents: CCAgentInfo[]; files: string[] }
 /** A save: the new stamp, the disk version when it changed, read-only, or a problem (422). */
-export type CCSaved = { stamp: string } | { conflict: CCLoaded } | { readOnly: true }
+export type CCSaved = { stamp: string; agent_base?: Record<string, string> } | { conflict: CCLoaded } | { readOnly: true }
   | { problem: { msg: string; code?: string; params?: Record<string, ServerParam> } };
 
 const path = (name: string) => `/api/cc-flows/${encodeURIComponent(name)}`;
@@ -82,9 +84,11 @@ export const validateCC = (name: string, doc: Doc) =>
   });
 /** Writes the owned parts when the disk is still at `base`; `force` saves over a change (the
  * person confirmed; the server also needs the browser's same-origin request). */
-export async function saveCC(name: string, doc: Doc, base: string, force = false): Promise<CCSaved> {
-  const r = await call<{ stamp?: string; detail?: unknown; disk?: CCLoaded }>(path(name), {
-    method: "PUT", headers: MUTATE, body: JSON.stringify({ spec: doc.spec, side: doc.side ?? {}, base, force }),
+export async function saveCC(name: string, doc: Doc, base: string, force = false,
+  agentBase: Record<string, string> = {}): Promise<CCSaved> {
+  const r = await call<{ stamp?: string; agent_base?: Record<string, string>; detail?: unknown; disk?: CCLoaded }>(path(name), {
+    method: "PUT", headers: MUTATE,
+    body: JSON.stringify({ spec: doc.spec, side: doc.side ?? {}, base, force, agent_base: agentBase }),
   }, [409]);
   const d = r.data.detail;
   if (r.status === 409 && d === "changed" && r.data.disk) return { conflict: r.data.disk };
@@ -93,7 +97,7 @@ export async function saveCC(name: string, doc: Doc, base: string, force = false
     if (d && typeof d === "object" && "msg" in d) return { problem: d as { msg: string } };
     return { problem: { msg: typeof d === "string" ? d : JSON.stringify(d ?? "invalid") } };
   }
-  return { stamp: r.data.stamp ?? base };
+  return { stamp: r.data.stamp ?? base, agent_base: r.data.agent_base };
 }
 
 /** The command that runs the flow in Claude Code (`/<flow> key=value …`) and the root it runs in. */

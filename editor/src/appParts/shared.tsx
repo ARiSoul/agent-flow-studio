@@ -11,11 +11,13 @@ import type { T } from "../i18n";
 import type { MenuState } from "../ContextMenu";
 import type { RunRequest, Trace } from "../RunPanel";
 import type { NodeStyle } from "../model";
-import type { CCState } from "../ccFlow";
+import type { CCState, CCStepSide } from "../ccFlow";
 import type { Catalog, Doc, FlowSummary, FlowTemplate, LibraryAgent, Selection, Validation } from "../types";
 
 /** A copied node (in memory, for paste and duplicate). */
-export type Clip = { base: string; agent?: AgentRaw; gate?: GateRaw; prompt?: string };
+export type Clip = { base: string; agent?: AgentRaw; gate?: GateRaw; prompt?: string;
+  /** The flow it was copied from, and its Claude Code step (reused only in that same flow). */
+  flow?: string | null; side?: CCStepSide };
 
 export const PALETTE = [
   { kind: "agent", label: "palette.agent", hint: "palette.agentHint", base: "agent" },
