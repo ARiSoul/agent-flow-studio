@@ -285,7 +285,9 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   again in its history; text that looks like a secret is masked before the model sees it.
 - **Rounds with a person**: when a human gate sends a step back (your answer or changes), the step
   gets every reply you gave in this run, oldest first, and its own work of the last round, and is
-  told to start from it and apply each point. These rounds have no limit (`max_runs` limits only
+  told to start from it and apply each point. The questions it asked you last time come whole in
+  its message, and an answer by letter ("A+C") is saved with the words of those options, so the
+  step knows what you chose. These rounds have no limit (`max_runs` limits only
   loops without a person). A loop without a person that reaches `max_runs` ends the run with a
   line that says which step reached its limit.
 - **Human gates in graph mode**: the links out of a gate decide with `if: <gate>.decision == "approve"`

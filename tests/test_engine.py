@@ -441,6 +441,53 @@ def test_a_step_sent_back_by_a_person_gets_every_reply_and_its_last_round(tmp_pa
     data = json.loads(got["content"][0]["text"])
     assert data["earlier"]["outputs"]["guide"] == "guide v3"
     assert [x["comment"] for x in data["replies"]] == replies
+    assert "earlier/designer/guide.md" in last  # where its last round is, as a file
+
+
+def test_a_new_round_sees_its_questions_and_reads_long_outputs_in_pieces(tmp_path):
+    """The last round's questions go whole into the new round's message; a long output is a
+    file the agent reads in pieces (a large tool result would reach it only as a preview)."""
+    base = tmp_path / "flows"
+    write_flow(base, {
+        "name": "ask", "title": "t", "execution": "graph", "start": "designer",
+        "inputs": {"brief": {"type": "text"}},
+        "agents": {"designer": agent(inputs={"brief": {"from": "input.brief"}},
+                                     outputs={"questions": {"type": "markdown"},
+                                              "guide": {"type": "markdown"},
+                                              "status": {"type": "text"}})},
+        "gates": {"check": {"kind": "human", "label": "Check"}},
+        "edges": [{"from": "designer", "to": "check"},
+                  {"from": "check", "to": "designer", "if": "check.decision == 'answer'"}]})
+    asked = "### 1. Which place?\n| Option | What |\n|---|---|\n| A | A fixed place |\n"
+    long_guide = "g" * (io_tool.PIECE + 500)
+    q = agent_query({"designer": lambda rid, n: {"questions": asked, "guide": long_guide,
+                                                 "status": "needs_answers"}})
+    rn = Runner(base, q)
+
+    async def go():
+        r = rn.start("ask", inputs={"brief": "b"}, run_id="a1")
+        await wait(r)
+        rn.decide(r.id, "answer", "Q: 1. Which place?\nA: A\n(A = A fixed place)")
+        await wait(r)
+        return r
+
+    run(go())
+    second = [c for c in q.log if c["agent"] == "designer"][1]["prompt"]
+    assert asked in second and long_guide not in second
+    assert f"earlier/designer/guide.md ({len(long_guide)} characters)" in second
+    got = asyncio.run(io_tool.get_inputs.handler({"run_id": "a1", "agent": "designer"}))
+    view = json.loads(got["content"][0]["text"])["earlier"]["outputs"]
+    assert view["status"] == "needs_answers"  # short: as it is
+    assert view["guide"] == {"read_file": "earlier/designer/guide.md", "chars": len(long_guide)}
+    assert len(got["content"][0]["text"]) < 2_000
+    first = io_tool.read_piece("a1", "earlier/designer/guide.md")
+    assert first.startswith("g" * io_tool.PIECE) and f"offset={io_tool.PIECE}" in first
+    rest = io_tool.read_piece("a1", "earlier/designer/guide.md", io_tool.PIECE)
+    assert rest.startswith("g" * 500) and "the end" in rest
+    from agent_flow_studio.builder.compile import io_tools
+    from agent_flow_studio.builder.spec import FlowSpec
+    spec = FlowSpec.model_validate(yaml.safe_load((base / "ask" / "flow.yaml").read_text()))
+    assert "mcp__io__read_file" in io_tools(spec, "designer")  # it runs again: it reads them
 
 
 def test_a_loop_without_a_person_says_why_it_stopped(tmp_path):
