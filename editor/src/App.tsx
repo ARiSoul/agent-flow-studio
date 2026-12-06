@@ -187,6 +187,8 @@ function Editor() {
     try { last = localStorage.getItem(LAST_FLOW_KEY); } catch { /* storage not available */ }
     setCurrent(flows.some((f) => f.name === last && !f.clash) ? last : flows[0].name);
   }, [flows, current]);  // eslint-disable-line react-hooks/exhaustive-deps -- setters only
+  const currentRef = useRef(current);
+  currentRef.current = current;
   /** Shows a flow as read (keep: a reload from the disk keeps the selection and the view). */
   const show = (d: Doc, v: Validation, keep: boolean) => {
     setDoc(d);
@@ -203,17 +205,25 @@ function Editor() {
       if (v) rf.setViewport(v); else rf.fitView(FIT);
     }, 50);
   };
-  const ccFiles = useCCFiles({ dialog, dirty, doc, flash, nodeStyle, refreshFlows, setSaved, t, show });
+  const ccFiles = useCCFiles({ current, dialog, dirty, doc, flash, nodeStyle, refreshFlows, setSaved, t, show });
   useEffect(() => {
     if (!current) return;
     try { localStorage.setItem(LAST_FLOW_KEY, current); } catch { /* storage not available */ }
-    if (flows.find((f) => f.name === current && !f.clash)?.kind === "claude-code") {
-      ccFiles.open(current).catch((e) => flash(String(e), true));
+    const name = current;
+    ccFiles.clear();  // at once: until the new flow is read, nothing saves to the old one's files
+    if (flows.find((f) => f.name === name && !f.clash)?.kind === "claude-code") {
+      ccFiles.open(name).catch((e) => {
+        if (currentRef.current === name) { setDoc(null); setSaved(""); }  // never the old flow's doc under this name
+        flash(String(e), true);
+      });
       return;
     }
-    ccFiles.clear();
-    api.load(current).then((r) => show(ensureLayout({ spec: r.spec, prompts: r.prompts }, nodeStyle), r, false))
-      .catch((e) => flash(String(e), true));
+    api.load(name).then((r) => {
+      if (currentRef.current === name) show(ensureLayout({ spec: r.spec, prompts: r.prompts }, nodeStyle), r, false);
+    }).catch((e) => {
+      if (currentRef.current === name) setDoc((d) => (d?.side ? null : d));  // a Claude Code doc never stays under a studio name
+      flash(String(e), true);
+    });
   }, [current, rf]);  // eslint-disable-line react-hooks/exhaustive-deps -- the flow list of this render
 
   // ---- validate (debounced) on every change
@@ -253,6 +263,7 @@ function Editor() {
   const save = useCallback(async (): Promise<boolean> => {
     if (!doc || !current) return false;
     if (ccFiles.meta) return ccFiles.save();  // a Claude Code flow: its files, over the disk version
+    if (doc.side) return false;  // a Claude Code doc still shown while another flow loads: never a studio save
     try {
       let r = await api.save(current, tidy(doc));
       if (r.private_terms?.length) {

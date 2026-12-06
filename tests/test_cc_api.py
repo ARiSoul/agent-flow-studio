@@ -233,3 +233,16 @@ def test_open_terminal_prompt_quotes_for_each_shell(tmp_path, monkeypatch):
         claude_sessions.open_terminal_prompt(str(tmp_path), "/f a=x&calc")
     with pytest.raises(ValueError):
         claude_sessions.open_terminal_prompt(str(tmp_path / "missing"), "/f")
+
+
+def test_save_refuses_a_view_of_another_flow_or_without_side(client, repo):
+    body = client.get("/api/cc-flows/review-loop").json()
+    before = _files(repo)
+    other = {**body["spec"], "name": "parallel"}  # a studio flow's doc under this flow's name
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": other, "side": body["side"], "base": body["stamp"]})
+    assert r.status_code == 422 and "another flow" in r.text
+    r = client.put("/api/cc-flows/review-loop", headers=H,
+                   json={"spec": body["spec"], "base": body["stamp"]})
+    assert r.status_code == 422  # no side: not a Claude Code view
+    assert _files(repo) == before

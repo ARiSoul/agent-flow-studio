@@ -90,6 +90,20 @@ export function ccDirtyConflict(localDirty: boolean, base: string, disk: string)
   return localDirty ? "ask" : "reload";
 }
 
+/** What a poll does with a disk stamp: as ccDirtyConflict, but a stamp the person was already
+ * asked about (and closed the window on) is not asked again while the edits are still here. */
+export function ccPollDecision(localDirty: boolean, base: string, disk: string, asked: string): "none" | "reload" | "ask" {
+  const what = ccDirtyConflict(localDirty, base, disk);
+  return what === "ask" && disk === asked ? "none" : what;
+}
+
+/** A poll's result still applies: the flow it read is the open one, and no save started since
+ * the tick began (else it could show a version older than the save). */
+export function ccPollFresh(tick: { name: string; saves: number },
+  now: { name: string | null; current: string | null; saves: number; saving: boolean }): boolean {
+  return now.name === tick.name && now.current === tick.name && now.saves === tick.saves && !now.saving;
+}
+
 /** One flow list for the picker: studio flows, then Claude Code flows; a name already listed is
  * marked (the server reports the clash as a problem; only the first one opens). */
 export function mergeFlows(studio: FlowSummary[], cc: FlowSummary[]): FlowSummary[] {

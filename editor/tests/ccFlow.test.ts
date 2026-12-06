@@ -2,7 +2,7 @@
 // a validation, the selection after a reload and the diff of the owned parts (ccFlow.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ccChangedParts, ccDirtyConflict, ccKeepSelection, ccParts, ccValidation, mergeFlows, unifiedDiff } from "../src/ccFlow.ts";
+import { ccChangedParts, ccDirtyConflict, ccKeepSelection, ccParts, ccPollDecision, ccPollFresh, ccValidation, mergeFlows, unifiedDiff } from "../src/ccFlow.ts";
 import { diffLines } from "../src/diffLines.ts";
 import type { Doc } from "../src/types.ts";
 
@@ -64,4 +64,21 @@ test("a unified diff that diffLines reads: removed lines are mine, added lines a
   assert.deepEqual(lines.filter((l) => l.kind !== "hunk").map((l) => [l.kind, l.text]),
     [["same", "one"], ["del", "two"], ["add", "2"], ["same", "three"], ["add", "four"]]);
   assert.equal(unifiedDiff("same", "same"), "");
+});
+
+test("a poll: the stamp asked about is skipped only while there are edits here", () => {
+  assert.equal(ccPollDecision(false, "a", "a", ""), "none");
+  assert.equal(ccPollDecision(true, "a", "b", ""), "ask");
+  assert.equal(ccPollDecision(true, "a", "b", "b"), "none");  // asked already (Escape): not every tick
+  assert.equal(ccPollDecision(false, "a", "b", "b"), "reload");  // undone back to clean: reload it
+});
+
+test("a poll result applies only to the same open flow with no save since the tick began", () => {
+  const tick = { name: "f", saves: 2 };
+  const now = { name: "f", current: "f", saves: 2, saving: false };
+  assert.equal(ccPollFresh(tick, now), true);
+  assert.equal(ccPollFresh(tick, { ...now, saves: 3 }), false);  // a save started and ended meanwhile
+  assert.equal(ccPollFresh(tick, { ...now, saving: true }), false);
+  assert.equal(ccPollFresh(tick, { ...now, current: "g" }), false);  // another flow is open now
+  assert.equal(ccPollFresh(tick, { ...now, name: null }), false);  // the flow was closed
 });

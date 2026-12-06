@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../api";
 import { CCConflict } from "../CCConflict";
-import { ccDirtyConflict, ccValidation, loadCC, saveCC, stampCC, validateCC, type CCLoaded, type CCProblem, type CCState } from "../ccFlow";
+import { ccPollDecision, ccPollFresh, ccValidation, loadCC, saveCC, stampCC, validateCC, type CCLoaded, type CCProblem, type CCState } from "../ccFlow";
 import { useI18n } from "../i18n";
 import { localizeServer } from "../i18n/server";
 import { ensureLayout, tidy } from "../model";
@@ -16,7 +16,7 @@ export const POLL_MS = 2000;
 /** What the editor keeps of the open Claude Code flow besides its doc. */
 interface Meta { name: string; stamp: string; readOnly: boolean; problems: CCProblem[]; skillPath: string; root: string }
 
-export function useCCFiles(c: Pick<EditorCtx, "dialog" | "dirty" | "doc" | "flash" | "nodeStyle" | "refreshFlows" | "setSaved" | "t">
+export function useCCFiles(c: Pick<EditorCtx, "current" | "dialog" | "dirty" | "doc" | "flash" | "nodeStyle" | "refreshFlows" | "setSaved" | "t">
   & { show: (d: Doc, v: Validation, keep: boolean) => void }) {
   const { lang } = useI18n();
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -27,22 +27,34 @@ export function useCCFiles(c: Pick<EditorCtx, "dialog" | "dirty" | "doc" | "flas
   live.current = { c, meta, conflict };
   const asked = useRef("");  // the disk stamp the person was last asked about
   const saving = useRef(false);  // our own save changes the stamp: the timer waits
+  const saves = useRef(0);  // saves started: a poll result read before one is stale
 
   /** Shows a version read from the disk (keep: the selection and the view stay). */
   const apply = (name: string, l: CCLoaded, keep: boolean) => {
+    if (live.current.c.current !== name) return;  // another flow was opened meanwhile
+    live.current.meta = { name, stamp: l.stamp, readOnly: l.read_only, problems: l.problems, skillPath: l.skill_path, root: l.root };
     setMeta({ name, stamp: l.stamp, readOnly: l.read_only, problems: l.problems, skillPath: l.skill_path, root: l.root });
     live.current.c.show(docOf(l), ccValidation(l.problems), keep);
   };
-  const open = async (name: string) => { asked.current = ""; setConflict(null); apply(name, await loadCC(name), false); };
-  const clear = () => { setMeta(null); setConflict(null); };
+  /** Forgets the open Claude Code flow at once (a switch, a failed open): no save, no poll. */
+  const clear = () => { live.current.meta = null; live.current.conflict = null; setMeta(null); setConflict(null); };
+  /** Opens a flow; a result for a flow that is no longer the current one is dropped. */
+  const open = async (name: string) => {
+    clear();
+    asked.current = "";
+    try { apply(name, await loadCC(name), false); }
+    catch (e) { if (live.current.c.current === name) clear(); throw e; }
+  };
   const validate = (name: string, doc: Doc): Promise<Validation> | null =>
     meta?.readOnly ? null : validateCC(name, tidy(doc));  // a read-only flow keeps the problems it was read with
 
   const save = async (force = false, base?: string): Promise<boolean> => {
     const { c: { doc, flash, refreshFlows, setSaved, t }, meta: m } = live.current;
-    if (!doc || !m) return false;
+    // only the open flow's own doc goes to its files (never a doc of another flow)
+    if (!doc || !m || m.name !== live.current.c.current || !doc.side || doc.spec.name !== m.name) return false;
     if (m.readOnly) { flash(t("cc.readOnlyNoSave"), true); return false; }
     saving.current = true;
+    saves.current++;
     try {
       const r = await saveCC(m.name, tidy(doc), base ?? m.stamp, force);
       if ("stamp" in r) {
@@ -66,18 +78,20 @@ export function useCCFiles(c: Pick<EditorCtx, "dialog" | "dirty" | "doc" | "flas
   useEffect(() => {
     if (!watched) return;
     const name = watched;
-    const mine = () => live.current.meta?.name === name;
     let busy = false;
     const id = window.setInterval(async () => {
-      if (busy || saving.current || live.current.conflict || document.visibilityState !== "visible" || !mine()) return;
+      const tick = { name, saves: saves.current };
+      const fresh = () => !live.current.conflict && ccPollFresh(tick, { name: live.current.meta?.name ?? null,
+        current: live.current.c.current, saves: saves.current, saving: saving.current });
+      const decide = (disk: string) => ccPollDecision(live.current.c.dirty, live.current.meta!.stamp, disk, asked.current);
+      if (busy || document.visibilityState !== "visible" || !fresh()) return;
       busy = true;
       try {
         const disk = await stampCC(name);
-        if (!mine() || saving.current || disk === asked.current) return;
-        if (ccDirtyConflict(live.current.c.dirty, live.current.meta!.stamp, disk) === "none") return;
+        if (!fresh() || decide(disk) === "none") return;
         const l = await loadCC(name);
-        if (!mine() || saving.current) return;
-        const what = ccDirtyConflict(live.current.c.dirty, live.current.meta!.stamp, l.stamp);
+        if (!fresh()) return;
+        const what = decide(l.stamp);
         if (what === "reload") apply(name, l, true);
         else if (what === "ask") { asked.current = l.stamp; setConflict(l); }
       } catch { /* the server or the files are busy: the next tick tries again */ }

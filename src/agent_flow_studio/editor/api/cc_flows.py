@@ -34,6 +34,7 @@ class ViewBody(BaseModel):
 
 
 class SaveBody(ViewBody):
+    side: dict[str, Any]  # required: a body without it is not a Claude Code view
     base: str = Field(max_length=128)
     force: bool = False  # save over a disk change: the person confirmed (person_only)
 
@@ -198,6 +199,8 @@ def register(app: FastAPI, ctx: Ctx) -> None:
     def save(name: str, body: SaveBody, request: Request) -> JSONResponse:
         if body.force:
             person_only(request)  # saving over a change made in Claude Code
+        if body.spec.get("name") != name:  # a view of another flow never goes to these files
+            raise HTTPException(422, f"the view is of another flow, not {name}")
         lf = _load(name)
         if lf.read_only:
             return JSONResponse({"detail": "read_only"}, status_code=409)
