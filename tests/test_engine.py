@@ -400,6 +400,68 @@ def test_loop_then_gate(tmp_path):
     assert r.status == "gate" and r.gate["gate"] == "publish"
 
 
+def _talk_flow(base):
+    """A designer that asks, a human gate that sends it back with the person's reply (the
+    designer does not read the gate's comment as an input: the studio gives it anyway)."""
+    return write_flow(base, {
+        "name": "talk", "title": "t", "execution": "graph", "start": "designer",
+        "inputs": {"brief": {"type": "text"}},
+        "agents": {"designer": agent(max_runs=2, inputs={"brief": {"from": "input.brief"}},
+                                     outputs={"guide": {"type": "markdown"}})},
+        "gates": {"check": {"kind": "human", "label": "Check"}},
+        "edges": [{"from": "designer", "to": "check"},
+                  {"from": "check", "to": "designer", "if": "check.decision == 'answer'"}]})
+
+
+def test_a_step_sent_back_by_a_person_gets_every_reply_and_its_last_round(tmp_path):
+    base = tmp_path / "flows"
+    _talk_flow(base)
+    q = agent_query({"designer": lambda rid, n: {"guide": f"guide v{n}"}})
+    rn = Runner(base, q)
+    replies = ["I want more than 3 classes", "Still 3? At least 5, please", "Third time: 5+"]
+
+    async def go():
+        r = rn.start("talk", inputs={"brief": "b"}, run_id="t1")
+        await wait(r)
+        for text in replies:  # more rounds than max_runs: a person paces each one
+            assert r.status == "gate"
+            rn.decide(r.id, "answer", text)
+            await wait(r)
+        return r
+
+    r = run(go())
+    calls = [c for c in q.log if c["agent"] == "designer"]
+    assert len(calls) == 4 and r.status == "gate" and not types(r, "loop_limit")
+    assert "runs again" not in calls[0]["prompt"]
+    last = calls[3]["prompt"]
+    assert "## This step runs again (round 4)" in last
+    assert [last.index(t) for t in replies] == sorted(last.index(t) for t in replies)
+    assert io_tool.earlier("t1", "designer") == {"round": 3, "outputs": {"guide": "guide v3"}}
+    got = asyncio.run(io_tool.get_inputs.handler({"run_id": "t1", "agent": "designer"}))
+    data = json.loads(got["content"][0]["text"])
+    assert data["earlier"]["outputs"]["guide"] == "guide v3"
+    assert [x["comment"] for x in data["replies"]] == replies
+
+
+def test_a_loop_without_a_person_says_why_it_stopped(tmp_path):
+    base = tmp_path / "flows"
+    _loop_flow(base)
+    q = agent_query(defaults={"prep": {"topic": "t"}, "writer": {"draft": "d"},
+                              "reviewer": {"ok": False, "notes": "n"}})
+    rn = Runner(base, q)
+
+    async def go():
+        r = rn.start("looped", inputs={"x": "1"}, run_id="l3")
+        await wait(r)
+        return r
+
+    r = run(go())
+    end = r.events[-1]
+    assert end["status"] == "done"
+    assert "writer ran 2 times (max_runs 2)" in end["message"]
+    assert types(r, "loop_limit")[0]["max_runs"] == {"writer": 2}
+
+
 # --- missing outputs ---------------------------------------------------------------------------
 def test_missing_outputs_follow_up_then_fail(flows):
     q = agent_query({"researcher_a": lambda rid, n: {}})

@@ -93,7 +93,10 @@ connectors (Azure, Azure DevOps, GitHub, APIs) and writes with controlled autono
   only) and saves the outputs with `io.store_output` (type checks).
 - Execution per flow (`execution`): `orchestrator` (LLM, `compile_flow`) or `graph` (`engine.py`:
   one session per agent from `compile_agent`, guard with `fixed_agent`, parallel branches, joins,
-  `if`/`when`, loops with `max_runs`). Legacy flows (no `inputs`) keep the one `input` that is also
+  `if`/`when`, loops with `max_runs` — none for a loop out of a human gate; an agent that runs
+  again gets `io.keep_earlier` (its last round, `get_inputs` → `earlier`) and every person's reply
+  of the run (`io.gate_replies`, `_gate_log.json`) in its message, `engine._again`; a loop stopped
+  at its limit says so in the end message and a `loop_limit` log line). Legacy flows (no `inputs`) keep the one `input` that is also
   the run id. The orchestrator is for short flows: `builder/convert.py` (`orchestrator_limit` =
   a validation warning above `ORCH_MAX_AGENTS` = 3; `graph_notes` = what works differently in
   graph mode; `to_graph` = `execution: graph` + clears go-on `when` texts like "finished", which

@@ -35,6 +35,9 @@ if TYPE_CHECKING:
 IO_DIR = "io"
 INPUTS_FILE = "_inputs.json"
 GATES_FILE = "_gates.json"
+GATE_LOG = "_gate_log.json"  # every human reply of the run, oldest first (a step that runs again)
+EARLIER_SUFFIX = ".earlier.json"  # a step's outputs of its last round, kept when it runs again
+MAX_REPLY = 8_000   # characters of one reply in a repeated step's message
 HANDOFF_FILE = "_handoff.json"  # where flow inputs came from: input -> {flow, run, agent, output}
 GIVEN_SUFFIX = ".given.json"  # free inputs given to an agent (agent test mode)
 OUTPUTS_DIR = "outputs"  # runs/<id>/outputs/: text and markdown outputs as files
@@ -137,6 +140,28 @@ def record_gate(run_id: str, gate: str, decision: str, comment: str) -> None:
     data = _read_json(p)
     data[gate] = {"decision": decision, "comment": comment}
     _write_json(p, data)
+    log = _io_path(run_id, GATE_LOG)
+    replies = _read_json(log).get("replies", [])
+    replies.append({"gate": gate, "decision": decision, "comment": comment})
+    _write_json(log, {"replies": replies})
+
+
+def gate_replies(run_id: str) -> list[dict[str, Any]]:
+    """The person's replies at the human gates of this run, oldest first."""
+    return list(_read_json(_io_path(run_id, GATE_LOG)).get("replies", []))
+
+
+def keep_earlier(run_id: str, agent: str, round_: int) -> None:
+    """Before a step runs again: its outputs of the last round, so the new round starts from
+    them (a step cannot take its own output as an input)."""
+    last = outputs(run_id, agent)
+    if last:
+        _write_json(_io_path(run_id, agent + EARLIER_SUFFIX), {"round": round_, "outputs": last})
+
+
+def earlier(run_id: str, agent: str) -> dict[str, Any]:
+    """{round, outputs} of the step's last round, or {} (it did not run before in this run)."""
+    return _read_json(_io_path(run_id, agent + EARLIER_SUFFIX))
 
 
 def clear_outputs(run_id: str, agent: str) -> None:
@@ -349,9 +374,14 @@ async def get_inputs(args):
     except ValueError as e:
         return err(str(e))
     a = spec.agents[args["agent"]]
-    return ok({"inputs": values, "missing": missing,
-               "outputs_to_save": {n: t.type + ("[]" if t.multiple else "")
-                                   for n, t in a.outputs.items()}})
+    out: dict[str, Any] = {"inputs": values, "missing": missing,
+                           "outputs_to_save": {n: t.type + ("[]" if t.multiple else "")
+                                               for n, t in a.outputs.items()}}
+    before = earlier(args["run_id"], args["agent"])
+    if before:  # this step runs again: start from its last round and the person's replies
+        out["earlier"] = before
+        out["replies"] = gate_replies(args["run_id"])
+    return ok(out)
 
 
 @tool("set_output", "Saves one of your outputs. 'value' must match the output type (text, number, "

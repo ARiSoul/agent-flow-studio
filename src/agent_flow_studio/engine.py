@@ -12,9 +12,11 @@ orchestrator.
   an edge with neither always fires.
 - A back edge that fires (a loop) runs that part of the graph again: the loop target and the
   nodes it reaches are reset (nodes that are still running are left alone), limited by the
-  `max_runs` of every agent in that part. The loop wins over forward edges fired by the same node.
-  Each agent's outputs are cleared right before it runs, so a loop target can still read the
-  outputs of the node that sent it back.
+  `max_runs` of every agent in that part, except a loop out of a human gate (each round waits for
+  the person). The loop wins over forward edges fired by the same node. Each agent's outputs are
+  cleared right before it runs, so a loop target can still read the outputs of the node that sent
+  it back; an agent that runs again keeps its last round (`io.keep_earlier`) and gets the person's
+  replies of the run (`io.gate_replies`) in its message and in `get_inputs`.
 - Required outputs missing after a session: one follow-up message in the same session; if they
   are still missing, the node fails and the run ends with an error (after running nodes finish).
 - Gates: a human gate pauses the run (no new nodes start; running ones finish); the decision
@@ -286,6 +288,7 @@ class GraphEngine:
         self.state: dict[str, str] = {n: "waiting" for n in [*spec.agents, *spec.gates]}
         self.decided: dict[int, bool] = {}
         self.runs: dict[str, int] = dict.fromkeys(spec.agents, 0)
+        self.limited: list[str] = []  # loops stopped at their max_runs (said at the end)
         self.ready: list[str] = []
         self.tasks: dict[asyncio.Task[_Result], str] = {}
         self.pending_gates: list[dict[str, Any]] = []
@@ -665,11 +668,19 @@ class GraphEngine:
 
     def _loop_allowed(self, i: int) -> bool:
         e = self.spec.edges[i]
+        g = self.spec.gates.get(e.from_)
+        if g is not None and g.kind == "human":  # each round waits for a person's reply
+            return True
         part = forward_reach(self.spec, e.to, self.back)
         over = sorted(a for a in part if a in self.spec.agents
                       and self.runs[a] >= self.spec.agents[a].max_runs)
         if over:
-            self.emit({"type": "loop_limit", "from": e.from_, "to": e.to, "agents": over})
+            self.emit({"type": "loop_limit", "from": e.from_, "to": e.to, "agents": over,
+                       "max_runs": {a: self.spec.agents[a].max_runs for a in over}})
+            self.limited.append(
+                f"the loop back to {e.to} stopped: " + ", ".join(
+                    f"{a} ran {self.runs[a]} times (max_runs {self.spec.agents[a].max_runs})"
+                    for a in over))
             return False
         return True
 
@@ -703,7 +714,7 @@ class GraphEngine:
             return Outcome("paused", message="paused by the person: " + ", ".join(sorted(self.paused)))
         if self.mode in ("step", "until") and self.ready:
             return Outcome("paused")
-        return Outcome("done")
+        return Outcome("done", message="; ".join(self.limited))
 
     # --- one agent
     async def _agent(self, name: str) -> _Result:
@@ -765,6 +776,8 @@ class GraphEngine:
                     name, AFTER_PAUSE.format(run_id=self.run_id, agent=name),
                     self.compiled.agent_options(name, resume=resume_sid))
             else:
+                if self.runs[name] > 1:  # it runs again: keep its last round for the new one
+                    io_tool.keep_earlier(self.run_id, name, self.runs[name] - 1)
                 io_tool.clear_outputs(self.run_id, name)
                 sid, error = await self._session(name, self._message(name, values),
                                                  self.compiled.agent_options(name))
@@ -968,9 +981,36 @@ class GraphEngine:
             outs = [f"`{n}`" + ("" if t.required else " (optional)") for n, t in a.outputs.items()]
             lines.append("\nBefore you finish, save your outputs with `set_output`: "
                          + ", ".join(outs) + ".")
+        lines += self._again(name)
         if self.instruction:
             lines += ["", "Instruction for this test run:", self.instruction]
         return "\n".join(lines)
+
+    def _again(self, name: str) -> list[str]:
+        """A step that runs again in this run: the person's replies (all of them, the newest
+        last) and where its work of the last round is. Without this a new round starts blind."""
+        before = io_tool.earlier(self.run_id, name)
+        if not before or self.runs[name] < 2:
+            return []
+        replies = [r for r in io_tool.gate_replies(self.run_id)
+                   if (r.get("comment") or "").strip() or r.get("decision") != "approve"]
+        lines = ["", f"## This step runs again (round {self.runs[name]})",
+                 (f"You already ran {self.runs[name] - 1} time(s) in this run. Your outputs of "
+                  "the last round are in `get_inputs` → `earlier.outputs` (its files stay in the "
+                  "run folder). Start from them: apply every reply below, keep what the person "
+                  "did not ask to change, and never go back to a choice the person refused.")]
+        if replies:
+            lines.append("\nThe person's replies in this run, oldest first (the last one is new; "
+                         "earlier ones still hold unless a later one changes them):")
+            for k, r in enumerate(replies, 1):
+                text = (r.get("comment") or "").strip() or "(no comment)"
+                if len(text) > io_tool.MAX_REPLY:
+                    text = text[:io_tool.MAX_REPLY] + "… (full text: get_inputs → replies)"
+                lines.append(f"\n### Reply {k} at `{r.get('gate')}` ({r.get('decision')})"
+                             f"\n{text}")
+            lines.append("\nIn your outputs, say briefly how you applied each point of the last "
+                         "reply.")
+        return lines
 
     async def _session(self, name: str, prompt: str, options: ClaudeAgentOptions
                        ) -> tuple[str | None, str | None]:

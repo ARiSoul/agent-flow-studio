@@ -283,6 +283,11 @@ sometimes several folders), like a Postman workspace. Choose it in the top bar (
   files on the chat. Images (PNG, JPEG, GIF, WebP), PDFs and text files (logs, JSON, YAML…), up to
   5 per message (5 MB each, PDFs 10 MB). They stay with the conversation on this machine and show
   again in its history; text that looks like a secret is masked before the model sees it.
+- **Rounds with a person**: when a human gate sends a step back (your answer or changes), the step
+  gets every reply you gave in this run, oldest first, and its own work of the last round, and is
+  told to start from it and apply each point. These rounds have no limit (`max_runs` limits only
+  loops without a person). A loop without a person that reaches `max_runs` ends the run with a
+  line that says which step reached its limit.
 - **Human gates in graph mode**: the links out of a gate decide with `if: <gate>.decision == "approve"`
   (also `"reject"` and `"answer"`). A reject with no matching link ends the run; **Answer and
   continue** with no matching link asks again (it no longer ends the run with everything after
