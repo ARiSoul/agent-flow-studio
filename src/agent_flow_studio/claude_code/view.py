@@ -7,6 +7,7 @@ The view keys agents by *step id*; the agent file's name is in ``side["steps"][i
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -159,7 +160,20 @@ def _match_edges(spec_edges: list[dict], side_edges: list[dict]) -> list[dict]:
     return out
 
 
-_NEW_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_NEW_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
+            *(f"lpt{i}" for i in range(1, 10))}
+
+
+def _new_path(sid: str, name: Any, agents: dict[str, CCAgent], root: Path) -> Path:
+    if not isinstance(name, str) or not _NEW_NAME.fullmatch(name) or name in _DEVICES:
+        raise ValueError(f"step {sid!r}: {name!r} is not a valid agent name")
+    path = Path(root) / ".claude" / "agents" / f"{name}.md"
+    key = os.path.normcase(str(path))
+    if path.exists() or any(os.path.normcase(str(a.path)) == key for a in agents.values()):
+        raise ValueError(f"step {sid!r}: the agent file for {name!r} already exists "
+                         "but is not an agent of that name")
+    return path
 
 
 def from_view(spec: dict, side: dict, agents: dict[str, CCAgent],
@@ -168,6 +182,7 @@ def from_view(spec: dict, side: dict, agents: dict[str, CCAgent],
     never from ``side`` (which the browser sends back). A name not in it is a new project
     agent, written at ``<root>/.claude/agents/<name>.md``."""
     created: set[str] = set()
+    new_paths: dict[str, Path] = {}
     sagents: dict[str, Any] = spec.get("agents", {})
     sgates: dict[str, Any] = spec.get("gates", {})
     sides: dict[str, Any] = side.get("steps", {})
@@ -185,13 +200,14 @@ def from_view(spec: dict, side: dict, agents: dict[str, CCAgent],
         if sid in sagents:
             a = sagents[sid]
             fname = ss.get("agent", sid)
+            if not isinstance(fname, str):
+                raise ValueError(f"step {sid!r}: {fname!r} is not a valid agent name")
             base = agents.get(fname)
             if base is None:
-                if not _NEW_NAME.match(str(fname)):
-                    raise ValueError(f"step {sid!r}: {fname!r} is not a valid agent name")
-                base = CCAgent(fname, "", [], None, "",
-                               Path(root) / ".claude" / "agents" / f"{fname}.md", False)
+                path = _new_path(sid, fname, agents, root)
+                base = CCAgent(fname, "", [], None, "", path, False)
                 created.add(fname)
+                new_paths[fname] = path
             steps[sid] = CCStep(agent=fname, message=ss.get("message", ""),
                                 max_runs=a.get("max_runs", 3), join=a.get("join", "all"),
                                 **common)
@@ -238,8 +254,7 @@ def from_view(spec: dict, side: dict, agents: dict[str, CCAgent],
                                 **common)
     out_agents: dict[str, CCAgent] = {}
     for fname, (_, changed) in edited.items():
-        cur = agents.get(fname) or CCAgent(
-            fname, "", [], None, "", Path(root) / ".claude" / "agents" / f"{fname}.md", False)
+        cur = agents.get(fname) or CCAgent(fname, "", [], None, "", new_paths[fname], False)
         out_agents[fname] = replace(cur, **changed) if changed else cur
     edges: list[CCEdge] = []
     spec_edges = spec.get("edges", [])

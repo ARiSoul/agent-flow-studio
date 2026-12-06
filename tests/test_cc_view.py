@@ -203,3 +203,28 @@ def test_bad_new_agent_name_is_refused(ref, bad):
     side["steps"]["build"]["agent"] = bad
     with pytest.raises(ValueError, match="not a valid agent name"):
         V.from_view(spec, side, ref[1], root=ref[2])
+
+
+def _new(ref, name):
+    spec, side = _view(ref)
+    side["steps"]["build"]["agent"] = name
+    return V.from_view(spec, side, ref[1], root=ref[2])
+
+
+def test_new_agent_never_lands_on_an_existing_file(ref):
+    d = ref[2] / ".claude" / "agents"
+    (d / "helper.md").write_text("---\nname: assistant-x\n---\nbody\n", encoding="utf-8")
+    (d / "broken.md").write_text("---\nname: [oops\n---\n", encoding="utf-8")
+    ref[1].update(list_agents([ref[2]]))
+    for name in ("helper", "broken", "builder"):
+        if name == "builder":
+            assert _new(ref, name)[1]["builder"].path == d / "builder.md"
+            continue
+        with pytest.raises(ValueError, match=name):
+            _new(ref, name)
+
+
+@pytest.mark.parametrize("bad", ["abc\n", "con", "nul", "com1", "lpt9", 5, None, ["a"]])
+def test_new_agent_name_edge_cases(ref, bad):
+    with pytest.raises(ValueError, match="not a valid agent name"):
+        _new(ref, bad)
