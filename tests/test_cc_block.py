@@ -93,3 +93,36 @@ def test_rules_state_and_put():
     assert rules.put_rules(old) == put
     crlf = rules.put_rules("a\r\nb\r\n")
     assert "\n" not in crlf.replace("\r\n", "")
+
+
+def test_written_block_reads_back_with_standard_yaml():
+    import yaml
+
+    from agent_flow_studio.claude_code.block import dump_flow
+
+    flow = read_skill(_text()).flow
+    flow2 = flow.model_copy(update={"title": "True"})
+    for f in (flow, flow2):
+        out = write_skill(read_skill("---\nname: x\n---\n"), f, "x", "d")
+        inner = out.split("```yaml flow\n")[1].rsplit("```", 1)[0]
+        assert yaml.safe_load(inner) == {"version": 1, **f.model_dump(by_alias=True,
+                                                                      exclude_defaults=True)}
+        assert read_skill(out).flow == f
+    assert "on: approve" not in dump_flow(flow)
+    assert 'title: "True"' in dump_flow(flow2) or "title: 'True'" in dump_flow(flow2)
+
+
+def test_only_top_level_fences_are_blocks():
+    real = "```yaml flow\ntitle: t\nsteps: {a: {agent: x}}\n```\n"
+    for outer in ("```md", "````", "~~~"):
+        close = outer[0] * len(outer.rstrip("md"))
+        inner = "" if outer == "```md" else "```\n"  # in a 3-backtick fence a closer ends it
+        nested = f"{outer}\n```yaml flow\ntitle: no\n{inner}{close}\n"
+        text = "---\nname: x\n---\n" + nested + "\n" + real
+        sk = read_skill(text)
+        assert sk.error is None and sk.flow.title == "t"
+        assert text[sk.block_span[0]:sk.block_span[1]] == "title: t\nsteps: {a: {agent: x}}\n" \
+            or text.endswith(real)
+        assert sk.doc.body[sk.block_span[0]:sk.block_span[1]].startswith("title: t")
+    tilde = "~~~yaml flow\ntitle: t\nsteps: {a: {agent: x}}\n~~~\n"
+    assert read_skill(tilde).error is None

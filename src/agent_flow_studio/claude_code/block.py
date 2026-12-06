@@ -14,8 +14,6 @@ from ..messages import MsgError, msg
 from . import doc as _doc
 
 _FILE = re.compile(r"^[\w.-]{1,80}$")
-_OPEN = re.compile(r"^```yaml flow[ \t]*\r?$")
-_CLOSE = re.compile(r"^```[ \t]*\r?$")
 
 
 class _Strict(BaseModel):
@@ -90,33 +88,39 @@ class _Loader(_NoAliases):
 
 
 class _Dumper(yaml.SafeDumper):
-    pass
+    """The standard dumper: bool-like words (``on``, ``Yes``, ``True``) are quoted, so any
+    YAML 1.1 reader gets the same data back."""
 
 
 _BOOL = re.compile(r"^(?:true|false)$")
-for _cls in (_Loader, _Dumper):
-    _cls.yaml_implicit_resolvers = {
-        k: [(t, r) for t, r in v if t != "tag:yaml.org,2002:bool"]
-        for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
-    }
-    _cls.add_implicit_resolver("tag:yaml.org,2002:bool", _BOOL, list("tf"))
+_Loader.yaml_implicit_resolvers = {
+    k: [(t, r) for t, r in v if t != "tag:yaml.org,2002:bool"]
+    for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_Loader.add_implicit_resolver("tag:yaml.org,2002:bool", _BOOL, list("tf"))
+
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def _spans(body: str) -> list[tuple[int, int]]:
-    """Inner-YAML spans of every ``yaml flow`` block."""
+    """Inner-YAML spans of every top-level ``yaml flow`` fence (CommonMark fences)."""
     out: list[tuple[int, int]] = []
     pos = 0
-    start: int | None = None
+    open_: tuple[str, int, bool, int] | None = None  # char, length, is flow, inner start
     for line in re.findall(r"[^\n]*\n|[^\n]+", body):
-        if start is None:
-            if _OPEN.match(line.rstrip("\n")):
-                start = pos + len(line)
-        elif _CLOSE.match(line.rstrip("\n")):
-            out.append((start, pos))
-            start = None
+        bare = line.rstrip("\r\n")
+        m = _FENCE.match(bare)
+        if open_ is None:
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                info = m.group(2).strip()
+                open_ = (m.group(1)[0], len(m.group(1)), info == "yaml flow", pos + len(line))
+        elif m and m.group(1)[0] == open_[0] and len(m.group(1)) >= open_[1] and not m.group(2).strip():
+            if open_[2]:
+                out.append((open_[3], pos))
+            open_ = None
         pos += len(line)
-    if start is not None:  # an unclosed block runs to the end
-        out.append((start, pos))
+    if open_ is not None and open_[2]:  # an unclosed block runs to the end
+        out.append((open_[3], pos))
     return out
 
 
