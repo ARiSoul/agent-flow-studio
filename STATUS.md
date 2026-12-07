@@ -4,9 +4,18 @@ Hand-over file between machines/accounts. **When you start:** read this. **When 
 update "Current state" and "Next steps", add a line to the "Log" (date, machine/account in generic
 terms — no emails —, what was done) and commit + push.
 
-## Where we stopped (2026-12-06, Claude Code flows)
+## Where we stopped (2026-12-07, Claude Code flows merged)
 
-Branch `claude-code-flows` (not merged): flows that live as Claude Code files. Design in
+PR #11 merged into main (squash `c918e20`). The main CI after it failed in E2E: the Agent library
+window, opened before the page had loaded the library, opened on the empty-library view (assistant
+open, nothing selected), so a click on "Assistant" closed it. Fixed: "Manage" loads the list, then
+opens the window (`test_the_window_waits_for_the_library_list` holds `/api/agents` to prove it).
+Seen once locally, not again in a full run: `test_board_e2e.py::test_a_failed_run_says_so_and_view_run_opens_it`
+(a separate flake, not looked into yet).
+
+## Where we stopped earlier (2026-12-06, Claude Code flows)
+
+Branch `claude-code-flows` (merged as PR #11): flows that live as Claude Code files. Design in
 `docs/superpowers/specs/2026-12-06-claude-code-flows-design.md`. Done: `claude_code/` backend
 (doc, agents, block, rules, check, scan, view, move), the API (`cc_flows.py`, `cc_move.py`), the
 editor (view, edit, 2 s poll, conflict card, Move to Claude Code, Board), docs. Claude Code is the
@@ -1076,3 +1085,5 @@ start the editor or the CLI (the studio does not read `.env`).
 - 2026-12-06 · Claude Code flows (branch `claude-code-flows`) · Final review fixes: a moved flow is never live
   (board, runs, subflows, schedules with an attention item); saved agent fields after a save; an unchanged
   flow block keeps its bytes; input key check, conflict texts, `wt` and home-root minors.
+- 2026-12-07 · PR #11 merged. Main CI E2E fix: the Agent library window waits for the library list
+  (it opened on the empty view when Manage came first); new E2E test holds `/api/agents`.

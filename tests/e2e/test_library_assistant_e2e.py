@@ -159,3 +159,20 @@ def test_icon_names_draw_an_icon_never_the_word(page):
         expect(entry).not_to_contain_text("eye")
         expect(entry).not_to_contain_text("telescope")
     assert page.errors == []
+
+
+def test_the_window_waits_for_the_library_list(page):
+    """Manage while the page still loads the library: the window opens on the loaded list (an
+    agent selected, the assistant closed), never on the empty-library view."""
+    held = []
+    page.route("**/api/agents", lambda route: held.append(route))  # held until let go
+    page.reload()
+    page.get_by_role("button", name="Manage").click()
+    page.wait_for_timeout(300)
+    for route in held:
+        route.continue_()
+    page.unroute("**/api/agents")
+    win = page.get_by_role("dialog", name="Agent library")
+    expect(win.get_by_role("textbox", name="Library id")).to_have_value(re.compile(r"\w"))
+    expect(win.get_by_role("region", name="Library assistant")).to_have_count(0)
+    assert page.errors == []

@@ -578,7 +578,9 @@ function Editor() {
       {header}
 
       <Palette cc={isCC} catalog={catalog} library={library} addNode={(k) => addNode(k)} insertLibrary={(l) => insertLibrary(l)}
-        manage={() => setShowLibrary(true)} />
+        // the window opens on the loaded list: an empty one would open it on the assistant
+        manage={() => api.library().then((l) => { setLibrary(l); setShowLibrary(true); })
+          .catch((e) => flash(String(e), true))} />
 
       <main className={`canvas${assistBusy ? " busy" : ""}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}
         onKeyDown={onCanvasKey}>
