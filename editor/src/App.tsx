@@ -34,6 +34,11 @@ import { useNodeActions } from "./appParts/nodeActions";
 import { useLibraryActions } from "./appParts/libraryActions";
 import { useCanvasMenus } from "./appParts/menus";
 import { useFlowFiles } from "./appParts/flowFiles";
+import { useCCFiles } from "./appParts/ccFiles";
+import { ccKeepSelection, listCC, mergeFlows } from "./ccFlow";
+import { MoveToCC } from "./MoveToCC";
+import { ccDropEdges, ccNewStep, ccRemoveStep } from "./ccEdit";
+import { CCRunWindow } from "./CCRun";
 import { FIT, firstView, freeSpot, linkAfter, withPlaceholderWarnings } from "./appParts/layoutHelpers";
 import { useCanvasHandlers } from "./appParts/canvasHandlers";
 import { useShortcuts } from "./appParts/shortcuts";
@@ -94,6 +99,8 @@ function Editor() {
   const [showStudio, setShowStudio] = useState(false);
   const [showSched, setShowSched] = useState<{ flow?: string; inputs?: Record<string, unknown> } | null>(null);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [ccRun, setCcRun] = useState(false);  // the "Run in Claude Code" window
+  const [showMove, setShowMove] = useState(false);  // the "Move to Claude Code…" window
   const [runReq, setRunReq] = useState<RunRequest | null>(null);
   const [runNeeds, setRunNeeds] = useState(0);
   const [runState, setRunState] = useState<"idle" | "running" | "gate">("idle");  // gates and approvals that wait in the Run panel
@@ -137,7 +144,7 @@ function Editor() {
   /** Another environment: the variables and approvals change, the flows stay. */
   const refreshEnv = () => {
     api.catalog().then(setCatalog).catch(() => undefined);
-    if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
+    if (doc && current && !doc.side) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
   };
   /** "Copy to workspace…" works on the saved files: unsaved changes would not go with it. */
   const copyFlow = (how: "copy" | "move" = "copy") => {
@@ -164,7 +171,8 @@ function Editor() {
   };
 
   // ---- load
-  const refreshFlows = useCallback(() => api.flows().then(setFlows), []);
+  // the studio's flows and the workspace's Claude Code flows, in one list
+  const refreshFlows = useCallback(() => Promise.all([api.flows(), listCC()]).then(([s, c]) => setFlows(mergeFlows(s, c))), []);
   useEffect(() => {
     api.catalog().then(setCatalog).catch((e) => flash(String(e), true));
     refreshFlows().then(() => undefined);
@@ -182,37 +190,61 @@ function Editor() {
     }
     let last: string | null = null;
     try { last = localStorage.getItem(LAST_FLOW_KEY); } catch { /* storage not available */ }
-    setCurrent(flows.some((f) => f.name === last) ? last : flows[0].name);
+    setCurrent(flows.some((f) => f.name === last && !f.clash) ? last : flows[0].name);
   }, [flows, current]);  // eslint-disable-line react-hooks/exhaustive-deps -- setters only
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  /** Shows a flow as read (keep: a reload from the disk keeps the selection and the view). */
+  const show = (d: Doc, v: Validation, keep: boolean) => {
+    setDoc(d);
+    setSaved(JSON.stringify(d));
+    setVal(v);
+    setSel((s) => (keep ? ccKeepSelection(s, d.spec) : null));
+    past.current = [];
+    future.current = [];
+    if (keep) return;
+    setTimeout(() => {
+      // the first view, from the flow's own layout (React Flow may still hold the previous flow)
+      const el = document.querySelector(".canvas");
+      const v = el ? firstView(d.spec, nodeStyle, el.clientWidth, el.clientHeight) : null;
+      if (v) rf.setViewport(v); else rf.fitView(FIT);
+    }, 50);
+  };
+  const ccFiles = useCCFiles({ current, dialog, dirty, doc, flash, nodeStyle, refreshFlows, setSaved, t, show });
+  const curKind = flows.find((f) => f.name === current && !f.clash)?.kind;  // the same name can change kind (a move)
   useEffect(() => {
     if (!current) return;
     try { localStorage.setItem(LAST_FLOW_KEY, current); } catch { /* storage not available */ }
-    api.load(current).then((r) => {
-      const d = ensureLayout({ spec: r.spec, prompts: r.prompts }, nodeStyle);
-      setDoc(d);
-      setSaved(JSON.stringify(d));
-      setVal(r);
-      setSel(null);
-      past.current = [];
-      future.current = [];
-      setTimeout(() => {
-        // the first view, from the flow's own layout (React Flow may still hold the previous flow)
-        const el = document.querySelector(".canvas");
-        const v = el ? firstView(d.spec, nodeStyle, el.clientWidth, el.clientHeight) : null;
-        if (v) rf.setViewport(v); else rf.fitView(FIT);
-      }, 50);
-    }).catch((e) => flash(String(e), true));
-  }, [current, rf]);
+    const name = current;
+    ccFiles.clear();  // at once: until the new flow is read, nothing saves to the old one's files
+    if (flows.find((f) => f.name === name && !f.clash)?.kind === "claude-code") {
+      ccFiles.open(name).catch((e) => {
+        if (currentRef.current === name) { setDoc(null); setSaved(""); }  // never the old flow's doc under this name
+        flash(String(e), true);
+      });
+      return;
+    }
+    api.load(name).then((r) => {
+      if (currentRef.current === name) show(ensureLayout({ spec: r.spec, prompts: r.prompts }, nodeStyle), r, false);
+    }).catch((e) => {
+      if (currentRef.current === name) setDoc((d) => (d?.side ? null : d));  // a Claude Code doc never stays under a studio name
+      flash(String(e), true);
+    });
+  }, [current, curKind, rf]);  // eslint-disable-line react-hooks/exhaustive-deps -- the flow list of this render
 
   // ---- validate (debounced) on every change
   useEffect(() => {
     if (!doc || !current) return;
-    const t = setTimeout(() => api.validate(current, tidy(doc)).then(setVal).catch(() => undefined), 400);
+    const t = setTimeout(() => (ccFiles.meta ? ccFiles.validate(current, doc) : api.validate(current, tidy(doc)))
+      ?.then(setVal).catch(() => undefined), 400);
     return () => clearTimeout(t);
-  }, [doc, current]);
+  }, [doc, current]);  // eslint-disable-line react-hooks/exhaustive-deps -- ccFiles of this render
 
-  // ---- changes with history
+  // ---- changes with history (none on a read-only Claude Code flow)
+  const locked = useRef(false);
+  locked.current = !!ccFiles.meta?.readOnly;
   const update = useCallback((fn: (d: Doc) => void, record = true) => {
+    if (locked.current) return;
     setDoc((prev) => {
       if (!prev) return prev;
       if (record) { past.current.push(prev); future.current = []; if (past.current.length > 200) past.current.shift(); }
@@ -228,14 +260,16 @@ function Editor() {
     if (!s || !doc) return;
     if (s.kind === "node") {
       if (s.id === doc.spec.start) return flash(t("app.cantDeleteStart"), true);
-      update((d) => removeNode(d.spec, s.id));
+      update((d) => { ccRemoveStep(d, s.id); removeNode(d.spec, s.id); });
     } else if (s.kind === "data") update((d) => { const i = d.spec.agents[s.agent]?.inputs?.[s.input]; if (i) delete i.from; });
-    else update((d) => { d.spec.edges = (d.spec.edges ?? []).filter((_, i) => i !== s.index); });
+    else update((d) => { ccDropEdges(d, new Set([s.index])); d.spec.edges = (d.spec.edges ?? []).filter((_, i) => i !== s.index); });
     setSel(null);
   }, [doc, update, t]);
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!doc || !current) return false;
+    if (ccFiles.meta) return ccFiles.save();  // a Claude Code flow: its files, over the disk version
+    if (doc.side) return false;  // a Claude Code doc still shown while another flow loads: never a studio save
     try {
       let r = await api.save(current, tidy(doc));
       if (r.private_terms?.length) {
@@ -267,7 +301,7 @@ function Editor() {
       } else { setTab("problems"); togglePanel("bottom", true); flash(r.blocked_by_secret ? t("app.notSavedSecret") : t("app.notSaved"), true); }
     } catch (e) { flash(String(e), true); }
     return false;
-  }, [doc, current, refreshFlows, t]);
+  }, [doc, current, refreshFlows, t, ccFiles.meta]);  // eslint-disable-line react-hooks/exhaustive-deps -- ccFiles.save reads its latest state
 
   // other parts open the Connectors window with an event (the New flow window, say)
   useEffect(() => {
@@ -294,7 +328,7 @@ function Editor() {
   // what the parts in appParts/ use (see EditorCtx); later actions join it as they are made
   // the server's check plus one of the editor's own: a step still holding the placeholder prompt
   const shownVal = useMemo(() => withPlaceholderWarnings(val, doc, (agent) => t("warn.placeholderPrompt", { agent })), [val, doc, t]);
-  const ctx = { catalog, clip, copyAgent, current, dialog, dims, dirty, doc, flash, flows, kbMenu, library, nodeStyle, refreshFlows, remove, rf, sel, setCurrent, setDoc, setLibrary, setMenu, setRight, setRunReq, setSel, setView, showData, t, templates, trace, update, val: shownVal };
+  const ctx = { catalog, cc: ccFiles.cc, clip, copyAgent, current, dialog, dims, dirty, doc, flash, flows, kbMenu, library, nodeStyle, refreshFlows, remove, rf, sel, setCurrent, setDoc, setLibrary, setMenu, setRight, setRunReq, setSaved, setSel, setView, showData, t, templates, trace, update, val: shownVal };
   const { nodes, edges } = useCanvasGraph(ctx);
   const { onNodesChange, onEdgesChange, onDelete, isValidConnection, onConnect } = useCanvasHandlers({
     doc, update, setSel, setDims, nodeStyle, flash, t, showData });
@@ -321,6 +355,7 @@ function Editor() {
       else d.spec.gates = { ...d.spec.gates, [id]: newGate(kind, t(`node.${kind}`)) };
       d.spec.layout = { ...d.spec.layout, [id]: { x: Math.round(p.x), y: Math.round(p.y) } };
       linkAfter(d.spec, kind, id, spot?.anchor, t("node.approved"));
+      if (d.side) ccNewStep(d, id, ccFiles.cc?.agents ?? [], [], ccFiles.cc?.files);  // a Claude Code step: its side, a new agent file
     });
     setSel({ kind: "node", id });
   };
@@ -356,12 +391,12 @@ function Editor() {
     {showConns && <Connections onClose={() => {
         setShowConns(false);
         api.catalog().then(setCatalog).catch(() => undefined);
-        if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
+        if (doc && current && !doc.side) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
       }} />}
     {showProviders && <Providers focus={showProviders.focus ?? null} onClose={() => {
         setShowProviders(null);
         api.catalog().then(setCatalog).catch(() => undefined);
-        if (doc && current) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
+        if (doc && current && !doc.side) api.validate(current, tidy(doc)).then(setVal).catch(() => undefined);
       }} />}
     {showStudio && <StudioWindow flash={flash} onClose={() => {
         setShowStudio(false);
@@ -377,7 +412,18 @@ function Editor() {
           reveal(el, "center"); el?.focus();
         }, 300);
       }} />}
+    {showMove && current && <MoveToCC flow={current} roots={catalog?.workspace?.roots ?? []} onClose={() => setShowMove(false)}
+      onMoved={async (name) => {
+        setShowMove(false);
+        await refreshFlows();  // first: the studio flow now hides, the Claude Code flow is listed
+        // the new flow can carry the studio flow's name: the load effect keys on the kind too
+        if (/[#&]run=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);  // no studio run request for it
+        setView("flow"); setSel(null); flash(t("ccmove.moved", { name }));
+      }} />}
+    {ccRun && ccFiles.cc && <CCRunWindow name={ccFiles.cc.name} inputs={ccFiles.cc.side.inputs} onClose={() => setCcRun(false)} />}
   </>;
+  const isCC = !!(ccFiles.meta || doc?.side);  // a Claude Code flow: no Run panel, no flow assistant
+  const tabNow = isCC ? "props" : right;
   const board = view === "board" && !!catalog.workspace;
   const envKind = catalog.workspace && (catalog.workspace.environments?.length ?? 0) > 0 ? catalog.workspace.kind ?? "dev" : null;
   const statusKind = !val ? "pending" : !val.ok ? "bad" : warnings.length ? "warn" : "ok";
@@ -396,7 +442,12 @@ function Editor() {
     }
     setRight("run");
   };
-  const flowMenu = (x: number, y: number) => setMenu({ x, y, title: current ?? "", items: [
+  const ccPath = ccFiles.meta?.skillPath;
+  const moveRoots = catalog.workspace?.roots ?? [];
+  const moveReason = moveRoots.length === 0 ? t("ccmove.noRoots") : dirty ? t("ccmove.saveFirst") : t("ccmove.menuTitle");
+  const flowMenu = (x: number, y: number) => setMenu(ccPath ? { x, y, title: current ?? "", items: [
+    { label: t("cc.copyPath"), title: ccPath, onSelect: () => { navigator.clipboard?.writeText(ccPath).then(() => flash(t("cc.pathCopied"))).catch(() => flash(ccPath)); } },
+  ] } : { x, y, title: current ?? "", items: [
     ...(currentFlow ? [{ label: t("loc.menuItem", { place: currentFlow.public ? t("loc.public") : locLabel(t, currentFlow.location ?? "local") }), onSelect: moveFlow },
       { kind: "sep" as const }] : []),
     ...(current && guideHidden(current) ? [{ label: t("guide.showAgain"), onSelect: () => { setGuideHidden(current, false); setGuideOff((n) => n + 1); } }] : []),
@@ -406,10 +457,11 @@ function Editor() {
     { label: t("copy.button"), title: t("copy.flowTitle"), onSelect: () => copyFlow("copy") },
     { label: t("copy.moveButton"), title: t("copy.moveFlowTitle"), onSelect: () => copyFlow("move") },
     { label: t("loc.moveMenu"), title: t("loc.moveTitle"), onSelect: moveFlow },
+    { label: t("ccmove.menu"), title: moveReason, disabled: moveRoots.length === 0 || dirty, onSelect: () => setShowMove(true) },
     { kind: "sep" },
     { label: t("app.deleteFlow"), danger: true, onSelect: deleteFlow },
   ] });
-  runFlowRef.current = runFlow;
+  runFlowRef.current = isCC ? () => setCcRun(true) : runFlow;
   const header = (
     <header className={`topbar${envKind ? ` env-${envKind}` : ""}`}>
       <div className="tb-zone">
@@ -426,7 +478,9 @@ function Editor() {
             {dirty && <span className="dirty-dot" aria-hidden="true" title={t("app.unsaved")} />}
             <select id="flow-select" value={current ?? ""} aria-label={t("app.flowLabel")} aria-describedby={dirty ? "flow-dirty" : undefined}
               onChange={(e) => switchFlow(e.target.value)}>
-              {flows.map((f) => <option key={f.name} value={f.name} title={f.name}>{f.title}{f.valid ? "" : " ⚠"}
+              {flows.map((f) => <option key={`${f.kind}:${f.name}`} value={f.clash ? "" : f.name} disabled={f.clash}
+                title={f.clash ? t("cc.clashTitle", { name: f.name }) : f.name}>{f.title}{f.valid ? "" : " ⚠"}
+                {f.kind === "claude-code" ? ` · ${t("cc.tag")}` : ""}
                 {f.public ? ` · ${t("loc.public")}` : f.location && f.location !== "local" && f.location !== "workspace" ? ` · ${f.location}` : ""}</option>)}
             </select>
             {dirty && <span id="flow-dirty" className="sr-only">{t("app.unsaved")}</span>}
@@ -434,7 +488,7 @@ function Editor() {
           <button className="tb-flowmenu" aria-label={t("app.flowActions")} title={t("app.flowActions")} aria-haspopup="menu" disabled={!current}
             onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); flowMenu(r.left, r.bottom + 2); }}>
             <span className="tb-flowmenu-text" aria-hidden="true">{t("app.flowMenu")} </span>▾</button>
-          {currentFlow && <button className="tb-loc" title={t("loc.moveTitle")} onClick={moveFlow}
+          {currentFlow && !ccFiles.meta && <button className="tb-loc" title={t("loc.moveTitle")} onClick={moveFlow}
             aria-label={t("loc.chipLabel", { place: currentFlow.public ? t("loc.public") : locLabel(t, currentFlow.location ?? "local") })}>
             <LocationBadge loc={currentFlow.location} isPublic={currentFlow.public} /></button>}
           <button className={`tb-status ${statusKind}`} data-status={statusKind} onClick={() => { setTab("problems"); togglePanel("bottom", true); }}>
@@ -459,11 +513,15 @@ function Editor() {
             ? <button className="primary tb-save" onClick={save} aria-keyshortcuts="Control+S" title={t("app.saveTitle")}>
                 {t("app.save")}<kbd aria-hidden="true">Ctrl+S</kbd></button>
             : <button className="tb-saved" aria-disabled="true" title={t("app.allSaved")} onClick={() => undefined}>✓ {t("app.saved")}</button>}
-          <button className={`tb-run btn-run ${runShown}${envKind === "prod" ? " prod" : ""}`} onClick={runFlow} aria-keyshortcuts="Control+Enter"
-            aria-label={runShown === "running" ? t("app.runningLabel") : runShown === "gate" ? t("app.needsYouLabel") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}
-            title={runShown === "idle" ? t("app.runFlowTitle") : t("app.openRun")}>
-            <span aria-hidden="true">{runShown === "running" ? "●" : runShown === "gate" ? "?" : "▶"}</span>
-            {runShown === "running" ? t("app.running") : runShown === "gate" ? t("app.needsYou") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}</button>
+          {isCC
+            ? <button className="tb-run btn-run idle" onClick={() => setCcRun(true)} aria-keyshortcuts="Control+Enter" title={t("cc.runButtonTitle")}
+                aria-label={t("cc.runButton")}><span aria-hidden="true">▶</span>
+                <span className="tb-run-long" aria-hidden="true">{t("cc.runButton")}</span><span className="tb-run-short" aria-hidden="true">{t("cc.tag")}</span></button>
+            : <button className={`tb-run btn-run ${runShown}${envKind === "prod" ? " prod" : ""}`} onClick={runFlow} aria-keyshortcuts="Control+Enter"
+                aria-label={runShown === "running" ? t("app.runningLabel") : runShown === "gate" ? t("app.needsYouLabel") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}
+                title={runShown === "idle" ? t("app.runFlowTitle") : t("app.openRun")}>
+                <span aria-hidden="true">{runShown === "running" ? "●" : runShown === "gate" ? "?" : "▶"}</span>
+                {runShown === "running" ? t("app.running") : runShown === "gate" ? t("app.needsYou") : envKind === "prod" ? t("app.runFlowProd") : t("app.runFlow")}</button>}
         </>}
         <button className="tb-connmenu" aria-haspopup="menu" aria-label={t("app.connections")} title={t("app.connectionsTitle")}
           onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenu({ x: r.right - 180, y: r.bottom + 2, title: t("app.connections"), items: [
@@ -506,6 +564,7 @@ function Editor() {
         }} />
       {windows}
       {newFlowWindow}
+      {ccFiles.conflictWindow}
     </div>
     </EnvKindContext.Provider>
   );
@@ -518,7 +577,7 @@ function Editor() {
     } as CSSProperties}>
       {header}
 
-      <Palette catalog={catalog} library={library} addNode={(k) => addNode(k)} insertLibrary={(l) => insertLibrary(l)}
+      <Palette cc={isCC} catalog={catalog} library={library} addNode={(k) => addNode(k)} insertLibrary={(l) => insertLibrary(l)}
         manage={() => setShowLibrary(true)} />
 
       <main className={`canvas${assistBusy ? " busy" : ""}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}
@@ -527,7 +586,7 @@ function Editor() {
           <ArrangeCtx.Provider value={arrangeMode}>
           <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={base}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onDelete={onDelete}
-            isValidConnection={isValidConnection}
+            isValidConnection={isValidConnection} nodesDraggable={!ccFiles.meta?.readOnly} nodesConnectable={!ccFiles.meta?.readOnly}
             onNodeContextMenu={(e, n) => {
               e.preventDefault();
               if (fromKeyboard() || n.id === CONTEXT_NODE || n.id === INPUTS_NODE) return;
@@ -545,7 +604,7 @@ function Editor() {
             }}
             onBeforeDelete={async ({ nodes: ns, edges: es }) => ({ nodes: ns.filter((n) => n.id !== doc.spec.start), edges: es })}
             onNodeDragStart={() => { if (doc) { past.current.push(doc); future.current = []; } }}
-            onPaneClick={() => setSel(null)} deleteKeyCode={["Delete", "Backspace"]}
+            onPaneClick={() => setSel(null)} deleteKeyCode={ccFiles.meta?.readOnly ? null : ["Delete", "Backspace"]}
             minZoom={0.2} maxZoom={2} proOptions={{ hideAttribution: true }}>
             <Background gap={20} />
             <Controls />
@@ -553,7 +612,7 @@ function Editor() {
           </ReactFlow>
           </ArrangeCtx.Provider>
         )}
-        {doc && current && !guideHidden(current) && guideOff >= 0 && (
+        {doc && current && !isCC && !guideHidden(current) && guideOff >= 0 && (
           <BuildGuide flow={current} doc={doc} val={val} dirty={dirty} runKey={`${runState}:${guideOff}`}
             onSelect={(n) => { setSel({ kind: "node", id: n }); setRight("props"); }}
             onField={(n, field) => {  // the node's properties, at the field the step is about
@@ -583,24 +642,26 @@ function Editor() {
               aria-label={t("app.arrangeHow")} title={t("app.arrangeHow")}
               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); arrangeMenu(r.left, r.bottom + 4); }}>▾</button>
           </span>
-          <button className={showData ? "on" : ""} aria-pressed={showData} onClick={toggleData}
-            title={t("app.dataLinksTitle")}>{t("app.dataLinks")}</button>
+          {!isCC && <button className={showData ? "on" : ""} aria-pressed={showData} onClick={toggleData}
+            title={t("app.dataLinksTitle")}>{t("app.dataLinks")}</button>}
         </div>}
+        {ccFiles.readOnlyReason !== null && <div className="cc-readonly" role="status">
+          <strong>{t("cc.readOnlyTitle")}</strong> {t("cc.readOnly")}{ccFiles.readOnlyReason && <> <span className="cc-reason">{ccFiles.readOnlyReason}</span></>}</div>}
         {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
       </main>
 
       <aside className="right">
         <div className="right-tabs">
-          <button className={right === "props" ? "on" : ""} onClick={() => setRight("props")}>{t("tabs.properties")}</button>
-          <button className={right === "chat" ? "on" : ""} onClick={() => setRight("chat")}>
+          <button className={tabNow === "props" ? "on" : ""} onClick={() => setRight("props")}>{t("tabs.properties")}</button>
+          {!isCC && <><button className={right === "chat" ? "on" : ""} onClick={() => setRight("chat")}>
             {t("tabs.assistant")}{assistBusy ? " ●" : ""}</button>
           <button className={right === "run" ? "on" : ""} onClick={() => setRight("run")}
             title={runNeeds ? t("rp.needsYouBody", { n: String(runNeeds) }) : undefined}>
-            {t("tabs.run")}{runNeeds > 0 && <span className="rp-count" aria-label={t("rp.needsYouBody", { n: String(runNeeds) })}>{runNeeds}</span>}</button>
+            {t("tabs.run")}{runNeeds > 0 && <span className="rp-count" aria-label={t("rp.needsYouBody", { n: String(runNeeds) })}>{runNeeds}</span>}</button></>}
         </div>
-        {doc && <div className="right-body" hidden={right !== "props"}>
+        {doc && <div className="right-body" hidden={tabNow !== "props"}>
           <Inspector doc={doc} sel={sel} catalog={catalog} val={val} update={update} select={setSel} remove={remove}
-            flows={flows.map((f) => f.name)}
+            flows={flows.map((f) => f.name)} cc={ccFiles.cc} dirty={dirty} ccReload={ccFiles.reload}
             openProviders={(focus) => setShowProviders({ focus })}
             library={{ state: libState, update: updateFromLibrary, detach: detachFromLibrary, save: saveToLibrary,
               has: (lib) => library.some((l) => l.id === lib) }}
@@ -610,7 +671,7 @@ function Editor() {
               setRight("run");
             }} />
         </div>}
-        {doc && current && <div className="right-body" hidden={right !== "chat"}>
+        {doc && current && !isCC && <div className="right-body" hidden={right !== "chat"}>
           <Chat key={current} flow={current} lang={lang} doc={doc} onBusy={setAssistBusy}
             first={assistGoal?.flow === current ? assistGoal : null} onFirstSent={clearGoal}
             ask={askRun?.flow === current ? askRun : null} onAskSent={() => setAskRun(null)}
@@ -619,7 +680,7 @@ function Editor() {
             update((x) => { x.spec = n.spec; x.prompts = n.prompts; });
           }} />
         </div>}
-        {doc && current && <div className="right-body" hidden={right !== "run"}>
+        {doc && current && !isCC && <div className="right-body" hidden={right !== "run"}>
           <RunPanel key={current} flow={current} doc={doc} dirty={dirty} mock={catalog.mock} onTrace={setTrace} request={runReq}
             focus={sel?.kind === "node" ? sel.id : null} onFocusNode={(id) => setSel({ kind: "node", id })} onAttention={setRunNeeds}
             onRunState={setRunState} onSave={save} problems={errors.length}
@@ -684,6 +745,7 @@ function Editor() {
       </div>
       {windows}
       {newFlowWindow}
+      {ccFiles.conflictWindow}
 
     </div>
     </EnvKindContext.Provider>

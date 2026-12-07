@@ -313,6 +313,8 @@ def register(app: FastAPI, ctx: Ctx) -> None:
                 raw: Any = {}
                 try:
                     raw = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+                    if isinstance(raw, dict) and raw.get("moved_to"):
+                        continue  # moved to Claude Code: its card is the skill's (/api/cc-flows)
                     item["title"] = str(raw.get("title") or name)
                     item["description"] = str(raw.get("description") or "")
                     data, unknown = workspaces.substitute(raw)

@@ -8,7 +8,7 @@ import type { ServerParam } from "./i18n/server";
 import { TAB } from "./tab.ts";
 
 // Requests that change files carry X-Flow-Editor (the server rejects them without it).
-const MUTATE = { "Content-Type": "application/json", "X-Flow-Editor": "1", "X-Flow-Tab": TAB };
+export const MUTATE = { "Content-Type": "application/json", "X-Flow-Editor": "1", "X-Flow-Tab": TAB };
 
 /** Thrown when the API route itself does not exist: the editor page is newer than the server. */
 export const SERVER_OUTDATED = "SERVER_OUTDATED";
@@ -64,7 +64,7 @@ export function setWorkspaceCookies(ws: string, env: string | null) {
   document.cookie = env ? `afs_env=${encodeURIComponent(env)}${opts}` : "afs_env=; path=/; max-age=0";
 }
 
-async function call<T>(url: string, init?: RequestInit, keep: number[] = []): Promise<{ status: number; data: T }> {
+export async function call<T>(url: string, init?: RequestInit, keep: number[] = []): Promise<{ status: number; data: T }> {
   const r = await fetch(url, init);
   const data = await r.json().catch(() => ({ detail: r.statusText }));
   if (!r.ok && r.status !== 422 && !keep.includes(r.status)) {

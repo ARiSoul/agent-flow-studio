@@ -460,7 +460,8 @@ class HistoryMixin:
         env = start.get("environment")
         base = self.base if ws.studio else ws.flows_dir
         with workspaces.using(ws, env):
-            compiled = load_flow(flow, base=base)  # the flow must still exist and be valid
+            # the flow must still exist and be valid (a moved one: only to show its run)
+            compiled = load_flow(flow, base=base, allow_moved=True)
         run = Run(rid, flow, run_input, base, mode=start.get("mode") or "full",
                   target=start.get("target"), started=float(start.get("ts") or time.time()),
                   workspace=ws.name, environment=env)
@@ -482,7 +483,7 @@ class HistoryMixin:
                            if e.get("type") == "agent_done" and not e.get("error") and e.get("agent")}
         if start.get("execution") == "graph" and compiled.spec.execution == "graph":
             with workspaces.using(ws, env):
-                graph = load_graph(flow, base=base)
+                graph = load_graph(flow, base=base, allow_moved=True)
             graph.policy.approver = self._approver(run)
             graph.policy.asker = self._asker(run)
             run.engine = GraphEngine(graph, run_input, host=run,

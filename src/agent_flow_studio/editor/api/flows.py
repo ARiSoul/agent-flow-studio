@@ -89,6 +89,8 @@ def register(app: FastAPI, ctx: Ctx) -> None:
                                     "location": PUBLIC if public else loc, "public": public}
             try:
                 raw = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+                if isinstance(raw, dict) and raw.get("moved_to"):
+                    continue  # moved to Claude Code: the skill is listed in its place
                 item["title"] = str(raw.get("title") or name)
                 spec = FlowSpec.model_validate(raw)
                 item |= {"valid": True, "agents": len(spec.agents), "gates": len(spec.gates)}

@@ -15,6 +15,7 @@ from typing import Any
 from ... import notify, workspaces
 from ... import schedules as sch
 from ...builder import FlowError, load_spec
+from ...builder.compile import refuse_moved
 from ...builder.types import check_value
 from ...config import settings
 from ...messages import MsgError, msg
@@ -232,7 +233,7 @@ class ScheduleMixin:
             return False
         n, first, last = sch.due_between(s.when, float(checked), end, s.anchor)
         st["checked"] = end
-        if n and last is not None:
+        if n and last is not None and not self._moved_flow(s):  # moved: an attention item
             m = st.get("missed") or {}
             st["missed"] = {"count": int(m.get("count") or 0) + n, "first": m.get("first") or first,
                             "last": last}
@@ -243,6 +244,8 @@ class ScheduleMixin:
                   now: float) -> bool:
         n, first, last = sch.due_between(s.when, checked, now, s.anchor)
         if not n or last is None:
+            return False
+        if self._moved_flow(s):  # moved to Claude Code: it stops (schedule_attention says so)
             return False
         late = n - 1 if now - last <= GRACE else n  # only the newest one may start
         if late:
@@ -275,6 +278,7 @@ class ScheduleMixin:
                 return out | {"outcome": "skipped", "message": "the last run still goes"}
             try:
                 spec, _ = load_spec(s.flow, base=self.flows_base())
+                refuse_moved(spec)
                 if sch.uses_auto(spec):
                     raise RunError(422, "the flow writes without asking (autonomy auto): "
                                         "a schedule never starts it")
@@ -298,6 +302,14 @@ class ScheduleMixin:
                 if not isinstance(e, (RunError, FlowError, MsgError, ValueError, OSError)):
                     log.exception("schedule %s", s.id)
                 return out | {"outcome": "error", "message": text[:300]}
+
+    def _moved_flow(self, s: sch.Schedule) -> str | None:
+        """Where the schedule's flow moved to (Claude Code), or None (also when it does not
+        load: the start says why)."""
+        try:
+            return load_spec(s.flow, base=self.flows_base())[0].moved_to
+        except (FlowError, OSError):
+            return None
 
     def _free_run_id(self, s: sch.Schedule, due: float) -> str:
         """The run id for this time, with -2, -3… when that one is taken (Run now twice in a
@@ -592,18 +604,28 @@ class ScheduleMixin:
         out: dict[str, list[dict[str, Any]]] = {"missed": [], "errors": [], "skipping": [],
                                                  "ended": []}
         titles: dict[str, str] = {}
+        moved: dict[str, str | None] = {}
 
         def title(flow: str) -> str:  # the flow's own title (the card names it, not its id)
             if flow not in titles:
                 try:
-                    titles[flow] = load_spec(flow, base=self.flows_base())[0].title or flow
+                    spec = load_spec(flow, base=self.flows_base())[0]
+                    titles[flow], moved[flow] = spec.title or flow, spec.moved_to
                 except FlowError:
-                    titles[flow] = flow
+                    titles[flow], moved[flow] = flow, None
             return titles[flow]
         for sid, s in items.items():
             st = state.get(sid) or {}
-            base = {"schedule": sid, "flow": s.flow, "title": s.title or title(s.flow)}
+            base = {"schedule": sid, "flow": s.flow, "title": title(s.flow)}
+            if s.title:
+                base["title"] = s.title
             last = st.get("last") or {}
+            if moved.get(s.flow) and s.enabled:  # stays until the schedule is paused or deleted
+                out["errors"].append(base | {"kind": "moved", "path": moved[s.flow],
+                                             "message": f"the flow was moved to Claude Code "
+                                                        f"({moved[s.flow]}): this schedule "
+                                                        f"stopped; pause or delete it"})
+                continue
             if st.get("missed") and s.enabled:
                 out["missed"].append(base | st["missed"])
             if last.get("outcome") == "error" and not st.get("error_seen"):

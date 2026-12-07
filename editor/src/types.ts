@@ -201,6 +201,8 @@ export interface FlowRaw {
 export interface Doc {
   spec: FlowRaw;
   prompts: Record<string, string>;
+  /** A Claude Code flow: what the view of its files holds besides the spec (ccFlow.ts). */
+  side?: import("./ccFlow.ts").CCSide;
 }
 
 export interface FlowError {
@@ -245,6 +247,8 @@ export interface Catalog {
   default_from?: "workspace" | "studio" | "env" | null;  // where default_model comes from
   /** This machine's Claude Code: the model of a session with no model, and each alias's. */
   cli_models?: CliModels | null;
+  /** The tool names of a Claude Code agent file (Read, Glob, …): the picker of its steps. */
+  cc_tools?: string[];
   mock: boolean;
   connections: Record<string, { type: string; environment: string; description: string; access: string;
     actions_only?: boolean; actions?: Record<string, { access: string; description: string; params?: string[] }> }>;
@@ -358,6 +362,8 @@ export interface BoardFlow {
   last_run?: { input: string; status: string; started: number; waiting?: boolean };
   /** Why the flow does not load (the first reason; `code` + `params` to translate it). */
   error?: { msg: string; code?: string; params?: Record<string, string> };
+  /** A Claude Code flow (a skill): drawn here, run in Claude Code. */
+  kind?: "claude-code";
 }
 
 /** The workspace context (GET /api/context). */
@@ -411,6 +417,9 @@ export interface FlowSummary {
   error?: string;
   location?: string;  // "local" (flows/) or an extension
   public?: boolean;  // git would publish it (flows/ entries not ignored)
+  kind?: "studio" | "claude-code";  // a Claude Code flow: a skill with a yaml flow block
+  root?: string;  // the workspace root of a Claude Code flow
+  clash?: boolean;  // a second flow with a name already listed: it cannot be opened
 }
 
 export interface TemplateParam {

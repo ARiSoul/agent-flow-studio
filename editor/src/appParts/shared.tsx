@@ -11,10 +11,13 @@ import type { T } from "../i18n";
 import type { MenuState } from "../ContextMenu";
 import type { RunRequest, Trace } from "../RunPanel";
 import type { NodeStyle } from "../model";
+import type { CCState, CCStepSide } from "../ccFlow";
 import type { Catalog, Doc, FlowSummary, FlowTemplate, LibraryAgent, Selection, Validation } from "../types";
 
 /** A copied node (in memory, for paste and duplicate). */
-export type Clip = { base: string; agent?: AgentRaw; gate?: GateRaw; prompt?: string };
+export type Clip = { base: string; agent?: AgentRaw; gate?: GateRaw; prompt?: string;
+  /** The flow it was copied from, and its Claude Code step (reused only in that same flow). */
+  flow?: string | null; side?: CCStepSide };
 
 export const PALETTE = [
   { kind: "agent", label: "palette.agent", hint: "palette.agentHint", base: "agent" },
@@ -70,6 +73,10 @@ export interface EditorCtx {
   setCurrent: Dispatch<SetStateAction<string | null>>;
   doc: Doc | null;
   setDoc: Dispatch<SetStateAction<Doc | null>>;
+  /** The doc as last saved or read (JSON): `dirty` compares with it. */
+  setSaved: Dispatch<SetStateAction<string>>;
+  /** The open Claude Code flow (null for studio flows); its `side` is `doc.side`. */
+  cc: CCState | null;
   sel: Selection;
   setSel: Dispatch<SetStateAction<Selection>>;
   val: Validation | null;

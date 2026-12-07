@@ -34,9 +34,20 @@ export type Skipping = { schedule: string; flow: string; title: string; skips: n
 export type Ended = { schedule: string; flow: string; title: string; id: string; input: string; status: string; ended: number;
   message?: string | null };
 export type Failed = { schedule: string; flow: string; title: string; message?: string | null; ts?: number;
-  /** "notice": the schedule's message did not go (the run itself is fine). */
-  kind?: "notice" | "task" };
+  /** "notice": the schedule's message did not go (the run itself is fine). "moved": the flow
+   * moved to Claude Code (`path`), so the schedule stopped; it stays until paused or deleted. */
+  kind?: "notice" | "task" | "moved"; path?: string };
 export type Attention = { missed: Missed[]; errors: Failed[]; skipping: Skipping[]; ended: Ended[]; loaded?: boolean };
+
+/** The title and text of a failed item (the Run panel card and the Board row say the same);
+ * `dismiss`: false when only pausing or deleting the schedule ends it. */
+export function failedText(e: Failed, t: T):
+  { title: string; body: string; dismiss: boolean } {
+  const name = e.title || e.flow;
+  if (e.kind === "moved") return { title: t("sched.movedTitle", { name }), body: t("sched.movedBody", { path: e.path ?? "" }), dismiss: false };
+  const key = e.kind === "notice" ? "sched.noticeTitle" : e.kind === "task" ? "sched.taskTitle" : "sched.errorTitle";
+  return { title: t(key, { name }), body: e.message ?? "", dismiss: true };
+}
 
 /** How many things of the schedules wait for you (the same count everywhere): missed times, a
  * start that failed, a scheduled run that did not end well. */

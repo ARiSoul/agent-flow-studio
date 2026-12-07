@@ -189,7 +189,8 @@ class ControlMixin:
             self._spawn(run, self._drive_graph(run, gate=gate["gate"]))
             return run
         with self._in(run):
-            compiled = load_flow(run.flow, resume=run.session_id, base=run.base)
+            compiled = load_flow(run.flow, resume=run.session_id, base=run.base,
+                                 allow_moved=True)  # decisions are never refused
         if not compiled.spec.outgoing(gate["gate"]):
             run.status, run.gate = "done", None
             self._emit(run, {"type": "end", "status": "done",

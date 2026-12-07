@@ -1,7 +1,7 @@
 // Unit tests of the schedules in words (node --test; Node runs TypeScript directly).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayName, describeCron, momentText, needsYou, outcomeKey, stable, timeText, whenText, type When } from "../src/schedText.ts";
+import { dayName, describeCron, failedText, momentText, needsYou, outcomeKey, stable, timeText, whenText, type When } from "../src/schedText.ts";
 
 const t = (key: string, vars: Record<string, string | number> = {}) =>
   `${key}(${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(",")})`;
@@ -51,4 +51,13 @@ test("common cron rules said in words", () => {
   assert.equal(say("0 7 1 * *"), "sched.cronMonthDay(day=1,time=7:00 AM)");
   assert.equal(say("*/30 8-18 * * 1-5"), "sched.everyMinutes(n=30), 8:00 AM–6:59 PM, Mon–Fri");
   assert.equal(say("0 0 1 jan *"), null);  // not a common shape: the expression is shown
+});
+
+test("a failed item: a moved flow says where and has no Dismiss (pausing or deleting ends it)", () => {
+  const base = { schedule: "s1", flow: "f", title: "Daily", message: "the flow was moved…" };
+  assert.deepEqual(failedText({ ...base, kind: "moved", path: "app/.claude/skills/f" }, t as never),
+    { title: "sched.movedTitle(name=Daily)", body: "sched.movedBody(path=app/.claude/skills/f)", dismiss: false });
+  assert.deepEqual(failedText({ ...base, kind: "task" }, t as never),
+    { title: "sched.taskTitle(name=Daily)", body: "the flow was moved…", dismiss: true });
+  assert.equal(failedText({ ...base, title: "" }, t as never).title, "sched.errorTitle(name=f)");
 });

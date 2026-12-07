@@ -41,7 +41,7 @@ export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "
           id, type: "agent", position: pos(id), measured: dims[id], ...size(id),
           selected: sel?.kind === "node" && sel.id === id,
           data: { name: id, agent: a, start: s.start === id, error: errNodes.has(id), issue: issues[id], run: trace.nodes[id], ins, outs,
-            style: nodeStyle, lib: a.origin ? val?.origins?.[id] : undefined,
+            style: nodeStyle, lib: a.origin ? val?.origins?.[id] : undefined, noPorts: !!doc.side,
             model: a.action || a.subflow ? null : (() => {
               const m = agentModel(a.model, s.model, catalog);
               return { ...m, text: m.name ? modelText(m.name, catalog?.cli_models) : null };
@@ -54,7 +54,8 @@ export function useCanvasGraph(c: Pick<EditorCtx, "catalog" | "dims" | "doc" | "
         data: { name: id, gate: g, error: errNodes.has(id), issue: issues[id], run: trace.nodes[id], style: nodeStyle },
       })),
       // the run inputs: one card above the start step (not part of the flow's layout)
-      ...(Object.keys(s.inputs ?? {}).length ? [(() => {
+      // (none for a Claude Code flow: its steps read files, not typed inputs)
+      ...(Object.keys(s.inputs ?? {}).length && !doc.side ? [(() => {
         const ins = Object.entries(s.inputs ?? {});
         const box = inputsBox(s)!;
         return { id: INPUTS_NODE, type: "inputs", position: { x: box.x, y: box.y }, measured: dims[INPUTS_NODE], draggable: false,
